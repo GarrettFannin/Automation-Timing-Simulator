@@ -1,0 +1,27 @@
+{
+  "name": "automation-timing-simulator",
+  "version": "0.1.0",
+  "appVersion": "00.01.00",
+  "description": "Machine timing simulator built from generic, time-based function blocks.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "validate": "tsx src/cli/validate.ts",
+    "check": "npm run typecheck && npm test && npm run validate -- samples/two-hand-clamp.atsproj.yaml"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

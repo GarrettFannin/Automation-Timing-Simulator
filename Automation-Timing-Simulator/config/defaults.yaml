@@ -1,0 +1,33 @@
+# Company default values.
+# Lookup order for any value: block instance -> project defaults -> this file -> block definition default.
+# Times are in milliseconds. One number, or { min, typ, max } for values that vary cycle to cycle.
+#
+# !! PLACEHOLDER VALUES !!
+# These numbers are examples so the samples run. Replace them with your measured or standard
+# company values before using results for quoting or design decisions.
+format: ats-config
+formatVersion: 1
+description: Company defaults (placeholder values - replace with measured values)
+
+plc:
+  scanTime:    { min: 5, typ: 10, max: 15 }
+  inputDelay:  { min: 1, typ: 2,  max: 3 }
+  outputDelay: { min: 1, typ: 2,  max: 3 }
+
+blocks:
+  pneumatic_cylinder:
+    valve_response:         { min: 10, typ: 15, max: 25 }
+    extend_time:            { min: 300, typ: 400, max: 500 }
+    retract_time:           { min: 300, typ: 400, max: 500 }
+    sensor_debounce:        10
+    extend_clear_fraction:  1.0
+    retract_clear_fraction: 1.0
+
+  two_hand_start:
+    operator_time:  { min: 800, typ: 1500, max: 3000 }
+    press_skew:     { min: 0, typ: 100, max: 300 }
+    sync_window:    500
+    input_debounce: 10
+
+  on_delay_timer:
+    preset: 500

@@ -1,0 +1,67 @@
+# Sample machine (made up, for testing the file format).
+# Operator starts with two hands -> clamp extends -> slide starts when the clamp is 70% out ->
+# once both are extended, a 1.5 s dwell runs -> cycle complete.
+format: ats-project
+formatVersion: 1
+savedWith: "00.01.00"
+name: Two-hand clamp and slide (sample)
+description: Small test machine showing links, clear-for-motion, logic and a timer.
+
+plc:
+  scanTime: { min: 8, typ: 10, max: 12 }
+
+# Project-wide overrides of the company defaults.
+defaults:
+  pneumatic_cylinder:
+    sensor_debounce: 15
+
+blocks:
+  - id: TwoHand
+    type: two_hand_start@1
+    label: Operator start
+    connect:
+      request: sim.start
+    layout: { x: 0, y: 0 }
+
+  - id: Clamp
+    type: pneumatic_cylinder@1
+    label: Part clamp
+    params:
+      extend_time: { min: 350, typ: 450, max: 600 }
+      extend_clear_fraction: 0.7
+    connect:
+      extend: TwoHand.cycle_start
+    timedOutputs:
+      - { id: lube_pulse, action: extend, after: 300, description: Lube pulse 300 ms into the stroke }
+    layout: { x: 260, y: 0 }
+
+  - id: Slide
+    type: pneumatic_cylinder@1
+    label: Cross slide
+    params:
+      extend_time: 600
+    connect:
+      extend:
+        from: Clamp.extend_clear
+        delay: 20
+    layout: { x: 520, y: 0 }
+
+  - id: BothOut
+    type: and_gate@1
+    connect:
+      a: Clamp.is_extended
+      b: Slide.is_extended
+    layout: { x: 780, y: 0 }
+
+  - id: Dwell
+    type: on_delay_timer@1
+    label: Press dwell
+    params:
+      preset: 1500
+    connect:
+      in: BothOut.q
+    layout: { x: 1040, y: 0 }
+
+cycle:
+  start: sim.start
+  end: Dwell.done
