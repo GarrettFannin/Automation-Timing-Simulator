@@ -1,0 +1,86 @@
+import { type Condition, describeCondition } from "../schema/condition.js";
+
+export type StepStatus = "pending" | "armed" | "running" | "done";
+
+/** What the condition evaluator can ask the running simulation. */
+export interface ConditionWorld {
+  now: number;
+  /** Part the condition is evaluated for. */
+  part: number;
+  blockState(id: string): string;
+  blockPosition(id: string): number;
+  /** Status of a step for a part, or "none" for a part before part 0. */
+  stepStatus(stepId: string, part: number): StepStatus | "none";
+  /** Time a moment happened for a part ("Block.action.moment" or "step:<id>.<started|done>"), undefined if not yet. */
+  momentTime(key: string, part: number): number | undefined;
+  /** Delay value (ms) for this simulation mode. */
+  delayMs(c: { delay?: unknown }): number;
+  /** The definition of a named signal. */
+  signal(name: string): Condition;
+}
+
+const EPS = 1e-9;
+
+/**
+ * mode "full": the real condition.
+ * mode "sequence": device-state and position tests count as true, so the result says
+ * whether the step's turn has come in the sequence (used to measure waiting time).
+ */
+export function evaluate(c: Condition, w: ConditionWorld, mode: "full" | "sequence" = "full"): boolean {
+  if ("all" in c) return c.all.every((x) => evaluate(x, w, mode));
+  if ("any" in c) return c.any.some((x) => evaluate(x, w, mode));
+  if ("not" in c) return mode === "sequence" && mentionsDevice(c.not) ? true : !evaluate(c.not, w, mode);
+  if ("signal" in c) return mode === "sequence" ? true : evaluate(w.signal(c.signal), w, mode);
+  if ("block" in c) {
+    if (mode === "sequence") return true;
+    if ("position" in c) {
+      const x = w.blockPosition(c.block);
+      if (c.position.below !== undefined && !(x < c.position.below - EPS)) return false;
+      if (c.position.above !== undefined && !(x > c.position.above + EPS)) return false;
+      return true;
+    }
+    return w.blockState(c.block) === c.is;
+  }
+  const part = "part" in c && c.part === "previous" ? w.part - 1 : w.part;
+  if ("step" in c) {
+    const s = w.stepStatus(c.step, part);
+    if (s === "none") return c.is === "done" || c.is === "started";
+    switch (c.is) {
+      case "done":
+        return s === "done";
+      case "running":
+        return s === "running";
+      case "started":
+        return s === "running" || s === "done";
+      case "not_started":
+        return s === "pending" || s === "armed";
+    }
+  }
+  const key = "afterStep" in c ? `step:${c.afterStep}.${c.event}` : c.after;
+  if (part < 0) return true;
+  const t = w.momentTime(key, part);
+  return t !== undefined && t + w.delayMs(c) <= w.now + EPS;
+}
+
+function mentionsDevice(c: Condition): boolean {
+  if ("all" in c) return c.all.some(mentionsDevice);
+  if ("any" in c) return c.any.some(mentionsDevice);
+  if ("not" in c) return mentionsDevice(c.not);
+  return "block" in c || "signal" in c;
+}
+
+/** The parts of a condition that are not met right now, as readable text. */
+export function unmet(c: Condition, w: ConditionWorld): string[] {
+  if (evaluate(c, w)) return [];
+  if ("all" in c) return c.all.flatMap((x) => unmet(x, w));
+  if ("any" in c) return [`none of: ${c.any.map(describeCondition).join(" / ")}`];
+  if ("not" in c) return [`NOT (${describeCondition(c.not)}) is false`];
+  if ("signal" in c) return [`${c.signal} (${unmet(w.signal(c.signal), w).join("; ")})`];
+  if ("block" in c && "position" in c) {
+    return [`${describeCondition(c)} (it is at ${round(w.blockPosition(c.block))} mm)`];
+  }
+  if ("block" in c) return [`${describeCondition(c)} (it is ${w.blockState(c.block)})`];
+  return [describeCondition(c)];
+}
+
+const round = (x: number) => Math.round(x * 10) / 10;

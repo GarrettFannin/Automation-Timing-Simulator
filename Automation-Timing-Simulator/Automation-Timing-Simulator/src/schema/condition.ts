@@ -1,0 +1,102 @@
+import { z } from "zod";
+import { RangeInput } from "./time.js";
+
+/**
+ * A condition used by steps (startWhen, completesWhen) and by actions inside a step (startWhen).
+ *
+ *   { all: [ ... ] }                                    every one true
+ *   { any: [ ... ] }                                    at least one true
+ *   { not: ... }
+ *   { block: SwingArmL, is: retracted }                 a device is in a state
+ *   { block: Carriage3, position: { below: 2500 } }     axis position (below / above, mm)
+ *   { step: load, is: done }                            a step's state: started | running | done | not_started
+ *   { step: unload, is: done, part: previous }          ... for the part ahead
+ *   { after: Clamp.extend.clear_for_motion }            a moment has happened (for this part)
+ *   { after: Clamp.extend.started, delay: 300 }         ... plus a delay (ms)
+ *   { afterStep: load, event: started, delay: 200 }     a step's started / done moment plus a delay
+ *   { signal: ArmsClear }                               a named signal defined in the project (signals:)
+ */
+
+const BlockRef = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "a block id");
+const StepRef = z.string().regex(/^[a-z][a-z0-9_]*$/, "a step id");
+const PartRef = z.enum(["this", "previous"]);
+
+export type Condition =
+  | { all: Condition[] }
+  | { any: Condition[] }
+  | { not: Condition }
+  | { block: string; is: string }
+  | { block: string; position: { below?: number; above?: number } }
+  | { step: string; is: "started" | "running" | "done" | "not_started"; part?: "this" | "previous" }
+  | { after: string; part?: "this" | "previous"; delay?: RangeInput }
+  | { afterStep: string; event: "started" | "done"; part?: "this" | "previous"; delay?: RangeInput }
+  | { signal: string };
+
+export const Condition: z.ZodType<Condition> = z.lazy(() =>
+  z.union([
+    z.strictObject({ all: z.array(Condition).min(1) }),
+    z.strictObject({ any: z.array(Condition).min(1) }),
+    z.strictObject({ not: Condition }),
+    z.strictObject({ block: BlockRef, is: z.string() }),
+    z.strictObject({
+      block: BlockRef,
+      position: z
+        .strictObject({ below: z.number().optional(), above: z.number().optional() })
+        .refine((p) => p.below !== undefined || p.above !== undefined, "give below and/or above"),
+    }),
+    z.strictObject({
+      step: StepRef,
+      is: z.enum(["started", "running", "done", "not_started"]),
+      part: PartRef.optional(),
+    }),
+    z.strictObject({
+      after: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/, 'use "Block.action.moment"'),
+      part: PartRef.optional(),
+      delay: RangeInput.optional(),
+    }),
+    z.strictObject({ signal: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "a signal name") }),
+    z.strictObject({
+      afterStep: StepRef,
+      event: z.enum(["started", "done"]),
+      part: PartRef.optional(),
+      delay: RangeInput.optional(),
+    }),
+  ]),
+);
+
+/** Visit every leaf of a condition. */
+export function forEachLeaf(c: Condition, fn: (leaf: Condition) => void): void {
+  if ("all" in c) c.all.forEach((x) => forEachLeaf(x, fn));
+  else if ("any" in c) c.any.forEach((x) => forEachLeaf(x, fn));
+  else if ("not" in c) forEachLeaf(c.not, fn);
+  else fn(c);
+}
+
+/** Short human-readable text for a condition, used in reports. */
+export function describeCondition(c: Condition): string {
+  if ("all" in c) return c.all.map(describeCondition).join(" AND ");
+  if ("any" in c) return `(${c.any.map(describeCondition).join(" OR ")})`;
+  if ("not" in c) return `NOT (${describeCondition(c.not)})`;
+  const part = (p?: string) => (p === "previous" ? " (previous part)" : "");
+  const delay = (d?: RangeInput) => (d === undefined ? "" : ` + ${typeof d === "number" ? d : d.typ} ms`);
+  if ("position" in c) {
+    const bits = [];
+    if (c.position.above !== undefined) bits.push(`> ${c.position.above}`);
+    if (c.position.below !== undefined) bits.push(`< ${c.position.below}`);
+    return `${c.block} position ${bits.join(" and ")} mm`;
+  }
+  if ("block" in c) return `${c.block} is ${c.is}`;
+  if ("signal" in c) return c.signal;
+  if ("step" in c) return `step ${c.step} ${c.is.replace("_", " ")}${part(c.part)}`;
+  if ("afterStep" in c) return `step ${c.afterStep} ${c.event}${delay(c.delay)}${part(c.part)}`;
+  return `${c.after}${delay(c.delay)}${part(c.part)}`;
+}
+
+/** True if a condition only tests the machine itself (device states, positions, signals), not steps or moments. */
+export function isPhysical(c: Condition): boolean {
+  let ok = true;
+  forEachLeaf(c, (leaf) => {
+    if ("step" in leaf || "after" in leaf || "afterStep" in leaf) ok = false;
+  });
+  return ok;
+}

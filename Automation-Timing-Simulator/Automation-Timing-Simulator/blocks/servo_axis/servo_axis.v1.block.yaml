@@ -1,0 +1,38 @@
+# Servo axis (carriage, slide, lift). Moves to a target position at a set speed and acceleration,
+# then settles (in-position window). Steps can test its position: { block: X, position: { below: 2500 } }.
+schema: ats-block/2
+type: servo_axis
+version: 1
+name: Servo axis
+category: Motion
+description: >
+  Point-to-point moves to named positions or a value in mm. Move time comes from distance,
+  speed and acceleration. Other steps can wait for the axis to pass a position.
+
+states: [stopped, moving]
+initialState: stopped
+axis: { unit: mm }
+
+params:
+  - { id: speed,  kind: speed, description: Move speed (mm/s) }
+  - { id: accel,  kind: accel, description: Acceleration and deceleration (mm/s²); 0 = instant }
+  - { id: settle, kind: time,  description: In-position settle time after the move }
+
+io:
+  - { id: move_cmd,    direction: DO, device: Servo drive, description: Move command }
+  - { id: in_position, direction: DI, device: Servo drive, description: In position }
+
+actions:
+  - id: move
+    needsTarget: true
+    during: moving
+    endState: stopped
+    skipWhen: atTarget
+    phases:
+      - { id: travel, move: { speed: speed, accel: accel } }
+      - { id: settle, duration: settle }
+    io:
+      - { io: in_position, value: false, at: start }
+      - { io: move_cmd,    value: true,  at: start }
+      - { io: move_cmd,    value: false, at: travel.end }
+      - { io: in_position, value: true,  at: end }

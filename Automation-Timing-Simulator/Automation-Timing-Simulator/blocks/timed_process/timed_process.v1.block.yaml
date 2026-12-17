@@ -1,0 +1,29 @@
+# Generic timed process: press, glue, weld, cure, inspect, manual task... anything that takes a time.
+# Give it a label in the project, e.g. "Press" or "Glue cure".
+schema: ats-block/2
+type: timed_process
+version: 1
+name: Timed process
+category: Process
+description: Runs for a set time. Use for any operation whose only effect on timing is how long it takes.
+
+states: [idle, running]
+initialState: idle
+
+params:
+  - { id: process_time, kind: time, description: How long the process takes }
+
+io:
+  - { id: run_cmd,  direction: DO, description: Start / run command }
+  - { id: complete, direction: DI, description: Process complete signal }
+
+actions:
+  - id: run
+    during: running
+    phases:
+      - { id: process, duration: process_time }
+    io:
+      - { io: complete, value: false, at: start }
+      - { io: run_cmd,  value: true,  at: start }
+      - { io: run_cmd,  value: false, at: end }
+      - { io: complete, value: true,  at: end }

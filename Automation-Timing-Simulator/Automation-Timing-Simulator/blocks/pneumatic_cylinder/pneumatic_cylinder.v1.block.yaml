@@ -1,0 +1,63 @@
+# Double-acting pneumatic cylinder (or swing arm) with a double-solenoid valve and two end sensors.
+# Each stroke: valve shifts -> travel -> end sensor makes and is debounced.
+# PLC scan and I/O delays are added by the engine from the project's PLC settings.
+schema: ats-block/2
+type: pneumatic_cylinder
+version: 1
+name: Pneumatic cylinder
+category: Motion
+description: >
+  Extends or retracts. Each stroke has started / done moments and a clear_for_motion moment
+  part way through the travel, for overlapping the next motion.
+
+states: [retracted, extending, extended, retracting]
+initialState: retracted
+
+params:
+  - { id: valve_response,         kind: time,     description: Solenoid on until the valve has shifted }
+  - { id: extend_time,            kind: time,     description: "Travel time, retracted to extended" }
+  - { id: retract_time,           kind: time,     description: "Travel time, extended to retracted" }
+  - { id: sensor_debounce,        kind: time,     description: End sensor debounce / filter time }
+  - { id: extend_clear_fraction,  kind: fraction, description: Point in the extend travel (0-1) that counts as clear for motion }
+  - { id: retract_clear_fraction, kind: fraction, description: Point in the retract travel (0-1) that counts as clear for motion }
+
+io:
+  - { id: sol_extend,    direction: DO, device: Solenoid valve,  description: Extend solenoid }
+  - { id: sol_retract,   direction: DO, device: Solenoid valve,  description: Retract solenoid }
+  - { id: sen_extended,  direction: DI, device: Position sensor, description: Extended sensor }
+  - { id: sen_retracted, direction: DI, device: Position sensor, description: Retracted sensor }
+
+actions:
+  - id: extend
+    from: [retracted, retracting]
+    during: extending
+    endState: extended
+    skipWhen: inEndState
+    phases:
+      - { id: valve,    duration: valve_response }
+      - { id: travel,   duration: extend_time }
+      - { id: debounce, duration: sensor_debounce }
+    events:
+      - { id: clear_for_motion, at: { phase: travel, fraction: extend_clear_fraction } }
+    io:
+      - { io: sol_retract,   value: false, at: start }
+      - { io: sol_extend,    value: true,  at: start }
+      - { io: sen_retracted, value: false, at: valve.end }
+      - { io: sen_extended,  value: true,  at: travel.end }
+
+  - id: retract
+    from: [extended, extending]
+    during: retracting
+    endState: retracted
+    skipWhen: inEndState
+    phases:
+      - { id: valve,    duration: valve_response }
+      - { id: travel,   duration: retract_time }
+      - { id: debounce, duration: sensor_debounce }
+    events:
+      - { id: clear_for_motion, at: { phase: travel, fraction: retract_clear_fraction } }
+    io:
+      - { io: sol_extend,    value: false, at: start }
+      - { io: sol_retract,   value: true,  at: start }
+      - { io: sen_extended,  value: false, at: valve.end }
+      - { io: sen_retracted, value: true,  at: travel.end }

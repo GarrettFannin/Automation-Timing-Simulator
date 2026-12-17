@@ -1,0 +1,258 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  Handle,
+  Position,
+  MarkerType,
+  type Node,
+  type Edge,
+  type NodeProps,
+  type OnNodesChange,
+  type Connection,
+} from "@xyflow/react";
+import { describeCondition, type Condition } from "../../src/schema/condition.js";
+import type { BlockInstance } from "../../src/schema/project.js";
+import type { BlockDefinition } from "../../src/schema/block.js";
+import { andWith, leaves } from "./conditionOps.js";
+import { rangeText } from "./fields.js";
+import { useStore } from "./store.js";
+
+type BlockData = { block: BlockInstance; def?: BlockDefinition };
+type SignalData = { name: string; text: string };
+type RuleData = { name: string; text: string };
+type DNode = Node<BlockData, "block"> | Node<SignalData, "signal"> | Node<RuleData, "rule">;
+
+export const blockPos = (b: BlockInstance, i: number) => b.layout ?? { x: 40 + (i % 2) * 320, y: 40 + Math.floor(i / 2) * 230 };
+
+function BlockBox({ data, selected }: NodeProps<Node<BlockData, "block">>) {
+  const { block, def } = data;
+  const firstParams = (def?.params ?? []).filter((p) => p.kind !== "bool").slice(0, 3);
+  return (
+    <div className={`node block cat-${def?.category ?? "Other"} ${selected ? "sel" : ""}`} data-testid={`block-${block.id}`}>
+      <Handle type="target" position={Position.Left} />
+      <div className="node-head">
+        <b>{block.id}</b>
+        <span className="tag">{def?.name ?? block.type}</span>
+      </div>
+      {block.label && <div className="node-id">{block.label}</div>}
+      <div className="node-body">
+        <div className="muted">starts {block.initialState ?? def?.initialState}{block.startPosition !== undefined ? ` at ${block.startPosition}` : ""}</div>
+        {firstParams.map((p) => (
+          <div key={p.id} className="param">
+            {p.id}: {rangeText(block.params[p.id], "")}
+          </div>
+        ))}
+        {block.interlocks.map((il, i) => (
+          <div key={i} className={`ilk ${il.onBlocked === "fault" ? "fault" : ""}`}>
+            🔒 {il.action}
+            {il.entering ? ` into ${il.entering.above !== undefined ? `>${il.entering.above}` : `<${il.entering.below}`}` : ""} needs {describeCondition(il.requires)}
+          </div>
+        ))}
+      </div>
+      <Handle type="source" position={Position.Right} />
+    </div>
+  );
+}
+
+function SignalBox({ data, selected }: NodeProps<Node<SignalData, "signal">>) {
+  return (
+    <div className={`node signal ${selected ? "sel" : ""}`} data-testid={`signal-${data.name}`}>
+      <Handle type="target" position={Position.Left} />
+      <div className="node-head">
+        <span className="gate">≡</span>
+        <b>{data.name}</b>
+      </div>
+      <div className="node-body small">{data.text}</div>
+      <Handle type="source" position={Position.Right} />
+    </div>
+  );
+}
+
+function RuleBox({ data, selected }: NodeProps<Node<RuleData, "rule">>) {
+  return (
+    <div className={`node rule ${selected ? "sel" : ""}`} data-testid={`rule-${data.name}`}>
+      <Handle type="target" position={Position.Left} />
+      <div className="node-head">
+        <span className="gate">⚠</span>
+        <b>{data.name}</b>
+      </div>
+      <div className="node-body small">never: {data.text}</div>
+    </div>
+  );
+}
+
+const nodeTypes = { block: BlockBox, signal: SignalBox, rule: RuleBox };
+
+/** Blocks and signals a condition depends on (sources of lines into whatever uses it). */
+function sources(c: Condition): { id: string; kind: "block" | "signal"; text: string }[] {
+  const out: { id: string; kind: "block" | "signal"; text: string }[] = [];
+  for (const l of leaves(c)) {
+    const x = l.leaf;
+    if ("signal" in x) out.push({ id: `sig:${x.signal}`, kind: "signal", text: l.direct ? "" : "(in OR/NOT)" });
+    else if ("block" in x) out.push({ id: `blk:${x.block}`, kind: "block", text: describeCondition(x).replace(`${x.block} `, "") + (l.direct ? "" : " (in OR/NOT)") });
+    else if ("after" in x) out.push({ id: `blk:${x.after.split(".")[0]}`, kind: "block", text: describeCondition(x) });
+  }
+  return out;
+}
+
+export function DeviceDiagram() {
+  const { project, update, select, selection, notify, def } = useStore();
+  const signalNames = Object.keys(project.signals);
+  const rightX = Math.max(720, ...project.blocks.map((b, i) => blockPos(b, i).x + 380));
+
+  const derived: DNode[] = useMemo(() => {
+    const ns: DNode[] = project.blocks.map((b, i) => ({
+      id: `blk:${b.id}`,
+      type: "block" as const,
+      position: blockPos(b, i),
+      data: { block: b, def: def(b.type) },
+      selected: selection.kind === "block" && selection.id === b.id,
+    }));
+    signalNames.forEach((name, i) =>
+      ns.push({
+        id: `sig:${name}`,
+        type: "signal" as const,
+        position: project.diagram?.signals[name] ?? { x: rightX, y: 40 + i * 120 },
+        data: { name, text: describeCondition(project.signals[name]!) },
+        selected: selection.kind === "signal" && selection.id === name,
+      }),
+    );
+    project.rules.forEach((r, i) =>
+      ns.push({
+        id: `rule:${i}`,
+        type: "rule" as const,
+        position: project.diagram?.rules[r.name] ?? { x: rightX, y: 80 + signalNames.length * 120 + i * 140 },
+        data: { name: r.name, text: describeCondition(r.never) },
+        selected: selection.kind === "rule" && selection.index === i,
+      }),
+    );
+    return ns;
+  }, [project, selection, def]);
+  const [nodes, setNodes] = useState<DNode[]>(derived);
+  // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
+  useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as DNode[]), [derived]);
+
+  const edges: Edge[] = useMemo(() => {
+    const out: Edge[] = [];
+    const known = new Set(derived.map((n) => n.id));
+    project.blocks.forEach((b) =>
+      b.interlocks.forEach((il, k) =>
+        sources(il.requires).forEach((src, j) => {
+          if (!known.has(src.id)) return;
+          out.push({
+            id: `il:${b.id}:${k}:${j}`,
+            source: src.id,
+            target: `blk:${b.id}`,
+            label: `${il.action} needs ${src.kind === "signal" ? src.id.slice(4) : src.text}`.trim(),
+            className: il.onBlocked === "fault" ? "edge-fault" : "edge-interlock",
+            markerEnd: { type: MarkerType.ArrowClosed },
+            data: { block: b.id, interlock: k },
+          });
+        }),
+      ),
+    );
+    signalNames.forEach((name) =>
+      sources(project.signals[name]!).forEach((src, j) => {
+        if (!known.has(src.id)) return;
+        out.push({ id: `sg:${name}:${j}`, source: src.id, target: `sig:${name}`, label: src.text || undefined, className: "edge-signal", markerEnd: { type: MarkerType.ArrowClosed } });
+      }),
+    );
+    project.rules.forEach((r, i) =>
+      sources(r.never).forEach((src, j) => {
+        if (!known.has(src.id)) return;
+        out.push({ id: `rl:${i}:${j}`, source: src.id, target: `rule:${i}`, label: src.text || undefined, className: "edge-rule" });
+      }),
+    );
+    return out;
+  }, [project, derived]);
+
+  const onNodesChange: OnNodesChange<DNode> = (changes) => setNodes((ns) => changes.applyTo(ns));
+
+  const leafFor = (sourceId: string): Condition | undefined => {
+    if (sourceId.startsWith("sig:")) return { signal: sourceId.slice(4) };
+    if (sourceId.startsWith("blk:")) {
+      const b = project.blocks.find((x) => x.id === sourceId.slice(4));
+      const d = b && def(b.type);
+      return b ? { block: b.id, is: b.initialState ?? d?.initialState ?? "state" } : undefined;
+    }
+    return undefined;
+  };
+
+  const onConnect = (c: Connection) => {
+    if (!c.source || !c.target || c.source === c.target) return;
+    const leaf = leafFor(c.source);
+    if (!leaf) return;
+    const what = describeCondition(leaf);
+    if (c.target.startsWith("blk:")) {
+      const id = c.target.slice(4);
+      const b = project.blocks.find((x) => x.id === id)!;
+      const d = def(b.type);
+      const action = d?.actions[0]?.id ?? "run";
+      update((p) => {
+        p.blocks.find((x) => x.id === id)!.interlocks.push({ action, requires: leaf, onBlocked: "wait" });
+      });
+      select({ kind: "block", id, interlock: b.interlocks.length });
+      notify(`Added an interlock: ${id}.${action} waits until ${what}. Pick the action and state in the panel on the right.`);
+    } else if (c.target.startsWith("sig:")) {
+      const name = c.target.slice(4);
+      update((p) => {
+        p.signals[name] = andWith(p.signals[name], leaf);
+      });
+      select({ kind: "signal", id: name });
+      notify(`Signal ${name} now also needs ${what}. Change AND / OR in the panel on the right.`);
+    } else if (c.target.startsWith("rule:")) {
+      const i = Number(c.target.slice(5));
+      update((p) => {
+        p.rules[i]!.never = andWith(p.rules[i]!.never, leaf);
+      });
+      select({ kind: "rule", index: i });
+    }
+  };
+
+  return (
+    <ReactFlow
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={nodeTypes}
+      onNodesChange={onNodesChange}
+      onConnect={onConnect}
+      onNodeDragStop={(_e, _n, dragged) =>
+        update((p) => {
+          for (const n of dragged) {
+            const pos = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
+            if (n.id.startsWith("blk:")) {
+              const b = p.blocks.find((x) => x.id === n.id.slice(4));
+              if (b) b.layout = pos;
+            } else {
+              p.diagram ??= { signals: {}, rules: {} };
+              if (n.id.startsWith("sig:")) p.diagram.signals[n.id.slice(4)] = pos;
+              else p.diagram.rules[p.rules[Number(n.id.slice(5))]!.name] = pos;
+            }
+          }
+        })
+      }
+      onNodeClick={(_e, n) => {
+        if (n.id.startsWith("blk:")) select({ kind: "block", id: n.id.slice(4) });
+        else if (n.id.startsWith("sig:")) select({ kind: "signal", id: n.id.slice(4) });
+        else select({ kind: "rule", index: Number(n.id.slice(5)) });
+      }}
+      onEdgeClick={(_e, e) => {
+        if (e.id.startsWith("il:")) {
+          const d = e.data as { block: string; interlock: number };
+          select({ kind: "block", id: d.block, interlock: d.interlock });
+        } else if (e.id.startsWith("sg:")) select({ kind: "signal", id: e.target.slice(4) });
+        else select({ kind: "rule", index: Number(e.target.slice(5)) });
+      }}
+      onPaneClick={() => select({ kind: "project" })}
+      deleteKeyCode={null}
+      fitView
+      fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+      minZoom={0.2}
+    >
+      <Background gap={20} />
+      <Controls showInteractive={false} />
+    </ReactFlow>
+  );
+}

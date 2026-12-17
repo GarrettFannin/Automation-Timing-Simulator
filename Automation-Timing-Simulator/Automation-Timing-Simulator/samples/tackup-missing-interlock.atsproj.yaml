@@ -1,0 +1,166 @@
+# DELIBERATELY BROKEN copy of tackup-swing-arms: the device interlocks were left out, so the swing arms
+# extend while carriage 3 is still beyond 2500 mm. The rule catches it.
+#
+# Tack Up station (example with PLACEHOLDER numbers, to exercise the engine).
+#
+# Rule from the machine description: while the swing arms are extended, carriage 3 must stay
+# below 2500 mm; while carriage 3 is beyond 2500 mm, the swing arms must not extend.
+# Modelled three ways, each with its own job:
+#   - signals:    ArmsClear and CarriageClear, the logic (AND) between the devices
+#   - interlocks: on the devices themselves, obeyed whatever step commands them
+#                 (arms may only extend while the carriage is clear; the carriage may only
+#                  move past 2500 mm while both arms are retracted)
+#   - rules:      "never arms out with the carriage past 2500 mm", checked at every moment
+# The steps only describe the sequence. arms_in asks for the arms as soon as the carriage starts
+# home; the interlock holds them until the carriage has passed 2500 mm.
+format: ats-project
+formatVersion: 1
+savedWith: "00.04.00"
+name: Tack Up swing arms - missing interlock example
+description: Placeholder times. Shows steps, signals, device interlocks and a collision rule.
+
+plc:
+  scanTime:    { min: 5, typ: 10, max: 15 }
+  inputDelay:  { min: 1, typ: 2,  max: 3 }
+  outputDelay: { min: 1, typ: 2,  max: 3 }
+
+simulation:
+  parts: 12
+  partDoneStep: unload
+
+blocks:
+  - id: Operator
+    layout: { x: 40, y: 300 }
+    type: two_hand_start@1
+    label: Operator load and two-hand start
+    params:
+      operator_time:  { min: 2000, typ: 3000, max: 5000 }
+      press_skew:     { min: 0, typ: 100, max: 300 }
+      sync_window:    500
+      input_debounce: 10
+
+  - id: Carriage3
+    layout: { x: 40, y: 40 }
+    type: servo_axis@1
+    label: Servo carriage 3
+    params:
+      speed:  300
+      accel:  1500
+      settle: { min: 20, typ: 50, max: 100 }
+    positions: { home: 0, work: 3000 }
+    startPosition: home
+
+  - id: Tack
+    layout: { x: 40, y: 540 }
+    type: timed_process@1
+    label: Tack weld at work position
+    params:
+      process_time: { min: 1500, typ: 2000, max: 2500 }
+
+  - id: SwingArmL
+    layout: { x: 720, y: 40 }
+    type: pneumatic_cylinder@1
+    label: Swing arm left
+    params:
+      valve_response:         { min: 10, typ: 15, max: 25 }
+      extend_time:            { min: 900, typ: 1000, max: 1200 }
+      retract_time:           { min: 900, typ: 1000, max: 1200 }
+      sensor_debounce:        10
+      extend_clear_fraction:  1
+      retract_clear_fraction: 0.8
+
+  - id: SwingArmR
+    layout: { x: 720, y: 300 }
+    type: pneumatic_cylinder@1
+    label: Swing arm right
+    params:
+      valve_response:         { min: 10, typ: 15, max: 25 }
+      extend_time:            { min: 900, typ: 1000, max: 1200 }
+      retract_time:           { min: 900, typ: 1000, max: 1200 }
+      sensor_debounce:        10
+      extend_clear_fraction:  1
+      retract_clear_fraction: 0.8
+
+  - id: ArmTack
+    layout: { x: 380, y: 540 }
+    type: timed_process@1
+    label: Tack with swing arms in
+    params:
+      process_time: 800
+
+  - id: Unload
+    layout: { x: 720, y: 560 }
+    type: shuttle_transfer@1
+    label: Unload shuttle
+    params:
+      transfer_time: { min: 1000, typ: 1200, max: 1500 }
+      return_time:   { min: 800, typ: 1000, max: 1200 }
+
+signals:
+  ArmsClear:
+    all:
+      - { block: SwingArmL, is: retracted }
+      - { block: SwingArmR, is: retracted }
+  CarriageClear: { block: Carriage3, position: { below: 2500 } }
+
+rules:
+  - name: Swing arms vs carriage 3
+    never:
+      all:
+        - { not: { signal: ArmsClear } }
+        - { block: Carriage3, position: { above: 2500 } }
+
+steps:
+  - id: load
+    name: Operator loads part
+    # The load nest is free once carriage 3 has taken the part ahead out.
+    startWhen: { step: carriage_out, is: done, part: previous }
+    actions: [Operator.start]
+
+  - id: carriage_out
+    name: Carriage 3 to work
+    startWhen:
+      all:
+        - { step: load, is: done }
+        - { step: carriage_home, is: done, part: previous }
+    actions:
+      - { do: Carriage3.move, to: work }
+
+  - id: tack
+    name: Tack weld
+    actions: [Tack.run]
+
+  - id: carriage_home
+    name: Carriage 3 home
+    actions:
+      - { do: Carriage3.move, to: home }
+
+  - id: arms_in
+    name: Swing arms in
+    # Ask for the arms as soon as the carriage starts home; the interlocks hold them until it is clear.
+    startWhen: { step: carriage_home, is: started }
+    actions: [SwingArmL.extend, SwingArmR.extend]
+
+  - id: arm_tack
+    name: Tack with arms in
+    actions: [ArmTack.run]
+
+  - id: arms_out
+    name: Swing arms out
+    actions: [SwingArmL.retract, SwingArmR.retract]
+
+  - id: unload
+    name: Shuttle part out
+    actions: [Unload.to_b]
+
+  - id: shuttle_back
+    name: Shuttle returns
+    actions: [Unload.to_a]
+
+# Editor only: where the signal and rule boxes sit on the device diagram.
+diagram:
+  signals:
+    CarriageClear: { x: 400, y: 60 }
+    ArmsClear: { x: 1060, y: 160 }
+  rules:
+    Swing arms vs carriage 3: { x: 1060, y: 400 }

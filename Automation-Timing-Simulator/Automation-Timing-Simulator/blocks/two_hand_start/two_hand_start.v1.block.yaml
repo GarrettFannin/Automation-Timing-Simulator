@@ -1,0 +1,36 @@
+# Operator two-hand start: two palm buttons pressed within the sync window.
+schema: ats-block/2
+type: two_hand_start
+version: 1
+name: Two-hand start
+category: Operator
+description: >
+  The operator reaches the buttons and presses both. The start action is done once both
+  buttons are pressed and debounced. Waiting for the operator shows up as this block's time.
+
+states: [idle, pressing]
+initialState: idle
+
+params:
+  - { id: operator_time,  kind: time, description: From the request until the first button is pressed }
+  - { id: press_skew,     kind: time, description: Gap between the first and second button }
+  - { id: sync_window,    kind: time, description: Longest allowed gap between the two buttons (safety rule) }
+  - { id: input_debounce, kind: time, description: Button input debounce }
+
+io:
+  - { id: pb_left,  direction: DI, device: Palm button, description: Left palm button }
+  - { id: pb_right, direction: DI, device: Palm button, description: Right palm button }
+
+actions:
+  - id: start
+    during: pressing
+    endState: idle
+    phases:
+      - { id: operator, duration: operator_time }
+      - { id: skew,     duration: press_skew }
+      - { id: debounce, duration: input_debounce }
+    io:
+      - { io: pb_left,  value: true,  at: operator.end }
+      - { io: pb_right, value: true,  at: skew.end }
+      - { io: pb_left,  value: false, at: end }
+      - { io: pb_right, value: false, at: end }

@@ -1,0 +1,71 @@
+# How the simulation works
+
+```
+npm run simulate -- samples/tackup-swing-arms.atsproj.yaml
+npm run simulate -- machine.atsproj.yaml --parts 20
+npm run simulate -- machine.atsproj.yaml --json results.json
+```
+
+## What it does
+
+The engine is **event based**: it jumps from one moment to the next (a valve shifted, a sensor made,
+an axis passed 2500 mm) instead of stepping through time. Results are exact for the numbers given and
+take a fraction of a second.
+
+It runs **several parts back to back** (12 by default), each going through the steps in order, with parts
+overlapping wherever the step conditions allow. It does this three times: best case, typical and worst case.
+
+## Timing rules
+
+| Thing | Time it takes |
+|---|---|
+| A step's condition becomes true → the step starts | one PLC reaction: input delay + one scan |
+| An action inside a step waits for its own condition → requested | one PLC reaction |
+| Action requested → device starts | output delay, after the device is free |
+| Device busy with another action | the request waits its turn (first come, first served) |
+| Interlock on the action is off | the request is held until it turns on (or faults, if set to) |
+| An action's phases | as defined by the block (valve, travel, debounce, settle...) |
+| Axis move | distance / speed, with acceleration and deceleration (trapezoid) |
+
+A device does **one action at a time**. This is how shared devices (a carriage, a robot, an operator)
+become bottlenecks without any extra wiring.
+
+If an action is already satisfied (a cylinder told to extend when already extended, an axis told to go
+where it already is) it completes at once.
+
+## Results
+
+| Result | Meaning |
+|---|---|
+| **Cycle time** | Time between finished parts once running steadily. Found by running until the pattern repeats (also handles alternating patterns of 2-4 parts). |
+| **Parts per hour** | 3600 s / cycle time. |
+| **Part time** | Time one part spends in the machine, first step start to part done. |
+| **First part out** | Time until the first finished part, from an empty machine. |
+| **Steps for one part** | Text chart of when each step runs for one steady-state part. Dots show waiting. |
+| **Waiting** | For each step, time between its turn coming (the steps it follows are done) and it starting, and what it waited for. This is waste to look at. |
+| **Held by interlocks** | For each action, how long an interlock held it in steady state, and which condition was off. |
+| **Busy share** | How much of the steady-state cycle each device is busy. The busiest is usually the bottleneck. |
+
+`--json` writes everything, including the full event trace (every state change, I/O change and moment),
+which the charts and playback will use.
+
+## Logic errors it catches while running
+
+| Problem | What you see |
+|---|---|
+| **Stuck / deadlock**: nothing else can happen but parts are unfinished | Status STUCK, the time, and for each stuck step what it is waiting for, e.g. "Swing arms in cannot start. Waiting for: Carriage3 position < 2500 mm (it is at 3000 mm)". |
+| **Wrong state**: an action commanded from a state it does not allow | Status FAULT with the step, part and time. |
+| **Rule broken (collision)**: a `never` rule became true | Status RULE BROKEN, the time, and each device in the rule with its state / position and the part and step that last moved it. |
+| **Interlock set to fault** was off when the action was commanded | Status FAULT naming the interlock and what was off. |
+| **Action did nothing because another part left the device that way**, e.g. part 2's clamp "extends" while part 1 still holds it, or an axis "moves" to where part 1 left it | A warning naming the step: usually a missing condition on the previous part. |
+
+Checks that find problems **before** running (deadlock loops in the conditions, impossible steps,
+missing interlocks between zones) come in phase 2.
+
+## Limits to know
+
+- Best and worst case set **all** values to their min or max together. Sometimes that changes the order of
+  events, so the true worst case can sit in between; the report notes when this happens. Phase 3 adds
+  sensitivity analysis and random sampling.
+- Times are exact for the numbers entered. The answer is only as good as those numbers; ranges show how much
+  that uncertainty matters.

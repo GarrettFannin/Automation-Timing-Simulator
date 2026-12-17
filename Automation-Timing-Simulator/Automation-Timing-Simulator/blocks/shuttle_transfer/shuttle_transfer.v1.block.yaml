@@ -1,0 +1,49 @@
+# Two-position part transfer: shuttle, pick-and-place, robot move, or a person carrying a part.
+# Moves the part from A to B in transfer_time and returns empty in return_time.
+schema: ats-block/2
+type: shuttle_transfer
+version: 1
+name: Transfer (A to B)
+category: Transfer
+description: >
+  Moves a part from station A to station B and returns. Use for shuttles, simple robot moves
+  or manual transfers (give manual moves a wide min/typ/max range).
+
+states: [at_a, to_b, at_b, to_a]
+initialState: at_a
+
+params:
+  - { id: transfer_time, kind: time, description: Time to move a part from A to B (including pick and release) }
+  - { id: return_time,   kind: time, description: Time to return empty from B to A }
+
+io:
+  - { id: cmd_to_b, direction: DO, description: Move to B }
+  - { id: cmd_to_a, direction: DO, description: Move to A }
+  - { id: sen_at_a, direction: DI, description: At A }
+  - { id: sen_at_b, direction: DI, description: At B }
+
+actions:
+  - id: to_b
+    from: [at_a]
+    during: to_b
+    endState: at_b
+    skipWhen: inEndState
+    phases:
+      - { id: move, duration: transfer_time }
+    io:
+      - { io: cmd_to_b, value: true,  at: start }
+      - { io: sen_at_a, value: false, at: start }
+      - { io: sen_at_b, value: true,  at: end }
+      - { io: cmd_to_b, value: false, at: end }
+  - id: to_a
+    from: [at_b]
+    during: to_a
+    endState: at_a
+    skipWhen: inEndState
+    phases:
+      - { id: move, duration: return_time }
+    io:
+      - { io: cmd_to_a, value: true,  at: start }
+      - { io: sen_at_b, value: false, at: start }
+      - { io: sen_at_a, value: true,  at: end }
+      - { io: cmd_to_a, value: false, at: end }

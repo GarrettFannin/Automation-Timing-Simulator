@@ -1,0 +1,260 @@
+# Project file format (`ats-project`, format version 1)
+
+A project file describes one machine. It is plain YAML text, named `<something>.atsproj.yaml`,
+so it can be read and edited in any text editor and compared line by line in Git.
+
+Its main parts:
+
+- **blocks**: the devices on the machine (cylinders, servo axes, operators, transfers, processes), each storing all
+  its values, plus any **interlocks** the hardware enforces
+- **signals**: named AND / OR / NOT logic between devices, like internal PLC bits
+- **steps**: what the machine does for every part, in order, with the conditions for each step to start
+- **rules**: things that must never happen (collisions), checked at every moment
+- **simulation**: how many parts to run to reach steady state
+
+Steps say what the sequence wants. Interlocks say what the hardware allows. Rules say what must never happen.
+
+See `samples/tackup-swing-arms.atsproj.yaml` for a complete example.
+
+## Header and PLC timing
+
+```yaml
+format: ats-project
+formatVersion: 1
+savedWith: "00.04.00"        # app version that last saved the file (quotes required)
+name: Tack Up swing arms and carriage 3
+description: Optional free text.
+
+plc:                         # PLC timing for this machine
+  scanTime:    { min: 5, typ: 10, max: 15 }
+  inputDelay:  { min: 1, typ: 2,  max: 3 }
+  outputDelay: { min: 1, typ: 2,  max: 3 }
+
+simulation:
+  parts: 12                  # parts to simulate; steady state usually settles after a few
+  partDoneStep: unload       # the step whose completion counts as a finished part (default: last step)
+```
+
+## Blocks
+
+```yaml
+blocks:
+  - id: Carriage3            # unique name: letters, digits, _
+    type: servo_axis@1       # block type @ block version
+    label: Servo carriage 3  # optional display name
+    params:                  # every value, written in full when the block was placed
+      speed:  300            # mm/s
+      accel:  1500           # mm/s²
+      settle: { min: 20, typ: 50, max: 100 }   # ms
+    positions: { home: 0, work: 3000 }         # axis blocks: named positions, mm
+    startPosition: home                        # axis blocks: where it is at the start
+    interlocks:                                # see "Signals, interlocks and rules" below
+      - action: move
+        entering: { above: 2500 }
+        requires: { signal: ArmsClear }
+
+  - id: SwingArmL
+    type: pneumatic_cylinder@1
+    initialState: retracted  # optional; default is the block's own initial state
+    params: { ... }
+```
+
+## Signals, interlocks and rules
+
+These describe the **machine itself**, so their conditions can only test device states, axis positions
+and other signals (not steps or moments).
+
+### Signals: named logic between devices
+
+```yaml
+signals:
+  ArmsClear:
+    all:
+      - { block: SwingArmL, is: retracted }
+      - { block: SwingArmR, is: retracted }
+  CarriageClear: { block: Carriage3, position: { below: 2500 } }
+```
+
+Use them anywhere a condition goes: `{ signal: ArmsClear }`. Signals can use other signals (not in a loop).
+In the editor they will be drawn as AND / OR gates between devices.
+
+### Interlocks: what the hardware allows
+
+On a block, per action. The action is **held** while `requires` is false, whatever step commands it,
+like a PLC output that will not energise.
+
+```yaml
+  - id: SwingArmL
+    type: pneumatic_cylinder@1
+    interlocks:
+      - { action: extend, requires: { signal: CarriageClear }, name: Left arm vs carriage }
+  - id: Carriage3
+    type: servo_axis@1
+    interlocks:
+      - action: move
+        entering: { above: 2500 }        # axis moves only: applies only to moves going into this zone
+        requires: { signal: ArmsClear }
+        onBlocked: wait                  # wait (default) or fault (stop the simulation and report)
+```
+
+Hold time is reported ("Held by interlocks"), so an interlock that costs cycle time shows up.
+
+### Rules: what must never happen
+
+```yaml
+rules:
+  - name: Swing arms vs carriage 3
+    never:
+      all:
+        - { not: { signal: ArmsClear } }
+        - { block: Carriage3, position: { above: 2500 } }
+```
+
+Checked at every moment of the simulation, including part way through moves. If a rule becomes true
+the report says **RULE BROKEN**, when, and which devices were where (and which part and step moved them).
+Rules back up interlocks: if an interlock is missing or wrong, the rule still catches the collision.
+
+## Steps
+
+Each step runs once **per part**. A step has a start condition, actions, and a completion condition.
+
+```yaml
+steps:
+  - id: carriage_out
+    name: Carriage 3 to work
+    startWhen:
+      all:
+        - { step: load, is: done }
+        - { step: carriage_home, is: done, part: previous }
+        - { block: SwingArmL, is: retracted }
+        - { block: SwingArmR, is: retracted }
+    actions:
+      - { do: Carriage3.move, to: work }
+
+  - id: arms_in
+    name: Swing arms in
+    startWhen:
+      all:
+        - { step: carriage_home, is: started }
+        - { block: Carriage3, position: { below: 2500 } }
+    actions: [SwingArmL.extend, SwingArmR.extend]
+```
+
+### Start conditions (`startWhen`)
+
+| Condition | True when |
+|---|---|
+| `{ block: SwingArmL, is: retracted }` | the block is in that state |
+| `{ block: Carriage3, position: { below: 2500 } }` | an axis is below (or `above`) a position, mm |
+| `{ step: load, is: done }` | a step is `done`, `started`, `running` or `not_started` for this part |
+| `{ step: unload, is: done, part: previous }` | ... for the part ahead |
+| `{ after: Clamp.extend.clear_for_motion }` | a moment of an action has happened for this part |
+| `{ after: Clamp.extend.started, delay: 300 }` | ... plus a delay, ms |
+| `{ afterStep: load, event: started, delay: 200 }` | a step's `started` / `done` moment, plus a delay |
+| `{ signal: ArmsClear }` | a named signal is on |
+| `{ all: [...] }`, `{ any: [...] }`, `{ not: ... }` | combine conditions |
+
+Every action has the moments `started` and `done`; some blocks add more (the cylinder has `clear_for_motion`).
+For the first part, conditions on the "previous part" count as met.
+
+**If `startWhen` is left out**, the step starts when the step above it is done (the first step: right away).
+**If you write `startWhen`, it replaces that default**, so include the step(s) it follows.
+
+Two rules always apply as well:
+
+1. A step finishes one part before it starts the next (a station holds one part).
+2. A step never starts before the step listed above it has started, for the same part.
+
+### Actions
+
+- `Clamp.extend`: start the action when the step starts.
+- `{ do: Carriage3.move, to: work }`: actions that need a target take a named position or a value in mm.
+- `{ do: Slide.extend, startWhen: { after: Clamp.extend.clear_for_motion } }`: an action inside a step
+  can wait for its own condition (overlapping motions within a step).
+
+A block does one action at a time. If it is busy (for example with the part ahead), the action waits for it.
+If the block has an interlock on the action, the action is also held until the interlock is on.
+
+### Completion (`completesWhen`)
+
+Left out: the step is complete when all its actions are done. Or give a condition, e.g. the step is complete
+as soon as a moment has happened, while its actions carry on.
+
+## Editor layout (optional)
+
+The app saves where boxes sit. These fields have no effect on results; leave them out in hand-written files.
+
+```yaml
+blocks:
+  - id: Clamp
+    layout: { x: 380, y: 40 }      # box on the device diagram
+steps:
+  - id: load
+    layout: { x: 40, y: 30 }       # box on the step chart
+diagram:                           # signal and rule boxes on the device diagram, by name
+  signals:
+    ArmsClear: { x: 1060, y: 160 }
+  rules:
+    Swing arms vs carriage 3: { x: 1060, y: 400 }
+```
+
+When the app saves a file it writes tidy YAML (ranges and short conditions on one line) and does **not** keep
+comments; use the `notes` fields for anything that should stay with the machine.
+
+## Station templates (`*.atstemplate.yaml`)
+
+A template is a piece of a machine for reuse: `format: ats-template`, `formatVersion: 1`, `savedWith`, `name`,
+`description`, and `blocks`, `signals`, `steps`, `rules` written exactly as in a project. The app makes them
+(*Save steps as template*) and inserts them with automatic renaming; see [app.md](app.md).
+
+## Times and ranges
+
+Times are **milliseconds**, distances **mm**, speeds **mm/s**, accelerations **mm/s²**.
+Write one number (`400`) or a range `{ min: 350, typ: 450, max: 600 }`; min ≤ typ ≤ max.
+The simulator runs **best case** (everything fastest: shortest times, highest speeds), **typical**, and
+**worst case**.
+
+## Where values come from, and what never changes them
+
+**Every block stores all of its values in the project file.** When a block is placed it gets the company
+defaults (`config/defaults.yaml`) as they are at that moment. After that:
+
+- Changing the company defaults **never** changes an existing project. Blocks placed afterwards get the new values.
+- A block missing a value is reported as an error (run `fill-defaults`, below).
+- To change values on purpose, in one place or many, use find and replace.
+
+### Find and replace values
+
+Nothing is saved unless you add `--apply`; without it you get a preview.
+
+```
+npm run find-replace -- machine.atsproj.yaml --param sensor_debounce
+npm run find-replace -- machine.atsproj.yaml --param sensor_debounce --type pneumatic_cylinder --value 10 --set 15
+npm run find-replace -- machine.atsproj.yaml --param sensor_debounce --type pneumatic_cylinder --value 10 --set 15 --apply
+npm run find-replace -- machine.atsproj.yaml --param extend_time --blocks SwingArmL,SwingArmR --set 800/900/1100 --apply
+npm run find-replace -- machine.atsproj.yaml --param valve_response --differs
+npm run find-replace -- machine.atsproj.yaml --param valve_response --differs --set default --apply
+```
+
+Filters: `--type` (block type), `--blocks` (ids, comma separated), `--value` (current value), `--differs`
+(differs from today's company default). Values: `15`, `350/450/600` (min/typ/max), `true`, `false`, or `default`.
+
+Saving changes only the matched values (everything else in the file stays exactly as it was), stamps
+`savedWith`, and refuses a change that would make the file invalid.
+
+### Fill missing values
+
+```
+npm run fill-defaults -- machine.atsproj.yaml           # preview
+npm run fill-defaults -- machine.atsproj.yaml --apply   # save
+```
+
+Adds today's company default for any block value or PLC value that is missing. Existing values are never changed.
+
+## Rules that keep files safe
+
+- A file is never changed by opening, checking or simulating it.
+- A block type that is not installed is reported but kept in the file, unchanged.
+- Older apps refuse files from newer minor/major versions (see [versioning.md](versioning.md)).
+- YAML tip: in the short `{ … }` form, put text that contains a comma or colon in quotes. The checker catches it if you forget.
+- Avoid YAML anchors (`&name` / `*name`) for values: find and replace edits each block separately.

@@ -1,0 +1,111 @@
+# Changelog
+
+Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
+
+## 00.07.00 (phase 4: the app)
+
+- **Windows app** (Electron + React Flow): build a machine with boxes and lines.
+  - **Step chart**: steps as boxes; draw a line to make a step wait for another (a line upwards = the part ahead);
+    click a line to change or delete it; default "next in list" lines shown.
+  - **Devices & interlocks**: place devices from the library (company defaults written in full); draw a line to a
+    device to add an interlock, to a signal or rule to add to its logic.
+  - Panels for every step, device, signal, rule and line, with an AND / OR / NOT condition editor, min / typ / max
+    values, values that differ from today's company defaults marked with a *use it* link.
+  - Live Problems list (file checks and logic findings), Run (F5) with the full report inside the app, save report.
+  - Station templates: save selected steps with their devices and signals; insert with automatic renaming.
+  - Undo / redo, unsaved-changes prompts, version check when opening (newer minor versions refused).
+- **Installer**: `npm run dist` builds a per-user NSIS installer (unsigned) with blocks, defaults, examples and
+  templates included.
+- File format: optional `layout` on steps, optional `diagram` (signal and rule box positions). Files that use them
+  need 00.07.00; nothing else changed. Renaming moves the diagram positions too.
+- Editing functions for the app and future tools: place block, rename everywhere, tidy YAML writer (reads back
+  identically), template extract / insert.
+- Example machines have tidy diagram layouts. Starter template: *Swing arm pair*.
+- 85 tests.
+
+## 00.06.00 (phase 3: results)
+
+- **What to speed up**: cycle time saved if each value (or group of equal values) is 10% faster; the top items are
+  the bottleneck. Groups are listed only when they gain more than their best member.
+- **Which uncertain values matter**: cycle time with each ranged value at its best and worst, everything else typical.
+- **Spread**: repeatable random runs (200 by default, triangular min/typ/max), 5% / median / 95%, and how many runs
+  got stuck or faulted.
+- `npm run report`: self-contained HTML report with results, problems, timing bars per step and per device
+  (coloured by part; waiting, interlock holds and never-started steps marked), a bit chart of every I/O signal,
+  a time cursor with play and speed, waiting / holds / busy share, and the bottleneck and uncertainty charts.
+  For a stuck machine the charts show the run up to the moment it stopped.
+- `npm run simulate` prints the speed-up, sensitivity and spread (`--quick` skips them, `--samples N`).
+- Fix: `timed_process` now drops its `complete` signal when the next run starts (block edited in place, allowed
+  before 01.00.00).
+- 74 tests.
+
+## 00.05.00 (phase 2: logic checks)
+
+Finds logic errors from the project file alone, before simulating. No file format changes.
+
+- `npm run logic`: deadlock loops between steps; deadlocks where a step (or an interlock on its actions) needs a
+  device state that only steps waiting for it can produce, explained as a chain of waits; steps that can never
+  start; actions held forever by an interlock; completion conditions and signals that can never be true; rules
+  with actions no interlock protects (naming the devices the interlock should check); actions that may be
+  commanded from a wrong state (first part and steady running); blocks no step uses.
+- `npm run simulate` shows the logic checks at the top of the report and in `--json`.
+- Samples: the Tack Up and clamp machines pass clean; the deadlock sample's loop is found before running;
+  the missing-interlock sample gets the three unprotected actions. 64 tests.
+
+## 00.04.00
+
+Physical dependencies between devices, separate from the step sequence.
+
+- `signals:` named AND / OR / NOT logic over device states and positions, usable in any condition as `{ signal: Name }`.
+- `interlocks:` on blocks, per action: the action is held until the condition is on, whatever step commands it
+  (default `wait`; `onBlocked: fault` stops with a fault). Axis interlocks can apply only to moves `entering` a zone.
+- `rules:` with `never:` conditions, checked at every moment including part way through moves. Broken rules are
+  reported with the time, the devices' states and positions, and the part and step that moved them.
+- Report: "Held by interlocks" section, RULE BROKEN status; `simulate` exits with an error code when a rule is broken.
+- The "did nothing because another part left it there" warning now also covers axis moves.
+- Checks: unknown signals, signals that refer to each other in a loop, and signals / interlocks / rules that test
+  steps or moments (they may only test the machine itself).
+- Samples: Tack Up now uses signals, device interlocks and a collision rule; new `tackup-missing-interlock` sample
+  shows the rule catching the crash. 54 tests.
+
+## 00.03.00 (phase 1: the simulation engine)
+
+Machines are now modelled as devices with states plus steps with start conditions, and they can be simulated.
+
+- Block format `ats-block/2`: states, actions made of timed phases, axis moves (distance / speed / acceleration),
+  automatic `started` / `done` moments on every action, extra moments such as `clear_for_motion`, `skipWhen`.
+- Project format: `steps` with `startWhen` (device states, axis positions, other steps, the previous part,
+  moments plus delays, all / any / not), action calls with targets and their own start conditions, `completesWhen`.
+  Device-level `connect` links and `timedOutputs` were replaced by step conditions. `simulation:` section.
+- Blocks: `pneumatic_cylinder@1`, `servo_axis@1`, `two_hand_start@1`, `timed_process@1`, `shuttle_transfer@1`.
+  The AND and timer blocks were removed: step conditions do that job.
+- `npm run simulate`: multi-part simulation to steady state in best / typical / worst case. Reports cycle time,
+  parts per hour, part time, first part out, steps for one part, waiting with reasons, and busy share per device.
+  `--json` writes everything including the full event trace.
+- Logic errors while running: stuck / deadlock report with what each step waits for, wrong-state faults,
+  and warnings when an action does nothing because another part left the device that way.
+- find-replace and fill-defaults now change only the edited values in the file text (spacing and comments kept);
+  fill-defaults also fills missing PLC values.
+- Samples: Tack Up swing arms and carriage 3, a deliberate deadlock version of it, and clamp-and-slide. 45 tests.
+
+## 00.02.00
+
+Project files now store every value in full; company defaults never change an existing project.
+
+- Removed the project `defaults:` section. Each block stores all its parameter values, written when it is placed.
+- Changing `config/defaults.yaml` affects only blocks placed afterwards.
+- New `npm run find-replace`: find a parameter across blocks (filter by type, ids, value, or "differs from
+  today's default") and change them together. Preview first; `--apply` saves. Keeps comments; refuses invalid changes.
+- New `npm run fill-defaults`: add today's defaults for missing values only.
+- Sample project updated to store all values. 33 tests.
+
+## 00.01.00 (phase 0: the contract)
+
+- Project file format `ats-project` v1 (YAML), with `savedWith` version stamp.
+- Block definition format `ats-block/1`: trigger and status inputs, event and status outputs,
+  time/fraction parameters with min/typ/max ranges, physical I/O, step-based actions, built-in logic.
+- Company defaults file `ats-config` v1 (`config/defaults.yaml`, placeholder values).
+- Blocks: `pneumatic_cylinder@1`, `two_hand_start@1`, `and_gate@1`, `on_delay_timer@1`.
+- Sample project `samples/two-hand-clamp.atsproj.yaml`.
+- Checks: block definitions, project links and parameters, and the "which version may open this
+  file" rule (`npm run check`, 23 tests).

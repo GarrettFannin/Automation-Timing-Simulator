@@ -1,0 +1,144 @@
+# DELIBERATELY BROKEN copy of tackup-swing-arms, to show how a deadlock is reported.
+# The swing arms are put in BEFORE the carriage goes home, but they may only extend once the
+# carriage is below 2500 mm, and the carriage only goes home after the arms are in. Neither can happen.
+#
+# Tack Up station (example with PLACEHOLDER numbers, to exercise the engine).
+#
+# Rule from the machine description: while the swing arms are extended, carriage 3 must stay
+# below 2500 mm; while carriage 3 is beyond 2500 mm, the swing arms must not extend.
+# Here that is modelled as step conditions:
+#   - carriage_out (to 3000 mm) only starts when both arms are retracted
+#   - arms_in starts once the carriage, on its way home, has passed below 2500 mm
+format: ats-project
+formatVersion: 1
+savedWith: "00.04.00"
+name: Tack Up swing arms - deadlock example
+description: Placeholder times. Shows step conditions on device states, axis position and other parts.
+
+plc:
+  scanTime:    { min: 5, typ: 10, max: 15 }
+  inputDelay:  { min: 1, typ: 2,  max: 3 }
+  outputDelay: { min: 1, typ: 2,  max: 3 }
+
+simulation:
+  parts: 12
+  partDoneStep: unload
+
+blocks:
+  - id: Operator
+    layout: { x: 40, y: 300 }
+    type: two_hand_start@1
+    label: Operator load and two-hand start
+    params:
+      operator_time:  { min: 2000, typ: 3000, max: 5000 }
+      press_skew:     { min: 0, typ: 100, max: 300 }
+      sync_window:    500
+      input_debounce: 10
+
+  - id: Carriage3
+    layout: { x: 40, y: 40 }
+    type: servo_axis@1
+    label: Servo carriage 3
+    params:
+      speed:  300
+      accel:  1500
+      settle: { min: 20, typ: 50, max: 100 }
+    positions: { home: 0, work: 3000 }
+    startPosition: home
+
+  - id: Tack
+    layout: { x: 40, y: 540 }
+    type: timed_process@1
+    label: Tack weld at work position
+    params:
+      process_time: { min: 1500, typ: 2000, max: 2500 }
+
+  - id: SwingArmL
+    layout: { x: 720, y: 40 }
+    type: pneumatic_cylinder@1
+    label: Swing arm left
+    params:
+      valve_response:         { min: 10, typ: 15, max: 25 }
+      extend_time:            { min: 900, typ: 1000, max: 1200 }
+      retract_time:           { min: 900, typ: 1000, max: 1200 }
+      sensor_debounce:        10
+      extend_clear_fraction:  1
+      retract_clear_fraction: 0.8
+
+  - id: SwingArmR
+    layout: { x: 720, y: 300 }
+    type: pneumatic_cylinder@1
+    label: Swing arm right
+    params:
+      valve_response:         { min: 10, typ: 15, max: 25 }
+      extend_time:            { min: 900, typ: 1000, max: 1200 }
+      retract_time:           { min: 900, typ: 1000, max: 1200 }
+      sensor_debounce:        10
+      extend_clear_fraction:  1
+      retract_clear_fraction: 0.8
+
+  - id: ArmTack
+    layout: { x: 380, y: 540 }
+    type: timed_process@1
+    label: Tack with swing arms in
+    params:
+      process_time: 800
+
+  - id: Unload
+    layout: { x: 720, y: 560 }
+    type: shuttle_transfer@1
+    label: Unload shuttle
+    params:
+      transfer_time: { min: 1000, typ: 1200, max: 1500 }
+      return_time:   { min: 800, typ: 1000, max: 1200 }
+
+steps:
+  - id: load
+    name: Operator loads part
+    startWhen: { step: carriage_out, is: done, part: previous }
+    actions: [Operator.start]
+
+  - id: carriage_out
+    name: Carriage 3 to work
+    startWhen:
+      all:
+        - { step: load, is: done }
+        - { step: carriage_home, is: done, part: previous }
+        - { block: SwingArmL, is: retracted }
+        - { block: SwingArmR, is: retracted }
+    actions:
+      - { do: Carriage3.move, to: work }
+
+  - id: tack
+    name: Tack weld
+    actions: [Tack.run]
+
+  - id: arms_in
+    name: Swing arms in
+    startWhen:
+      all:
+        - { step: tack, is: done }
+        - { block: Carriage3, position: { below: 2500 } }
+    actions: [SwingArmL.extend, SwingArmR.extend]
+
+  - id: carriage_home
+    name: Carriage 3 home
+    startWhen: { step: arms_in, is: done }
+    actions:
+      - { do: Carriage3.move, to: home }
+
+  - id: arm_tack
+    name: Tack with arms in
+    actions: [ArmTack.run]
+
+  - id: arms_out
+    name: Swing arms out
+    actions: [SwingArmL.retract, SwingArmR.retract]
+
+  - id: unload
+    name: Shuttle part out
+    actions: [Unload.to_b]
+
+  - id: shuttle_back
+    name: Shuttle returns
+    actions: [Unload.to_a]

@@ -1,0 +1,74 @@
+# Small sample (made up): operator start -> clamp extends -> the slide starts when the clamp is 70% out
+# (clear for motion, inside the same step) -> press -> both retract -> next part.
+format: ats-project
+formatVersion: 1
+savedWith: "00.04.00"
+name: Clamp and slide (sample)
+description: Shows an action inside a step starting at another action's clear_for_motion.
+
+plc:
+  scanTime:    { min: 8, typ: 10, max: 12 }
+  inputDelay:  2
+  outputDelay: 2
+
+simulation:
+  parts: 8
+
+blocks:
+  - id: TwoHand
+    layout: { x: 40, y: 40 }
+    type: two_hand_start@1
+    params:
+      operator_time: { min: 800, typ: 1500, max: 3000 }
+      press_skew: { min: 0, typ: 100, max: 300 }
+      sync_window: 500
+      input_debounce: 10
+
+  - id: Clamp
+    layout: { x: 380, y: 40 }
+    type: pneumatic_cylinder@1
+    params:
+      valve_response: { min: 10, typ: 15, max: 25 }
+      extend_time: { min: 350, typ: 450, max: 600 }
+      retract_time: { min: 300, typ: 400, max: 500 }
+      sensor_debounce: 15
+      extend_clear_fraction: 0.7
+      retract_clear_fraction: 1
+
+  - id: Slide
+    layout: { x: 380, y: 300 }
+    type: pneumatic_cylinder@1
+    params:
+      valve_response: { min: 10, typ: 15, max: 25 }
+      extend_time: 600
+      retract_time: { min: 300, typ: 400, max: 500 }
+      sensor_debounce: 15
+      extend_clear_fraction: 1
+      retract_clear_fraction: 1
+
+  - id: Press
+    layout: { x: 720, y: 40 }
+    type: timed_process@1
+    params:
+      process_time: 1500
+
+steps:
+  - id: start
+    name: Operator start
+    # The next part can only be started once the previous part has been released.
+    startWhen: { step: release, is: done, part: previous }
+    actions: [TwoHand.start]
+
+  - id: clamp_and_slide
+    name: Clamp, then slide
+    actions:
+      - Clamp.extend
+      - { do: Slide.extend, startWhen: { after: Clamp.extend.clear_for_motion } }
+
+  - id: press
+    name: Press
+    actions: [Press.run]
+
+  - id: release
+    name: Retract both
+    actions: [Slide.retract, Clamp.retract]

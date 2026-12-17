@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import { checkLogic } from "../src/analysis/logic.js";
+import { validateProject } from "../src/validateProject.js";
+import { APP, CYL, config, library, projectFromYaml, sample } from "./helpers.js";
+
+const findings = (name: string) => checkLogic(sample(name), library);
+
+function check(body: string) {
+  const project = projectFromYaml(`
+format: ats-project
+formatVersion: 1
+savedWith: "${APP}"
+name: test
+plc: { scanTime: 10, inputDelay: 0, outputDelay: 0 }
+${body}`);
+  expect(validateProject(project, library, config, APP).filter((i) => i.severity === "error")).toEqual([]);
+  return checkLogic(project, library);
+}
+const cyl = (id: string, extra = "") => `  - { id: ${id}, type: pneumatic_cylinder@1, params: ${CYL}${extra} }`;
+
+describe("sample machines", () => {
+  it("finds nothing wrong with the Tack Up machine or the clamp sample", () => {
+    expect(findings("tackup-swing-arms")).toEqual([]);
+    expect(findings("clamp-slide")).toEqual([]);
+  });
+
+  it("finds the Tack Up deadlock before running, with the chain of waits", () => {
+    const f = findings("tackup-deadlock");
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ severity: "error", kind: "deadlock", title: 'Deadlock at step "Swing arms in"' });
+    expect(f[0]!.lines).toEqual([
+      '"Swing arms in" cannot start until Carriage3 position < 2500 mm (when its turn comes, Carriage3 is at 3000 mm).',
+      'Only "Carriage 3 home" makes that true, but:',
+      '  "Carriage 3 home" waits for "Swing arms in" to be done',
+    ]);
+  });
+
+  it("names the actions no interlock protects when the interlocks are missing", () => {
+    const f = findings("tackup-missing-interlock");
+    expect(f.map((x) => x.kind)).toEqual(["unprotected-rule", "unprotected-rule", "unprotected-rule"]);
+    expect(f.map((x) => x.title)).toEqual([
+      'Rule "Swing arms vs carriage 3": Carriage3.move has no interlock protecting it',
+      'Rule "Swing arms vs carriage 3": SwingArmL.extend has no interlock protecting it',
+      'Rule "Swing arms vs carriage 3": SwingArmR.extend has no interlock protecting it',
+    ]);
+    expect(f[1]!.lines[1]).toContain("requires Carriage3 to be clear");
+  });
+});
+
+describe("constructed problems", () => {
+  it("steps that wait for each other in a loop", () => {
+    const f = check(`blocks:
+${cyl("C")}
+steps:
+  - { id: a, startWhen: { step: b, is: done }, actions: [C.extend] }
+  - { id: b, actions: [C.retract] }
+`);
+    expect(f[0]).toMatchObject({ severity: "error", kind: "deadlock" });
+    expect(f[0]!.lines).toEqual(['"a" waits for "b" to be done', '"b" waits for "a" to be done']);
+  });
+
+  it("a step that needs a state no step ever produces", () => {
+    const f = check(`blocks:
+${cyl("C")}
+${cyl("D")}
+steps:
+  - { id: a, actions: [C.extend] }
+  - { id: b, startWhen: { all: [ { step: a, is: done }, { block: D, is: extended } ] }, actions: [C.retract] }
+`);
+    const never = f.find((x) => x.kind === "never-starts")!;
+    expect(never.title).toBe('Step "b" can never start');
+    expect(never.lines[1]).toBe("When its turn comes, D is retracted, and no step that can still run makes that true.");
+    expect(f.some((x) => x.kind === "unused" && x.title === "Block D is not used by any step")).toBe(true);
+  });
+
+  it("an interlock that can never be satisfied holds its action forever", () => {
+    const f = check(`blocks:
+${cyl("C", ", interlocks: [ { action: extend, requires: { block: D, is: extended }, name: C needs D out } ]")}
+${cyl("D")}
+steps:
+  - { id: a, actions: [C.extend] }
+  - { id: b, actions: [C.retract, D.retract] }
+`);
+    expect(f[0]).toMatchObject({ kind: "held-forever", title: 'C.extend in step "a" is held forever' });
+    expect(f[0]!.lines[0]).toBe('C.extend in "a" is held by "C needs D out" until D is extended.');
+  });
+
+  it("a step that waits for something only its own actions do", () => {
+    const f = check(`blocks:
+${cyl("C")}
+steps:
+  - { id: a, startWhen: { block: C, is: extended }, actions: [C.extend] }
+  - { id: b, actions: [C.retract] }
+`);
+    expect(f[0]).toMatchObject({ kind: "deadlock" });
+    expect(f[0]!.lines[1]).toBe("Only its own actions make that true.");
+  });
+
+  it("an action commanded from a state it does not allow", () => {
+    const f = check(`blocks:
+${cyl("C", ", initialState: extending")}
+steps:
+  - { id: a, actions: [C.extend] }
+`);
+    expect(f[0]).toMatchObject({ kind: "may-fault", severity: "warning" });
+    expect(f[0]!.lines[0]).toBe("When the step's turn comes for the first part, C is extending; extend is allowed from: retracted, retracting.");
+  });
+
+  it("completion conditions and signals that can never be true", () => {
+    const f = check(`blocks:
+${cyl("C")}
+${cyl("D")}
+signals:
+  DOut: { block: D, is: extended }
+steps:
+  - { id: a, actions: [C.extend, D.retract], completesWhen: { block: D, is: extended } }
+  - { id: b, actions: [C.retract] }
+`);
+    expect(f.map((x) => x.title)).toEqual(['Step "a" can never complete', "Signal DOut can never be on"]);
+  });
+
+  it("does not report waits that other steps resolve (no deadlock)", () => {
+    // b waits for C extended, which a (before it) produces: fine.
+    const f = check(`blocks:
+${cyl("C")}
+steps:
+  - { id: a, actions: [C.extend] }
+  - { id: b, startWhen: { all: [ { step: a, is: started }, { block: C, is: extended } ] }, actions: [C.retract] }
+`);
+    expect(f).toEqual([]);
+  });
+});

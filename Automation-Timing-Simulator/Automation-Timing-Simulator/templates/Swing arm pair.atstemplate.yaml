@@ -1,0 +1,55 @@
+# Station template: insert it from the editor (Templates > Insert template).
+format: ats-template
+formatVersion: 1
+savedWith: "00.07.00"
+name: Swing arm pair
+blocks:
+  - id: SwingArmL
+    type: pneumatic_cylinder@1
+    label: Swing arm left
+    params:
+      valve_response: { min: 10, typ: 15, max: 25 }
+      extend_time: { min: 900, typ: 1000, max: 1200 }
+      retract_time: { min: 900, typ: 1000, max: 1200 }
+      sensor_debounce: 10
+      extend_clear_fraction: 1
+      retract_clear_fraction: 0.8
+    interlocks:
+      - action: extend
+        requires: { signal: CarriageClear }
+        name: Left arm vs carriage
+    layout: { x: 720, y: 40 }
+  - id: SwingArmR
+    type: pneumatic_cylinder@1
+    label: Swing arm right
+    params:
+      valve_response: { min: 10, typ: 15, max: 25 }
+      extend_time: { min: 900, typ: 1000, max: 1200 }
+      retract_time: { min: 900, typ: 1000, max: 1200 }
+      sensor_debounce: 10
+      extend_clear_fraction: 1
+      retract_clear_fraction: 0.8
+    interlocks:
+      - action: extend
+        requires: { signal: CarriageClear }
+        name: Right arm vs carriage
+    layout: { x: 720, y: 300 }
+  - id: ArmTack
+    type: timed_process@1
+    label: Tack with swing arms in
+    params: { process_time: 800 }
+    layout: { x: 380, y: 540 }
+signals:
+  CarriageClear: { block: Carriage3, position: { below: 2500 } }
+steps:
+  - id: arms_in
+    name: Swing arms in
+    startWhen: { step: carriage_home, is: started }
+    actions: [ SwingArmL.extend, SwingArmR.extend ]
+  - id: arm_tack
+    name: Tack with arms in
+    actions: [ ArmTack.run ]
+  - id: arms_out
+    name: Swing arms out
+    actions: [ SwingArmL.retract, SwingArmR.retract ]
+description: "Two pneumatic swing arms that extend together, a timed process while they are in, then retract. Each arm's extend is interlocked on a CarriageClear signal: point it at your own axis, and set when arms_in starts, after inserting."

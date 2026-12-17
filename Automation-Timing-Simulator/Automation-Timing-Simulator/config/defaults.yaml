@@ -1,0 +1,44 @@
+# Company default values.
+# These values are copied into a block when it is placed in a project. After that the project keeps its own
+# values: changing this file never changes existing projects (use find-replace to update them on purpose).
+# Times in ms, distances in mm, speeds in mm/s, accelerations in mm/s².
+# One number, or { min, typ, max } for values that vary cycle to cycle.
+#
+# !! PLACEHOLDER VALUES !!
+# These numbers are examples so the samples run. Replace them with your measured or standard
+# company values before using results for quoting or design decisions.
+format: ats-config
+formatVersion: 1
+description: Company defaults (placeholder values - replace with measured values)
+
+plc:
+  scanTime:    { min: 5, typ: 10, max: 15 }
+  inputDelay:  { min: 1, typ: 2,  max: 3 }
+  outputDelay: { min: 1, typ: 2,  max: 3 }
+
+blocks:
+  pneumatic_cylinder:
+    valve_response:         { min: 10, typ: 15, max: 25 }
+    extend_time:            { min: 300, typ: 400, max: 500 }
+    retract_time:           { min: 300, typ: 400, max: 500 }
+    sensor_debounce:        10
+    extend_clear_fraction:  1.0
+    retract_clear_fraction: 1.0
+
+  servo_axis:
+    speed:  { min: 250, typ: 300, max: 300 }
+    accel:  1500
+    settle: { min: 20, typ: 50, max: 100 }
+
+  two_hand_start:
+    operator_time:  { min: 800, typ: 1500, max: 3000 }
+    press_skew:     { min: 0, typ: 100, max: 300 }
+    sync_window:    500
+    input_debounce: 10
+
+  timed_process:
+    process_time: 1000
+
+  shuttle_transfer:
+    transfer_time: { min: 1000, typ: 1200, max: 1500 }
+    return_time:   { min: 800, typ: 1000, max: 1200 }

@@ -1,0 +1,505 @@
+import type { Action, BlockDefinition } from "../schema/block.js";
+import { type Condition, describeCondition, forEachLeaf } from "../schema/condition.js";
+import type { ProjectFile } from "../schema/project.js";
+import type { BlockLibrary } from "../load.js";
+import { callTarget, definitionFor } from "../validateProject.js";
+
+/**
+ * Logic checks that run before any simulation, from the project file alone.
+ *
+ * The idea: for each step, work out what must already have happened when its turn comes
+ * (the steps it is guaranteed to follow), and so what state each device is in at that point.
+ * Anything the step (or an interlock on its actions) still needs must then be produced by some
+ * other step. If no step can produce it, the step can never start. If every step that could
+ * produce it is itself waiting for this step, the machine deadlocks.
+ *
+ * Approximations (kept on the safe side, see docs/logic-checks.md):
+ * - Only conditions joined by "all" are followed; "any" / "not" branches are not used to find waits.
+ * - The part ahead is assumed to have finished all its steps (steady running).
+ */
+
+export type FindingKind = "deadlock" | "never-starts" | "held-forever" | "never-true" | "unprotected-rule" | "may-fault" | "unused";
+
+export interface Finding {
+  severity: "error" | "warning";
+  kind: FindingKind;
+  title: string;
+  /** The explanation, one reason per line. */
+  lines: string[];
+}
+
+type Leaf = Exclude<Condition, { all: Condition[] } | { any: Condition[] } | { not: Condition } | { signal: string }>;
+
+interface CallInfo {
+  block: string;
+  def: BlockDefinition;
+  action: Action;
+  target?: number;
+}
+
+interface StepInfo {
+  index: number;
+  id: string;
+  name: string;
+  cond?: Condition;
+  calls: CallInfo[];
+  /** step index -> why this step waits for it to be done */
+  doneDeps: Map<number, string>;
+  /** step index -> why this step waits for it to have started */
+  startedDeps: Map<number, string>;
+}
+
+interface DeviceState {
+  state: string;
+  pos: number;
+}
+
+export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding[] {
+  const findings: Finding[] = [];
+  const signals = project.signals;
+  const defs = new Map<string, BlockDefinition>();
+  for (const b of project.blocks) {
+    const d = definitionFor(library, b.type);
+    if (d) defs.set(b.id, d);
+  }
+  const inst = new Map(project.blocks.map((b) => [b.id, b]));
+  const positionsOf = (block: string) => inst.get(block)?.positions ?? {};
+
+  /** Leaves joined by "all" (signals expanded). */
+  const allLeaves = (c: Condition | undefined, seen = new Set<string>()): Leaf[] => {
+    if (!c) return [];
+    if ("all" in c) return c.all.flatMap((x) => allLeaves(x, seen));
+    if ("any" in c || "not" in c) return [];
+    if ("signal" in c) {
+      if (seen.has(c.signal) || !(c.signal in signals)) return [];
+      seen.add(c.signal);
+      return allLeaves(signals[c.signal], seen);
+    }
+    return [c];
+  };
+
+  // ---- steps, their calls and the steps they must wait for
+  const stepIndex = new Map(project.steps.map((s, i) => [s.id, i]));
+  const steps: StepInfo[] = project.steps.map((s, index) => ({
+    index,
+    id: s.id,
+    name: s.name ?? s.id,
+    cond: s.startWhen ?? (index > 0 ? { step: project.steps[index - 1]!.id, is: "done" } : undefined),
+    calls: s.actions.flatMap((call) => {
+      const { block, action, to } = callTarget(call);
+      const def = defs.get(block);
+      const a = def?.actions.find((x) => x.id === action);
+      if (!def || !a) return [];
+      const target = to === undefined ? undefined : typeof to === "number" ? to : positionsOf(block)[to];
+      return [{ block, def, action: a, target }];
+    }),
+    doneDeps: new Map(),
+    startedDeps: new Map(),
+  }));
+  const label = (i: number) => `"${steps[i]!.name}"`;
+  const callersOf = (block: string, action: string) =>
+    steps.filter((s) => s.calls.some((c) => c.block === block && c.action.id === action)).map((s) => s.index);
+
+  for (const s of steps) {
+    for (const leaf of allLeaves(s.cond)) {
+      if ("step" in leaf && leaf.part !== "previous") {
+        const p = stepIndex.get(leaf.step);
+        if (p === undefined) continue;
+        if (leaf.is === "done") s.doneDeps.set(p, `${label(s.index)} waits for ${label(p)} to be done`);
+        else if (leaf.is === "started" || leaf.is === "running") s.startedDeps.set(p, `${label(s.index)} waits for ${label(p)} to start`);
+      } else if ("afterStep" in leaf && leaf.part !== "previous") {
+        const p = stepIndex.get(leaf.afterStep);
+        if (p === undefined) continue;
+        if (leaf.event === "done") s.doneDeps.set(p, `${label(s.index)} waits for ${label(p)} to be done`);
+        else s.startedDeps.set(p, `${label(s.index)} waits for ${label(p)} to start`);
+      } else if ("after" in leaf && leaf.part !== "previous") {
+        const [block, action, moment] = leaf.after.split(".") as [string, string, string];
+        const callers = callersOf(block, action).filter((i) => i !== s.index);
+        if (callers.length !== 1) continue;
+        const p = callers[0]!;
+        const why = `${label(s.index)} waits for ${leaf.after} (in ${label(p)})`;
+        if (moment === "done") s.doneDeps.set(p, why);
+        else s.startedDeps.set(p, why);
+      }
+    }
+    if (s.index > 0 && !s.doneDeps.has(s.index - 1) && !s.startedDeps.has(s.index - 1)) {
+      s.startedDeps.set(s.index - 1, `${label(s.index)} cannot start before ${label(s.index - 1)} (steps start in list order)`);
+    }
+  }
+
+  /** must-wait graph: i -> p means step i cannot start until p has started (or is done) */
+  const mustEdges = (i: number) => [...steps[i]!.doneDeps.entries(), ...steps[i]!.startedDeps.entries()];
+
+  /** Steps guaranteed done when step i starts (same part). */
+  const donePredsMemo = new Map<number, Set<number>>();
+  const visiting = new Set<number>();
+  const donePreds = (i: number): Set<number> => {
+    const memo = donePredsMemo.get(i);
+    if (memo) return memo;
+    if (visiting.has(i)) return new Set();
+    visiting.add(i);
+    const out = new Set<number>();
+    for (const p of steps[i]!.doneDeps.keys()) {
+      out.add(p);
+      for (const q of donePreds(p)) out.add(q);
+    }
+    for (const p of steps[i]!.startedDeps.keys()) for (const q of donePreds(p)) out.add(q);
+    visiting.delete(i);
+    out.delete(i);
+    donePredsMemo.set(i, out);
+    return out;
+  };
+
+  /** Shortest must-wait path from a to b: the reasons and the steps passed, or undefined. */
+  const mustPathNodes = (a: number, b: number): { reasons: string[]; nodes: number[] } | undefined => {
+    const prev = new Map<number, [number, string]>();
+    const queue = [a];
+    const seen = new Set([a]);
+    while (queue.length) {
+      const x = queue.shift()!;
+      for (const [p, why] of mustEdges(x)) {
+        if (seen.has(p)) continue;
+        seen.add(p);
+        prev.set(p, [x, why]);
+        if (p === b) {
+          const reasons: string[] = [];
+          const nodes: number[] = [b];
+          let cur = b;
+          while (cur !== a) {
+            const [from, w] = prev.get(cur)!;
+            reasons.unshift(w);
+            nodes.unshift(from);
+            cur = from;
+          }
+          return { reasons, nodes };
+        }
+        queue.push(p);
+      }
+    }
+    return undefined;
+  };
+  const mustPath = (a: number, b: number) => mustPathNodes(a, b)?.reasons;
+
+  // ---- 1. steps waiting for each other in a loop
+  const reported = new Set<string>();
+  for (const s of steps) {
+    for (const [p, why] of mustEdges(s.index)) {
+      const back = p === s.index ? { reasons: [], nodes: [p] } : mustPathNodes(p, s.index);
+      if (!back) continue;
+      const members = [...new Set([s.index, ...back.nodes])].sort((a, b) => a - b);
+      const key = members.join(",");
+      if (reported.has(key)) continue;
+      reported.add(key);
+      findings.push({
+        severity: "error",
+        kind: "deadlock",
+        title: `Deadlock: steps wait for each other in a loop (${members.map(label).join(", ")})`,
+        lines: [why, ...back.reasons],
+      });
+    }
+  }
+
+  // ---- device states at the end of a part, and at each step's turn
+  const apply = (st: Map<string, DeviceState>, calls: CallInfo[]) => {
+    for (const c of calls) {
+      const d = st.get(c.block)!;
+      if (c.action.endState) d.state = c.action.endState;
+      if (c.target !== undefined) d.pos = c.target;
+    }
+  };
+  const initial = new Map<string, DeviceState>();
+  for (const b of project.blocks) {
+    const def = defs.get(b.id);
+    if (!def) continue;
+    const start = b.startPosition;
+    initial.set(b.id, {
+      state: b.initialState ?? def.initialState,
+      pos: typeof start === "string" ? (b.positions[start] ?? 0) : (start ?? 0),
+    });
+  }
+  const copy = (st: Map<string, DeviceState>) => new Map([...st].map(([k, v]) => [k, { ...v }]));
+  const endOfPart = copy(initial);
+  for (const s of steps) apply(endOfPart, s.calls);
+  const atTurn = (i: number, from: Map<string, DeviceState> = endOfPart) => {
+    const st = copy(from);
+    const preds = donePreds(i);
+    for (const s of steps) if (preds.has(s.index)) apply(st, s.calls);
+    return st;
+  };
+
+  const holds = (leaf: Leaf, st: Map<string, DeviceState>): boolean | undefined => {
+    if (!("block" in leaf)) return undefined;
+    const d = st.get(leaf.block);
+    if (!d) return undefined;
+    if ("position" in leaf) {
+      if (leaf.position.below !== undefined && !(d.pos < leaf.position.below)) return false;
+      if (leaf.position.above !== undefined && !(d.pos > leaf.position.above)) return false;
+      return true;
+    }
+    return d.state === leaf.is;
+  };
+  const describeDevice = (leaf: Leaf, st: Map<string, DeviceState>) => {
+    if (!("block" in leaf)) return "";
+    const d = st.get(leaf.block)!;
+    return "position" in leaf ? `${leaf.block} is at ${d.pos} mm` : `${leaf.block} is ${d.state}`;
+  };
+  const produces = (c: CallInfo, leaf: Leaf) => {
+    if (!("block" in leaf) || c.block !== leaf.block) return false;
+    if ("position" in leaf) {
+      if (c.target === undefined) return false;
+      if (leaf.position.below !== undefined && !(c.target < leaf.position.below)) return false;
+      if (leaf.position.above !== undefined && !(c.target > leaf.position.above)) return false;
+      return true;
+    }
+    return c.action.endState === leaf.is || c.action.during === leaf.is;
+  };
+
+  // ---- 2. what each step (and the interlocks on its actions) needs at its turn
+  const needs = (i: number, leaf: Leaf, what: "start" | { held: string; interlock: string }) => {
+    const st = atTurn(i);
+    if (holds(leaf, st) !== false) return;
+    const preds = donePreds(i);
+    const producers = steps.filter((s) => !preds.has(s.index) && s.calls.some((c) => produces(c, leaf))).map((s) => s.index);
+    const needText = describeCondition(leaf);
+    const subject =
+      what === "start"
+        ? `${label(i)} cannot start until ${needText}`
+        : `${what.held} in ${label(i)} is held by "${what.interlock}" until ${needText}`;
+    if (!producers.length) {
+      findings.push({
+        severity: "error",
+        kind: what === "start" ? "never-starts" : "held-forever",
+        title: what === "start" ? `Step ${label(i)} can never start` : `${what.held} in step ${label(i)} is held forever`,
+        lines: [`${subject}.`, `When its turn comes, ${describeDevice(leaf, st)}, and no step that can still run makes that true.`],
+      });
+      return;
+    }
+    const loops = producers.map((p) => (p === i ? [] : mustPath(p, i)));
+    if (loops.every((l) => l !== undefined)) {
+      const lines = [`${subject} (when its turn comes, ${describeDevice(leaf, st)}).`];
+      producers.forEach((p, k) => {
+        lines.push(p === i ? `Only its own actions make that true.` : `Only ${label(p)} makes that true, but:`);
+        for (const reason of loops[k]!) lines.push(`  ${reason}`);
+      });
+      findings.push({
+        severity: "error",
+        kind: "deadlock",
+        title: `Deadlock at step ${label(i)}`,
+        lines,
+      });
+    }
+  };
+
+  for (const s of steps) {
+    for (const leaf of allLeaves(s.cond)) if ("block" in leaf) needs(s.index, leaf, "start");
+    const st = atTurn(s.index);
+    for (const c of s.calls) {
+      for (const il of inst.get(c.block)?.interlocks ?? []) {
+        if (il.action !== c.action.id) continue;
+        if (il.entering) {
+          const from = st.get(c.block)!.pos;
+          const t = c.target;
+          const intoAbove = t !== undefined && il.entering.above !== undefined && from <= il.entering.above && t > il.entering.above;
+          const intoBelow = t !== undefined && il.entering.below !== undefined && from >= il.entering.below && t < il.entering.below;
+          if (!intoAbove && !intoBelow) continue;
+        }
+        const name = il.name ?? `${c.block}.${c.action.id} interlock`;
+        for (const leaf of allLeaves(il.requires)) {
+          if ("block" in leaf) needs(s.index, leaf, { held: `${c.block}.${c.action.id}`, interlock: name });
+        }
+      }
+    }
+    const callConds = project.steps[s.index]!.actions.flatMap((a) => (typeof a === "string" || !a.startWhen ? [] : [a.startWhen]));
+    for (const cc of callConds) for (const leaf of allLeaves(cc)) if ("block" in leaf) needs(s.index, leaf, "start");
+  }
+
+  // ---- 3. actions commanded from a state that would fault (first part from the initial states, then steady running)
+  const faulty = new Set<string>();
+  for (const [start, which] of [
+    [initial, "for the first part"],
+    [endOfPart, ""],
+  ] as const) {
+    for (const s of steps) {
+      const st = atTurn(s.index, start);
+      for (const c of s.calls) {
+        const d = st.get(c.block)!;
+        const skip = c.action.skipWhen === "inEndState" && d.state === c.action.endState;
+        const key = `${s.index}|${c.block}.${c.action.id}`;
+        if (c.action.from && !skip && !c.action.from.includes(d.state) && !faulty.has(key)) {
+          faulty.add(key);
+          findings.push({
+            severity: "warning",
+            kind: "may-fault",
+            title: `${c.block}.${c.action.id} in step ${label(s.index)} may be commanded from the wrong state`,
+            lines: [
+              `When the step's turn comes${which ? ` ${which}` : ""}, ${c.block} is ${d.state}; ${c.action.id} is allowed from: ${c.action.from.join(", ")}.`,
+            ],
+          });
+        }
+        apply(st, [c]);
+      }
+    }
+  }
+
+  // ---- 4. conditions that can never be true at all
+  const reachableStates = new Map<string, Set<string>>();
+  const reachablePos = new Map<string, number[]>();
+  for (const [id, d] of initial) {
+    reachableStates.set(id, new Set([d.state]));
+    reachablePos.set(id, [d.pos]);
+  }
+  for (const s of steps) {
+    for (const c of s.calls) {
+      if (c.action.endState) reachableStates.get(c.block)!.add(c.action.endState);
+      if (c.action.during) reachableStates.get(c.block)!.add(c.action.during);
+      if (c.target !== undefined) reachablePos.get(c.block)!.push(c.target);
+    }
+  }
+  const everTrue = (leaf: Leaf) => {
+    if (!("block" in leaf) || !reachableStates.has(leaf.block)) return true;
+    if ("position" in leaf) {
+      const ps = reachablePos.get(leaf.block)!;
+      const lo = Math.min(...ps);
+      const hi = Math.max(...ps);
+      if (leaf.position.below !== undefined && !(lo < leaf.position.below)) return false;
+      if (leaf.position.above !== undefined && !(hi > leaf.position.above)) return false;
+      return true;
+    }
+    return reachableStates.get(leaf.block)!.has(leaf.is);
+  };
+  project.steps.forEach((s, i) => {
+    for (const leaf of allLeaves(s.completesWhen)) {
+      if (!everTrue(leaf)) {
+        findings.push({
+          severity: "error",
+          kind: "never-true",
+          title: `Step ${label(i)} can never complete`,
+          lines: [`It completes when ${describeCondition(leaf)}, but no step ever makes that true.`],
+        });
+      }
+    }
+  });
+  for (const [name, c] of Object.entries(signals)) {
+    for (const leaf of allLeaves(c)) {
+      if (!everTrue(leaf)) {
+        findings.push({
+          severity: "warning",
+          kind: "never-true",
+          title: `Signal ${name} can never be on`,
+          lines: [`It needs ${describeCondition(leaf)}, but no step ever makes that true.`],
+        });
+      }
+    }
+  }
+
+  // ---- 5. rules that no interlock protects
+  type Literal = { leaf: Leaf; negated: boolean };
+  const literals = (c: Condition, negated = false, seen = new Set<string>()): Literal[] => {
+    if ("all" in c) return c.all.flatMap((x) => literals(x, negated, seen));
+    if ("any" in c) return c.any.flatMap((x) => literals(x, negated, seen));
+    if ("not" in c) return literals(c.not, !negated, seen);
+    if ("signal" in c) {
+      if (seen.has(c.signal) || !(c.signal in signals)) return [];
+      seen.add(c.signal);
+      return literals(signals[c.signal]!, negated, new Set(seen));
+    }
+    return [{ leaf: c, negated }];
+  };
+  const blocksMentioned = (c: Condition) => new Set(literals(c).flatMap((l) => ("block" in l.leaf ? [l.leaf.block] : [])));
+  const canMakeTrue = (lit: Literal, block: string, action: Action, targets: number[]) => {
+    const leaf = lit.leaf;
+    if (!("block" in leaf) || leaf.block !== block) return false;
+    if ("position" in leaf) {
+      return targets.some((t) => {
+        const inside =
+          (leaf.position.below === undefined || t < leaf.position.below) && (leaf.position.above === undefined || t > leaf.position.above);
+        return lit.negated ? !inside : inside;
+      });
+    }
+    if (!lit.negated) return action.during === leaf.is || action.endState === leaf.is;
+    // "not in state s" is only newly made true by an action that can start from s and leaves it
+    const startsFromS = action.from === undefined || action.from.includes(leaf.is);
+    const leaves = (action.during !== undefined && action.during !== leaf.is) || (action.endState !== undefined && action.endState !== leaf.is);
+    return startsFromS && leaves;
+  };
+  for (const rule of project.rules) {
+    const lits = literals(rule.never);
+    const ruleBlocks = blocksMentioned(rule.never);
+    if (ruleBlocks.size < 2) continue;
+    const used = new Map<string, { action: Action; targets: number[] }>();
+    for (const s of steps) {
+      for (const c of s.calls) {
+        if (!ruleBlocks.has(c.block)) continue;
+        const key = `${c.block}.${c.action.id}`;
+        const u = used.get(key) ?? { action: c.action, targets: [] };
+        if (c.target !== undefined) u.targets.push(c.target);
+        used.set(key, u);
+      }
+    }
+    for (const [key, u] of used) {
+      const block = key.split(".")[0]!;
+      if (!lits.some((l) => canMakeTrue(l, block, u.action, u.targets))) continue;
+      // The rule's "all of" parts: the blocks that matter for this block are the ones in the parts it is not in.
+      const conjuncts = (c: Condition, seen = new Set<string>()): Condition[] => {
+        if ("all" in c) return c.all.flatMap((x) => conjuncts(x, seen));
+        if ("signal" in c && !seen.has(c.signal) && c.signal in signals) {
+          seen.add(c.signal);
+          return conjuncts(signals[c.signal]!, seen);
+        }
+        return [c];
+      };
+      const otherSide = new Set(
+        conjuncts(rule.never)
+          .map((c) => blocksMentioned(c))
+          .filter((set) => !set.has(block))
+          .flatMap((set) => [...set]),
+      );
+      const others = otherSide.size ? [...otherSide] : [...ruleBlocks].filter((b) => b !== block);
+      const guarded = (inst.get(block)?.interlocks ?? []).some(
+        (il) => il.action === u.action.id && [...blocksMentioned(il.requires)].some((b) => others.includes(b)),
+      );
+      if (!guarded) {
+        findings.push({
+          severity: "warning",
+          kind: "unprotected-rule",
+          title: `Rule "${rule.name}": ${key} has no interlock protecting it`,
+          lines: [
+            `${key} can help make the rule true, and nothing on ${block} checks ${others.join(" / ")} before it runs.`,
+            `Only the step order keeps them apart; add an interlock on ${key} that requires ${others.join(" / ")} to be clear.`,
+          ],
+        });
+      }
+    }
+  }
+
+  // ---- 6. devices no step uses
+  for (const b of project.blocks) {
+    if (defs.has(b.id) && !steps.some((s) => s.calls.some((c) => c.block === b.id))) {
+      findings.push({
+        severity: "warning",
+        kind: "unused",
+        title: `Block ${b.id} is not used by any step`,
+        lines: ["It is on the machine but no step commands it. Remove it, or add it to a step."],
+      });
+    }
+  }
+
+  // same finding twice (e.g. both arms in one loop) adds nothing
+  const seen = new Set<string>();
+  return findings.filter((f) => {
+    const key = f.title + "|" + f.lines.join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function formatFindings(findings: Finding[]): string {
+  if (!findings.length) return "Logic checks: no problems found.";
+  const out = ["Logic checks (before running):"];
+  for (const f of findings) {
+    out.push(`  ${f.severity === "error" ? "ERROR  " : "WARNING"} ${f.title}`);
+    for (const line of f.lines) out.push(`          ${line}`);
+  }
+  return out.join("\n");
+}
