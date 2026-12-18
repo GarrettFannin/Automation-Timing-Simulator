@@ -23,7 +23,7 @@ function run(yaml: string, parts?: number) {
   const project = projectFromYaml(yaml);
   const problems = validateProject(project, library, config, APP).filter((i) => i.severity === "error");
   expect(problems).toEqual([]);
-  return simulate(buildModel(project, library, "typ"), { parts });
+  return simulate(buildModel(project, library, "typ"), { cycles: parts });
 }
 
 describe("timing of steps and actions", () => {
@@ -40,7 +40,7 @@ steps:
 `);
     expect(r.status).toBe("ok");
     // part 1: out 10-125, back 135-250; next part starts 10 ms after that
-    expect(r.partDone.slice(0, 3)).toEqual([250, 500, 750]);
+    expect(r.cycleDone.slice(0, 3)).toEqual([250, 500, 750]);
     const st = steadyState(r)!;
     expect(st.cycleMs).toBeCloseTo(250, 9);
     expect(st.settled).toBe(true);
@@ -57,7 +57,7 @@ steps:
   - { id: out, actions: [A.extend] }
   - { id: back, actions: [A.retract] }
 `);
-    expect(r.partDone.slice(0, 3)).toEqual([250, 490, 730]);
+    expect(r.cycleDone.slice(0, 3)).toEqual([250, 490, 730]);
     const ext2 = r.actions.find((a) => a.action === "extend" && a.part === 1)!;
     expect(ext2).toMatchObject({ requestedAt: 135, startedAt: 250, queuedMs: 115 });
   });
@@ -160,8 +160,8 @@ steps:
 
   it("interlocks can use it, and the logic checks treat it like the target of the last move", () => {
     const p = projectFromYaml(machine("{ block: X, commanded: { below: 500 } }"));
-    expect(validateProject(p, library, config, APP)).toEqual([]);
-    expect(checkLogic(p, library)).toEqual([]);
+    expect(validateProject(p, library, config, APP).filter((i) => i.severity === "error")).toEqual([]);
+    expect(checkLogic(p, library).filter((f) => f.kind !== "cycles-overlap")).toEqual([]);
     p.steps[2]!.startWhen = { block: "X", commanded: { above: 2000 } } as never;
     const f = checkLogic(p, library);
     expect(f.map((x) => x.title)).toContain('Step "cyl" can never start');
@@ -202,7 +202,7 @@ describe("logic errors", () => {
     const run = report.results.typ.run;
     expect(run.status).toBe("stuck");
     expect(run.stuck!.lines[0]).toBe(
-      'Part 1, step "Swing arms in" cannot start. Waiting for: Carriage3 position < 2500 mm (it is at 3000 mm)',
+      'Cycle 1, step "Swing arms in" cannot start. Waiting for: Carriage3 position < 2500 mm (it is at 3000 mm)',
     );
     expect(run.stuck!.lines[1]).toContain('step "Carriage 3 home" cannot start before "Swing arms in" starts');
   });
@@ -217,7 +217,7 @@ steps:
   - { id: work, actions: [P.run] }
   - { id: release, actions: [A.retract] }
 `);
-    expect(r.warnings.map((w) => w.text)[0]).toContain("A.extend in step \"clamp\" did nothing for part 2");
+    expect(r.warnings.map((w) => w.text)[0]).toContain("A.extend in step \"clamp\" did nothing in cycle 2");
   });
 
   it("also warns when an axis move does nothing because another part left the axis there", () => {
@@ -233,7 +233,7 @@ steps:
   - { id: work, actions: [P.run] }
   - { id: back, actions: [{ do: X.move, to: a }] }
 `);
-    expect(r.warnings[0]!.text).toContain('X.move in step "go" did nothing for part 2: X was already at 1000 mm from part 1');
+    expect(r.warnings[0]!.text).toContain('X.move in step "go" did nothing in cycle 2: X was already at 1000 mm from cycle 1');
   });
 
   it("stops with a fault when an action is commanded from a state it does not allow", () => {
@@ -351,7 +351,7 @@ steps:
   it("can fault instead of waiting", () => {
     const r = run(twoDevices(`    interlocks:\n      - { action: extend, requires: { block: X, position: { below: 500 } }, onBlocked: fault, name: C vs X }`));
     expect(r.status).toBe("fault");
-    expect(r.message).toContain("C vs X: C.extend was commanded (step cyl, part 1)");
+    expect(r.message).toContain('C vs X: C.extend was commanded (step "cyl", cycle 1)');
   });
 
   it("whenTarget: only moves to a target in the range are interlocked", () => {
@@ -399,7 +399,7 @@ steps:
     expect(r.status).toBe("ok");
     expect(r.violations[0]).toMatchObject({ rule: "C vs X" });
     expect(r.violations[0]!.t).toBeCloseTo(10030, 6);
-    expect(r.violations[0]!.detail).toContain('C extending (part 1, step "cyl")');
+    expect(r.violations[0]!.detail).toContain('C extending (cycle 1, step "cyl")');
   });
 
   it("checks signals: unknown names, loops, and only device states / positions allowed", () => {
@@ -437,6 +437,6 @@ describe("Tack Up with interlocks", () => {
     const v = report.results.typ.run.violations;
     expect(v.length).toBe(12);
     expect(v[0]!.rule).toBe("Swing arms vs carriage 3");
-    expect(v[0]!.detail).toContain('SwingArmL extending (part 1, step "arms_in")');
+    expect(v[0]!.detail).toContain('SwingArmL extending (cycle 1, step "Swing arms in")');
   });
 });

@@ -78,10 +78,19 @@ describe("HTML report", () => {
     expect(h).not.toContain("http");
   });
 
+  it("marks parts complete on both charts and has the time-to-make-all-parts bars", () => {
+    const h = html("tackup-swing-arms");
+    expect(h.match(/✔ Parts complete/g)).toHaveLength(2); // timing bars and bit chart
+    expect(h).toContain("✔ Shuttle part out"); // the part-complete step's label
+    expect(h).toContain("Time to make 12 parts");
+    expect(h).toContain("Time to make all parts");
+    expect(h.match(/class="pbar"/g)).toHaveLength(12);
+  });
+
   it("shows broken rules and stuck steps", () => {
     expect(html("tackup-missing-interlock")).toContain("RULE BROKEN");
     const d = html("tackup-deadlock");
-    expect(d).toContain("P1 never starts");
+    expect(d).toContain("C1 never starts");
     expect(d).toContain('Deadlock at step &quot;Swing arms in&quot;');
   });
 });

@@ -2,21 +2,26 @@ import type { BlockLibrary } from "../load.js";
 import type { ProjectFile } from "../schema/project.js";
 import { buildModel, type Mode } from "./model.js";
 import { type SimRun, type StepRecord, simulate } from "./simulate.js";
+import { cycleInfo } from "./cycle.js";
 
 export interface SteadyState {
-  /** Time between finished parts once running steadily, ms. */
+  /** Time between cycles once running steadily, ms. */
   cycleMs: number;
-  /** True if the pattern repeated; false means the average of the last parts is shown. */
+  /** True if the pattern repeated; false means the average of the last cycles is shown. */
   settled: boolean;
-  /** Parts per repeating pattern (1 normally; 2 if parts alternate). */
+  /** Cycles per repeating pattern (1 normally; 2 if cycles alternate). */
   period: number;
+  /** Parts each cycle finishes. */
+  partsPerCycle: number;
+  /** Cycle time divided by parts per cycle, ms. */
+  perPartMs: number;
   /** Parts per hour at that cycle time. */
   partsPerHour: number;
-  /** Time a part spends in the machine (first step start to part done), for a steady-state part, ms. */
+  /** Time one cycle takes from its first step starting to its last part out, for a steady-state cycle, ms. */
   partTimeMs: number;
   /** Time until the first part is finished, ms. */
   firstPartMs: number;
-  /** Steady-state part used for the step chart and waiting, and the window used for busy share. */
+  /** Steady-state cycle used for the step chart and waiting, and the window used for busy share. */
   part: number;
   /** Measuring window used for utilisation. */
   window: { from: number; to: number };
@@ -31,18 +36,24 @@ export interface SteadyState {
 export interface ModeResult {
   run: SimRun;
   steady?: SteadyState;
+  /** Time until the last of the parts asked for is out, if the run got that far, ms. */
+  allPartsMs?: number;
 }
 
 export interface SimulationReport {
   project: string;
+  /** Cycles simulated. */
+  cycles: number;
+  /** Parts asked for: "time to make all parts" is measured to the last of these. */
   parts: number;
+  partsPerCycle: number;
   results: Record<Mode, ModeResult>;
 }
 
 const EPS = 1e-6;
 
-export function steadyState(run: SimRun): SteadyState | undefined {
-  const done = run.partDone.filter((t): t is number => t !== undefined);
+export function steadyState(run: SimRun, partsPerCycle = 1): SteadyState | undefined {
+  const done = run.cycleDone.filter((t): t is number => t !== undefined);
   const n = done.length;
   if (n < 2) return undefined;
 
@@ -99,14 +110,17 @@ export function steadyState(run: SimRun): SteadyState | undefined {
     .map((a) => ({ block: a.block, action: a.action, step: a.step, heldMs: a.heldMs, heldBy: a.heldBy ?? "" }))
     .sort((a, b) => b.heldMs - a.heldMs);
 
-  const lastStart = run.partStart[lastPart];
+  const lastStart = run.cycleStart[lastPart];
+  const ppc = Math.max(1, partsPerCycle);
   return {
     cycleMs,
     settled,
     period,
-    partsPerHour: cycleMs > 0 ? 3_600_000 / cycleMs : Infinity,
+    partsPerCycle: ppc,
+    perPartMs: cycleMs / ppc,
+    partsPerHour: cycleMs > 0 ? (3_600_000 / cycleMs) * ppc : Infinity,
     partTimeMs: lastStart !== undefined ? done[endIndex]! - lastStart : NaN,
-    firstPartMs: done[0]!,
+    firstPartMs: run.partsOut[0]?.t ?? done[0]!,
     part: lastPart,
     window: { from, to },
     utilisation,
@@ -116,11 +130,24 @@ export function steadyState(run: SimRun): SteadyState | undefined {
 }
 
 /** Runs best case (min), typical and worst case (max). */
-export function simulateAllModes(project: ProjectFile, library: BlockLibrary, parts?: number): SimulationReport {
+export function simulateAllModes(project: ProjectFile, library: BlockLibrary, cycles?: number): SimulationReport {
+  const info = cycleInfo(project);
+  const nCycles = cycles ?? info.cyclesToRun;
+  const parts = cycles !== undefined ? cycles * info.partsPerCycle : info.partsWanted;
   const results = {} as Record<Mode, ModeResult>;
   for (const mode of ["min", "typ", "max"] as const) {
-    const run = simulate(buildModel(project, library, mode), { parts });
-    results[mode] = { run, steady: run.status === "ok" ? steadyState(run) : undefined };
+    const run = simulate(buildModel(project, library, mode), { cycles: nCycles });
+    results[mode] = {
+      run,
+      steady: run.status === "ok" ? steadyState(run, info.partsPerCycle) : undefined,
+      allPartsMs: timeToMake(run, parts),
+    };
   }
-  return { project: project.name, parts: parts ?? project.simulation.parts, results };
+  return { project: project.name, cycles: nCycles, parts, partsPerCycle: info.partsPerCycle, results };
+}
+
+/** When the n-th part came out, or undefined if the run did not get that far. */
+export function timeToMake(run: SimRun, n: number): number | undefined {
+  if (n <= 0) return undefined;
+  return run.partsOut.find((p) => p.total >= n)?.t;
 }

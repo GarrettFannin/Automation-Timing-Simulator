@@ -2,6 +2,29 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.10.00
+
+- **Start and Repeat** on the step chart: every cycle runs the list from ▶ START; ↻ REPEAT follows the
+  cycle-complete step, with a "next cycle" line back to Start. Click them to choose when the next cycle starts
+  (*when this cycle is complete*, the default for new machines, or *as soon as step 1 may*, cycles overlap) and
+  which step completes the cycle.
+- **Part complete** is a step attribute (tick it in the step panel, with a count for steps that finish several
+  parts at once). A cycle can have several. The step box gets a green ✔ PART COMPLETE banner.
+- **Run length**: enter cycles or parts on the Machine panel; the other is filled in from parts per cycle.
+- **Results**: time per part, parts per hour counting every part, time in machine, first part out, and **time to
+  make all the parts**. New vertical bar chart of when each part came out (typical, with best / worst).
+- **Charts**: a ✔ Parts complete row with the running count at the top of the timing bars and the bit chart;
+  part-complete steps labelled and outlined in green. Bars are coloured and labelled by cycle (C10).
+- **New check**: the next cycle can start while this cycle still uses the same device ("Cycles overlap on …").
+- **Messages use step names** everywhere (simulation warnings, stuck reports, faults, logic checks, the editor),
+  and say *cycle* where they meant one pass through the steps. Conditions on `part: previous` read "previous
+  cycle".
+- Command line: `--parts N` or `--cycles N`.
+- File format: `partComplete` on steps; `simulation.cycles`, `nextCycleStarts`, `cycleCompleteStep`;
+  `partDoneStep` is read as `partComplete` on that step. Old files open with the same results (cycles overlap
+  as before).
+- 102 tests.
+
 ## 00.09.00
 
 - Interlocks read as a sentence in the app: **Hold** *device action* · *for every target* / *when its target is

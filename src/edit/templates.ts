@@ -109,7 +109,7 @@ export function insertTemplate(
     signals: template.signals as ProjectFile["signals"],
     steps: template.steps,
     rules: template.rules as ProjectFile["rules"],
-    simulation: { parts: 12 },
+    simulation: { parts: 12, nextCycleStarts: "free" },
   };
   const renamed = renameEverywhere(part, { blocks: blockMap, steps: stepMap, signals: signalMap });
   const shift = <T extends { layout?: { x: number; y: number } }>(x: T): T =>

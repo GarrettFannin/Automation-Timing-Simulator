@@ -2,7 +2,7 @@
  * Simulate a machine and print cycle time, part time, waiting and busy share.
  *
  *   npm run simulate -- samples/tackup-swing-arms.atsproj.yaml
- *   npm run simulate -- machine.atsproj.yaml --parts 20
+ *   npm run simulate -- machine.atsproj.yaml --parts 20               (or --cycles 10)
  *   npm run simulate -- machine.atsproj.yaml --json results.json     (full results incl. trace, for charts)
  *   npm run simulate -- machine.atsproj.yaml --samples 1000          (more random runs for the spread)
  *   npm run simulate -- machine.atsproj.yaml --quick                 (skip speed-up / sensitivity / spread)
@@ -16,12 +16,13 @@ import { checkLogic, formatFindings } from "../analysis/logic.js";
 import { analyze, formatAnalysis } from "../analysis/sensitivity.js";
 import { simulateAllModes } from "../engine/results.js";
 import { validateProject } from "../validateProject.js";
-import { loadEnvironment } from "./common.js";
+import { loadEnvironment, withRunLength } from "./common.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     parts: { type: "string" },
+    cycles: { type: "string" },
     json: { type: "string" },
     samples: { type: "string" },
     quick: { type: "boolean", default: false },
@@ -30,12 +31,13 @@ const { values, positionals } = parseArgs({
 
 const file = positionals[0];
 if (!file) {
-  console.log("Usage: npm run simulate -- <project file> [--parts N] [--json out.json] [--samples N] [--quick]");
+  console.log("Usage: npm run simulate -- <project file> [--parts N | --cycles N] [--json out.json] [--samples N] [--quick]");
   process.exit(1);
 }
 
 const env = loadEnvironment();
-const { project, issues } = loadProject(file);
+const { project: loaded, issues } = loadProject(file);
+const project = loaded && withRunLength(loaded, values);
 if (!project) {
   console.log(formatIssues(issues));
   process.exit(1);
@@ -47,19 +49,14 @@ if (hasErrors(problems)) {
   process.exit(1);
 }
 
-const parts = values.parts !== undefined ? Number(values.parts) : undefined;
-if (parts !== undefined && !(Number.isInteger(parts) && parts >= 2 && parts <= 500)) {
-  console.log("--parts must be a whole number from 2 to 500");
-  process.exit(1);
-}
 
 const findings = checkLogic(project, env.library);
 console.log(formatFindings(findings));
 console.log("");
-const report = simulateAllModes(project, env.library, parts);
+const report = simulateAllModes(project, env.library);
 console.log(formatReport(report));
 const samples = values.samples !== undefined ? Number(values.samples) : 200;
-const analysis = values.quick ? undefined : analyze(project, env.library, { parts, samples });
+const analysis = values.quick ? undefined : analyze(project, env.library, { samples });
 if (!values.quick) {
   console.log("");
   console.log(formatAnalysis(analysis));

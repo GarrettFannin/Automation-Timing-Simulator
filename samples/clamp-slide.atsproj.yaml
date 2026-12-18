@@ -13,6 +13,7 @@ plc:
 
 simulation:
   parts: 8
+  nextCycleStarts: free           # cycles overlap: the next part starts before this one is out
 
 blocks:
   - id: TwoHand
@@ -70,5 +71,6 @@ steps:
     actions: [Press.run]
 
   - id: release
+    partComplete: true                 # a finished part leaves the machine here
     name: Retract both
     actions: [Slide.retract, Clamp.retract]

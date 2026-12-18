@@ -6,6 +6,7 @@ import { callTarget } from "../validateProject.js";
 import { type ConditionWorld, type StepStatus, evaluate, unmet } from "./conditions.js";
 import { type MachineModel, type BlockModel, pick } from "./model.js";
 import { type MoveProfile, planMove, positionAt, timeAtPosition } from "./motion.js";
+import { cycleInfo, effectiveStart } from "./cycle.js";
 
 /**
  * Event-driven simulation of several parts going through the machine.
@@ -21,7 +22,7 @@ import { type MoveProfile, planMove, positionAt, timeAtPosition } from "./motion
 export interface TraceEvent {
   t: number;
   part: number;
-  kind: "step-start" | "step-done" | "action-start" | "action-done" | "state" | "io" | "moment";
+  kind: "step-start" | "step-done" | "action-start" | "action-done" | "state" | "io" | "moment" | "part-out";
   ref: string;
   value?: string | number | boolean;
 }
@@ -63,6 +64,17 @@ export interface RuleViolation {
   detail: string;
 }
 
+export interface PartOut {
+  t: number;
+  /** Cycle index, 0-based. */
+  cycle: number;
+  step: string;
+  /** Parts this step finished at that moment. */
+  count: number;
+  /** Parts finished so far, this one included. */
+  total: number;
+}
+
 export interface StuckReport {
   at: number;
   lines: string[];
@@ -78,11 +90,14 @@ export interface SimRun {
   /** Things that ran but look like modelling mistakes (key identifies the problem across parts and modes). */
   warnings: { key: string; text: string }[];
   endTime: number;
-  parts: number;
-  /** Completion time of the part-done step, per part. */
-  partDone: (number | undefined)[];
-  /** Start time of the first step, per part. */
-  partStart: (number | undefined)[];
+  /** Cycles simulated (one cycle = one pass through the steps). Records call a cycle's index "part" (0-based). */
+  cycles: number;
+  /** Per cycle: when its last part-complete step finished (its cycle-complete step if no step completes a part). */
+  cycleDone: (number | undefined)[];
+  /** Per cycle: when its first step started. */
+  cycleStart: (number | undefined)[];
+  /** Every finished part, in time order: when, which cycle and step, and the running total. */
+  partsOut: PartOut[];
   steps: StepRecord[];
   actions: ActionRecord[];
   trace: TraceEvent[];
@@ -178,7 +193,8 @@ class EventQueue {
 }
 
 export interface SimulateOptions {
-  parts?: number;
+  /** Cycles to run (default: from the project's simulation settings). */
+  cycles?: number;
   /** Record the full event trace (default true). Analyses that run many simulations turn it off. */
   trace?: boolean;
   maxTimeMs?: number;
@@ -188,10 +204,15 @@ export interface SimulateOptions {
 export function simulate(model: MachineModel, options: SimulateOptions = {}): SimRun {
   const project = model.project;
   const steps = project.steps;
-  const nParts = options.parts ?? project.simulation.parts;
+  const info = cycleInfo(project);
+  const nParts = options.cycles ?? info.cyclesToRun;
   const maxTime = options.maxTimeMs ?? 24 * 3600 * 1000;
   const maxEvents = options.maxEvents ?? 2_000_000;
-  const partDoneStep = project.simulation.partDoneStep ?? steps[steps.length - 1]!.id;
+  const partCount = new Map(info.partSteps.map((p) => [p.id, p.count]));
+  const partsOut: PartOut[] = [];
+  /** Steps as the person named them, for every message. */
+  const nameIndex = new Map(steps.map((x, i) => [x.id, i]));
+  const nameOf = (id: string) => steps[nameIndex.get(id) ?? -1]?.name ?? id;
   const reactionMs = model.inputDelayMs + model.scanMs;
 
   const q = new EventQueue();
@@ -217,7 +238,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
         index,
         part,
         status: "pending" as StepStatus,
-        cond: step.startWhen ?? (index > 0 ? { step: steps[index - 1]!.id, is: "done" } : undefined),
+        cond: effectiveStart(project, index, info),
         waitedFor: [],
         calls: step.actions.map((call, ci) => {
           const { block, action, to } = callTarget(call);
@@ -282,6 +303,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     momentTime: (key, p) => moments.get(`${key}#${p}`),
     delayMs,
     signal: (name) => project.signals[name]!,
+    stepName: nameOf,
   });
 
   const keepTrace = options.trace ?? true;
@@ -361,8 +383,9 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       if (!warnings.has(w)) {
         warnings.set(
           w,
-          `${key} in step "${step.step.name ?? step.step.id}" did nothing for part ${part + 1}: ${b.m.id} was already ${already} ` +
-            `from part ${b.stateBy.part + 1} (step "${b.stateBy.step}"). A step is probably missing a condition on the previous part.`,
+          `${key} in step "${nameOf(step.step.id)}" did nothing in cycle ${part + 1}: ${b.m.id} was already ${already} ` +
+            `from cycle ${b.stateBy.part + 1} (step "${nameOf(b.stateBy.step)}"). Cycles are overlapping on this device: make the ` +
+            `next cycle wait (Start: one cycle at a time), or add a condition on the previous cycle.`,
         );
       }
     }
@@ -375,7 +398,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     if (action.from && !action.from.includes(b.state)) {
       aborted = {
         status: "fault",
-        message: `${key} was commanded while ${b.m.id} was "${b.state}" (allowed from: ${action.from.join(", ")}). Step ${step.step.id}, part ${part + 1}, at ${fmt(now)} ms.`,
+        message: `${key} was commanded while ${b.m.id} was "${b.state}" (allowed from: ${action.from.join(", ")}). Step "${nameOf(step.step.id)}", cycle ${part + 1}, at ${fmt(now)} ms.`,
       };
       return;
     }
@@ -457,7 +480,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       if (blocked.il.onBlocked === "fault") {
         aborted = {
           status: "fault",
-          message: `${name}: ${b.m.id}.${next.call.action} was commanded (step ${next.step.step.id}, part ${next.step.part + 1}) at ${fmt(now)} ms while its interlock was off: ${blocked.why}`,
+          message: `${name}: ${b.m.id}.${next.call.action} was commanded (step "${nameOf(next.step.step.id)}", cycle ${next.step.part + 1}) at ${fmt(now)} ms while its interlock was off: ${blocked.why}`,
         };
         return false;
       }
@@ -503,6 +526,11 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     s.status = "done";
     s.doneAt = now;
     record(s.part, "step-done", s.step.id);
+    const count = partCount.get(s.step.id);
+    if (count) {
+      partsOut.push({ t: now, cycle: s.part, step: s.step.id, count, total: (partsOut[partsOut.length - 1]?.total ?? 0) + count });
+      record(s.part, "part-out", s.step.id, partsOut[partsOut.length - 1]!.total);
+    }
     moment(`step:${s.step.id}.done`, s.part);
   };
 
@@ -581,7 +609,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
           .map((id) => {
             const b = blocks.get(id)!;
             const where = b.m.def.axis ? ` at ${fmt(b.motion ? positionAt(b.motion, now) : b.pos)} mm` : "";
-            const by = b.stateBy ? ` (part ${b.stateBy.part + 1}, step "${b.stateBy.step}")` : "";
+            const by = b.stateBy ? ` (cycle ${b.stateBy.part + 1}, step "${nameOf(b.stateBy.step)}")` : "";
             return `${id} ${b.state}${where}${by}`;
           })
           .join(", ");
@@ -617,9 +645,13 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     violations,
     warnings: [...warnings.entries()].map(([key, text]) => ({ key, text })),
     endTime: now,
-    parts: nParts,
-    partDone: rt.map((p) => p[stepIndex.get(partDoneStep)!]!.doneAt),
-    partStart: rt.map((p) => p[0]!.startedAt),
+    cycles: nParts,
+    cycleDone: rt.map((p) => {
+      const ends = info.partSteps.length ? info.partSteps.map((x) => p[x.index]!.doneAt) : [p[stepIndex.get(info.cycleCompleteStep)!]!.doneAt];
+      return ends.some((t) => t === undefined) ? undefined : Math.max(...(ends as number[]));
+    }),
+    cycleStart: rt.map((p) => p[0]!.startedAt),
+    partsOut,
     steps: rt.flatMap((p) =>
       p.map((s) => ({
         step: s.step.id,
@@ -638,7 +670,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   };
   if (result.status === "stuck") {
     result.stuck = explainStuck();
-    result.message = `The cycle got stuck at ${fmt(now)} ms: nothing else can happen, but not every part is finished.`;
+    result.message = `The cycle got stuck at ${fmt(now)} ms: nothing else can happen, but not every cycle is finished.`;
   }
   return result;
 
@@ -646,7 +678,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     const lines: string[] = [];
     for (const partSteps of rt) {
       for (const s of partSteps) {
-        const label = `Part ${s.part + 1}, step "${s.step.name ?? s.step.id}"`;
+        const label = `Cycle ${s.part + 1}, step "${nameOf(s.step.id)}"`;
         if (s.status === "pending" && orderOk(s) && s.cond) {
           lines.push(`${label} cannot start. Waiting for: ${unmet(s.cond, world(s.part)).join("; ")}`);
         } else if (s.status === "pending" && s.index > 0 && (s.part === 0 || rt[s.part - 1]![s.index]!.status === "done")) {
@@ -670,7 +702,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
               const owner = blocks.get(call.block)!.owner;
               lines.push(
                 `${label}: ${call.block}.${call.action} waiting for ${call.block}` +
-                  (owner ? `, busy with ${owner.call.action} for part ${owner.step.part + 1}` : ""),
+                  (owner ? `, busy with ${owner.call.action} for cycle ${owner.step.part + 1}` : ""),
               );
             }
           }

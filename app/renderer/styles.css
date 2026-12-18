@@ -154,3 +154,22 @@ ul.issues { padding-left: 18px; }
 .sentence .right { margin-left: auto; }
 .kw-strong { font-weight: 600; }
 .ilk-summary { background: #f8fafc; border-radius: 4px; padding: 4px 6px; margin: 6px 0 2px; color: var(--text); }
+
+/* part complete and cycle */
+.node.step.part-complete { border: 2px solid #2e7d32; border-left-width: 6px; }
+.node.step.part-complete.default { border-style: dashed; }
+.part-banner { background: #2e7d32; color: #fff; font-weight: 700; font-size: 11px; letter-spacing: 0.04em; padding: 2px 8px; border-radius: 5px 5px 0 0; }
+.node.step.part-complete.default .part-banner { background: #81c784; }
+.node.end { min-width: 150px; max-width: 220px; text-align: center; border-radius: 22px; padding: 6px 12px; cursor: pointer; }
+.node.end.start { background: #e3f2fd; border: 2px solid #1565c0; }
+.node.end.repeat { background: #f1f8e9; border: 2px solid #2e7d32; }
+.end-title { font-weight: 700; font-size: 12px; }
+.end-text { font-size: 11px; color: var(--muted); }
+.edge-cycle path { stroke: #1565c0 !important; stroke-width: 1.6; }
+.edge-loop path { stroke: #2e7d32 !important; stroke-width: 1.8; stroke-dasharray: 8 4; }
+.part-ed { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 10px 0 4px; }
+.part-ed.on { border-color: #2e7d32; background: #f1f8e9; }
+label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer; }
+.entered input { font-weight: 700; border-color: var(--accent); }
+.derived input { color: var(--muted); background: #f6f7f9; }
+.row-value select { max-width: 100%; }

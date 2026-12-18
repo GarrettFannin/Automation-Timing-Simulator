@@ -7,6 +7,7 @@ import type { AppEnv } from "./env.js";
 
 export type Selection =
   | { kind: "project" }
+  | { kind: "start" }
   | { kind: "step"; id: string }
   | { kind: "stepEdge"; step: string; path: (number | "n")[] | "default" }
   | { kind: "block"; id: string; interlock?: number }

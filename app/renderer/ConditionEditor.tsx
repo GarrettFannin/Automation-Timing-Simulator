@@ -130,9 +130,9 @@ export function ConditionEditor(props: {
   };
 
   const blockIds = project.blocks.map((b) => b.id);
-  const stepIds = project.steps.map((s) => ({ value: s.id, label: s.name ? `${s.id} (${s.name})` : s.id }));
+  const stepIds = project.steps.map((s) => ({ value: s.id, label: s.name ? `${s.name} (${s.id})` : s.id }));
   const partSel = (part: "this" | "previous" | undefined, onChange: (p: "this" | "previous" | undefined) => void) => (
-    <Select value={part ?? "this"} options={[{ value: "this", label: "this part" }, { value: "previous", label: "part ahead" }]} onChange={(v) => onChange(v === "this" ? undefined : v)} />
+    <Select value={part ?? "this"} options={[{ value: "this", label: "this cycle" }, { value: "previous", label: "previous cycle" }]} onChange={(v) => onChange(v === "this" ? undefined : v)} />
   );
   const delayField = (delay: RangeInput | undefined, onChange: (d: RangeInput | undefined) => void) => (
     <span className="delay">

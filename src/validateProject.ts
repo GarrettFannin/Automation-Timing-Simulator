@@ -220,8 +220,11 @@ export function validateProject(
     }
   }
 
-  if (project.simulation.partDoneStep && !stepIds.has(project.simulation.partDoneStep)) {
-    add("error", "simulation.partDoneStep", `no step named "${project.simulation.partDoneStep}"`);
+  if (project.simulation.cycleCompleteStep && !stepIds.has(project.simulation.cycleCompleteStep)) {
+    add("error", "simulation.cycleCompleteStep", `no step named "${project.simulation.cycleCompleteStep}"`);
+  }
+  if (!project.steps.some((s) => s.partComplete !== undefined)) {
+    add("warning", "steps", `no step is marked Part complete, so the last step counts as one part. Tick "Part complete" on the step (or steps) that finish a part`);
   }
   if (open.fileIsNewerRevision) {
     add("warning", "savedWith", `saved with newer revision v${project.savedWith}; it opens because only the revision differs`);

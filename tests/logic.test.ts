@@ -14,7 +14,8 @@ name: test
 plc: { scanTime: 10, inputDelay: 0, outputDelay: 0 }
 ${body}`);
   expect(validateProject(project, library, config, APP).filter((i) => i.severity === "error")).toEqual([]);
-  return checkLogic(project, library);
+  // these small machines let cycles overlap on purpose; that warning has its own tests below
+  return checkLogic(project, library).filter((f) => f.kind !== "cycles-overlap");
 }
 const cyl = (id: string, extra = "") => `  - { id: ${id}, type: pneumatic_cylinder@1, params: ${CYL}${extra} }`;
 
@@ -128,5 +129,45 @@ steps:
   - { id: b, startWhen: { all: [ { step: a, is: started }, { block: C, is: extended } ] }, actions: [C.retract] }
 `);
     expect(f).toEqual([]);
+  });
+});
+
+describe("cycles overlapping on shared devices", () => {
+  const machine = (simulation: string, firstStart = "") => `
+simulation: { ${simulation} }
+blocks:
+  - id: X
+    type: servo_axis@1
+    params: { speed: 100, accel: 0, settle: 0 }
+    positions: { a: 0, b: 1000 }
+${cyl("C")}
+steps:
+  - { id: out, name: Move out, actions: [{ do: X.move, to: b }]${firstStart} }
+  - { id: back, name: Move back, actions: [{ do: X.move, to: a }] }
+  - { id: clamp, name: Clamp, actions: [C.extend] }
+  - { id: unclamp, name: Unclamp, actions: [C.retract], partComplete: true }
+`;
+  const overlap = (body: string) => {
+    const project = projectFromYaml(`
+format: ats-project
+formatVersion: 1
+savedWith: "${APP}"
+name: test
+plc: { scanTime: 10, inputDelay: 0, outputDelay: 0 }
+${body}`);
+    return checkLogic(project, library).filter((f) => f.kind === "cycles-overlap");
+  };
+
+  it("warns, by step name, when the next cycle can start while this one still uses the same device", () => {
+    const f = overlap(machine("nextCycleStarts: free"));
+    expect(f).toHaveLength(1);
+    expect(f[0]!.title).toBe("Cycles overlap on X");
+    expect(f[0]!.lines[0]).toBe('The next cycle\'s "Move out" can start while this cycle\'s "Move back" may still have to run.');
+    expect(f[0]!.lines[2]).toContain('set Start to "one cycle at a time"');
+  });
+
+  it("is quiet with one cycle at a time, or when the first step waits for the previous cycle", () => {
+    expect(overlap(machine("nextCycleStarts: afterCycle"))).toEqual([]);
+    expect(overlap(machine("nextCycleStarts: free", ", startWhen: { step: back, is: done, part: previous }"))).toEqual([]);
   });
 });

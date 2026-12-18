@@ -19,6 +19,8 @@ export interface ConditionWorld {
   delayMs(c: { delay?: unknown }): number;
   /** The definition of a named signal. */
   signal(name: string): Condition;
+  /** Step names for messages. */
+  stepName?: (id: string) => string;
 }
 
 const EPS = 1e-9;
@@ -71,17 +73,18 @@ function mentionsDevice(c: Condition): boolean {
 export function unmet(c: Condition, w: ConditionWorld): string[] {
   if (evaluate(c, w)) return [];
   if ("all" in c) return c.all.flatMap((x) => unmet(x, w));
-  if ("any" in c) return [`none of: ${c.any.map(describeCondition).join(" / ")}`];
-  if ("not" in c) return [`NOT (${describeCondition(c.not)}) is false`];
+  const d = (x: Condition) => describeCondition(x, w.stepName);
+  if ("any" in c) return [`none of: ${c.any.map(d).join(" / ")}`];
+  if ("not" in c) return [`NOT (${d(c.not)}) is false`];
   if ("signal" in c) return [`${c.signal} (${unmet(w.signal(c.signal), w).join("; ")})`];
   if ("block" in c && "position" in c) {
-    return [`${describeCondition(c)} (it is at ${round(w.blockPosition(c.block))} mm)`];
+    return [`${d(c)} (it is at ${round(w.blockPosition(c.block))} mm)`];
   }
   if ("block" in c && "commanded" in c) {
-    return [`${describeCondition(c)} (it is commanded to ${round(w.blockCommanded(c.block))} mm)`];
+    return [`${d(c)} (it is commanded to ${round(w.blockCommanded(c.block))} mm)`];
   }
-  if ("block" in c && "is" in c) return [`${describeCondition(c)} (it is ${w.blockState(c.block)})`];
-  return [describeCondition(c)];
+  if ("block" in c && "is" in c) return [`${d(c)} (it is ${w.blockState(c.block)})`];
+  return [d(c)];
 }
 
 const round = (x: number) => Math.round(x * 10) / 10;

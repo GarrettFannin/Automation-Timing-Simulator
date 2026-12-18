@@ -5,6 +5,7 @@ import type { SimulationReport } from "../engine/results.js";
 import type { ProjectFile } from "../schema/project.js";
 import type { BlockLibrary } from "../load.js";
 import { definitionFor } from "../validateProject.js";
+import { cycleInfo } from "../engine/cycle.js";
 
 /**
  * A single self-contained HTML page (no internet needed): summary, logic findings, timing bars,
@@ -47,39 +48,62 @@ function axis(c: Chart, y: number, height: number): string {
   return out.join("");
 }
 
-function timingChart(report: SimulationReport, c: Chart): string {
+/** A row of markers where parts came out, each with the running total. */
+function partsRow(run: SimulationReport["results"]["typ"]["run"], c: Chart, y: number, label: string): string {
+  const out: string[] = [`<text x="${c.labelW - 8}" y="${y + 15}" class="label partlabel" text-anchor="end">${esc(label)}</text>`];
+  let lastLabelX = -Infinity;
+  for (const p of run.partsOut) {
+    if (p.t < c.from || p.t > c.to) continue;
+    const x = c.x(p.t);
+    out.push(
+      `<path d="M${x - 5},${y + 4} L${x + 5},${y + 4} L${x},${y + 13} Z" class="partmark"><title>Part${p.count > 1 ? "s" : ""} complete at ${sec(p.t)}: ${p.count > 1 ? `${p.count} parts, ` : ""}${p.total} so far (cycle ${p.cycle + 1}, step "${esc(stepName(run, p.step))}")</title></path>`,
+    );
+    if (x - lastLabelX > 22) {
+      out.push(`<text x="${x}" y="${y + 23}" class="partcount" text-anchor="middle">${p.total}</text>`);
+      lastLabelX = x;
+    }
+  }
+  return out.join("");
+}
+
+const stepName = (run: SimulationReport["results"]["typ"]["run"], id: string) => run.steps.find((s) => s.step === id)?.name ?? id;
+
+function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): string {
   const run = report.results.typ.run;
   const stepNames = [...new Map(run.steps.map((s) => [s.step, s.name])).entries()];
+  const partSteps = new Set(cycleInfo(project).partSteps.map((p) => p.id));
   const blocks = [...new Set(run.actions.map((a) => a.block))];
   const rowH = 22;
-  const rows = stepNames.length + blocks.length + 1;
-  const height = rows * rowH + 10;
   const out: string[] = [];
   let y = 0;
+  out.push(partsRow(run, c, y, "✔ Parts complete"));
+  y += rowH + 6;
   out.push(`<text x="4" y="${y + 15}" class="section">Steps</text>`);
   y += rowH;
   const visible = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && b >= c.from && a <= c.to;
   const clip = (t: number) => Math.min(Math.max(t, c.from), c.to);
   for (const [id, name] of stepNames) {
-    out.push(`<text x="${c.labelW - 8}" y="${y + 15}" class="label" text-anchor="end">${esc(name)}</text>`);
+    const isPart = partSteps.has(id);
+    out.push(`<text x="${c.labelW - 8}" y="${y + 15}" class="label${isPart ? " partlabel" : ""}" text-anchor="end">${isPart ? "✔ " : ""}${esc(name)}</text>`);
     for (const s of run.steps.filter((x) => x.step === id)) {
       if (s.readyAt !== undefined && s.startedAt === undefined && s.readyAt <= c.to) {
         const x1 = c.x(clip(s.readyAt));
-        out.push(`<rect x="${x1}" y="${y + 6}" width="${Math.max(c.x(c.to) - x1, 2)}" height="10" class="wait stuck"><title>${esc(name)}, part ${s.part + 1}: never started, waiting for ${esc(s.waitedFor.join("; "))}</title></rect>`);
-        out.push(`<text x="${x1 - 6}" y="${y + 15}" class="label stucktext" text-anchor="end">P${s.part + 1} never starts</text>`);
+        out.push(`<rect x="${x1}" y="${y + 6}" width="${Math.max(c.x(c.to) - x1, 2)}" height="10" class="wait stuck"><title>${esc(name)}, cycle ${s.part + 1}: never started, waiting for ${esc(s.waitedFor.join("; "))}</title></rect>`);
+        out.push(`<text x="${x1 - 6}" y="${y + 15}" class="label stucktext" text-anchor="end">C${s.part + 1} never starts</text>`);
       }
       if (s.waitMs > 0 && s.readyAt !== undefined && visible(s.readyAt, s.startedAt)) {
         const x1 = c.x(clip(s.readyAt));
         const x2 = c.x(clip(s.startedAt!));
-        out.push(`<rect x="${x1}" y="${y + 6}" width="${Math.max(x2 - x1, 0)}" height="10" class="wait"><title>${esc(name)}, part ${s.part + 1}: waiting ${dur(s.waitMs)} for ${esc(s.waitedFor.join("; "))}</title></rect>`);
+        out.push(`<rect x="${x1}" y="${y + 6}" width="${Math.max(x2 - x1, 0)}" height="10" class="wait"><title>${esc(name)}, cycle ${s.part + 1}: waiting ${dur(s.waitMs)} for ${esc(s.waitedFor.join("; "))}</title></rect>`);
       }
       if (!visible(s.startedAt, s.doneAt)) continue;
       const x1 = c.x(clip(s.startedAt!));
       const x2 = c.x(clip(s.doneAt!));
       out.push(
-        `<rect x="${x1}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5)}" height="16" rx="2" fill="${partColor(s.part)}"><title>${esc(name)}, part ${s.part + 1}: ${sec(s.startedAt)} to ${sec(s.doneAt)} (${dur(s.doneAt! - s.startedAt!)})</title></rect>`,
+        `<rect x="${x1}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5)}" height="16" rx="2" fill="${partColor(s.part)}"${isPart ? ' class="partbar"' : ""}><title>${esc(name)}, cycle ${s.part + 1}: ${sec(s.startedAt)} to ${sec(s.doneAt)} (${dur(s.doneAt! - s.startedAt!)})${isPart ? ", finishes a part" : ""}</title></rect>`,
       );
-      if (x2 - x1 > 34) out.push(`<text x="${x1 + 4}" y="${y + 15}" class="bar">P${s.part + 1}</text>`);
+      if (isPart && s.doneAt! <= c.to) out.push(`<path d="M${x2 - 5},${y} L${x2 + 5},${y} L${x2},${y + 8} Z" class="partmark"/>`);
+      if (x2 - x1 > 34) out.push(`<text x="${x1 + 4}" y="${y + 15}" class="bar">C${s.part + 1}</text>`);
     }
     y += rowH;
   }
@@ -92,13 +116,13 @@ function timingChart(report: SimulationReport, c: Chart): string {
       if (a.heldMs > 0 && visible(a.requestedAt, a.startedAt)) {
         const x1 = c.x(clip(a.requestedAt));
         const x2 = c.x(clip(a.startedAt));
-        out.push(`<rect x="${x1}" y="${y + 6}" width="${Math.max(x2 - x1, 0)}" height="10" class="held"><title>${esc(b)}.${esc(a.action)}, part ${a.part + 1}: held ${dur(a.heldMs)} by ${esc(a.heldBy ?? "")}</title></rect>`);
+        out.push(`<rect x="${x1}" y="${y + 6}" width="${Math.max(x2 - x1, 0)}" height="10" class="held"><title>${esc(b)}.${esc(a.action)}, cycle ${a.part + 1}: held ${dur(a.heldMs)} by ${esc(a.heldBy ?? "")}</title></rect>`);
       }
       if (!visible(a.startedAt, a.doneAt)) continue;
       const x1 = c.x(clip(a.startedAt));
       const x2 = c.x(clip(a.doneAt));
       out.push(
-        `<rect x="${x1}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5)}" height="16" rx="2" fill="${partColor(a.part)}" opacity="0.85"><title>${esc(b)}.${esc(a.action)}, part ${a.part + 1}, step ${esc(a.step)}: ${dur(a.doneAt - a.startedAt)}</title></rect>`,
+        `<rect x="${x1}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5)}" height="16" rx="2" fill="${partColor(a.part)}" opacity="0.85"><title>${esc(b)}.${esc(a.action)}, cycle ${a.part + 1}, step "${esc(stepName(run, a.step))}": ${dur(a.doneAt - a.startedAt)}</title></rect>`,
       );
       if (x2 - x1 > 50) out.push(`<text x="${x1 + 4}" y="${y + 15}" class="bar">${esc(a.action)}</text>`);
     }
@@ -119,9 +143,10 @@ function bitChart(report: SimulationReport, project: ProjectFile, library: Block
   const used = new Set(run.trace.filter((e) => e.kind === "io").map((e) => e.ref));
   const rows = signals.filter((s) => used.has(s));
   const rowH = 20;
-  const out: string[] = [];
+  const top = 30;
+  const out: string[] = [partsRow(run, c, 0, "✔ Parts complete")];
   rows.forEach((sig, i) => {
-    const y = i * rowH;
+    const y = top + i * rowH;
     const hi = y + 4;
     const lo = y + 16;
     let value = false;
@@ -144,7 +169,7 @@ function bitChart(report: SimulationReport, project: ProjectFile, library: Block
     out.push(`<polygon points="${c.x(c.from)},${lo} ${pts.join(" ")} ${c.x(c.to)},${lo}" class="high"/>`);
     out.push(`<polyline points="${pts.join(" ")}" class="wave"/>`);
   });
-  const h = rows.length * rowH;
+  const h = top + rows.length * rowH;
   return `<svg class="chart" width="${c.labelW + c.plotW + 20}" height="${h + 30}" data-from="${c.from}" data-to="${c.to}" data-left="${c.labelW}" data-width="${c.plotW}">
 ${axis(c, 0, h)}${out.join("\n")}
 <line class="cursor" x1="${c.labelW}" x2="${c.labelW}" y1="0" y2="${h}"/></svg>`;
@@ -214,6 +239,53 @@ function histogram(a: Analysis): string {
 <text x="40" y="${H + 30}" class="tick" text-anchor="start">${sec(lo)}</text><text x="${40 + W}" y="${H + 30}" class="tick" text-anchor="end">${sec(hi)}</text></svg>`;
 }
 
+/** Vertical bars: when each part came out (typical), with best / worst case as whiskers. */
+function allPartsChart(report: SimulationReport): string {
+  const r = report.results;
+  const n = report.parts;
+  const at = (m: Mode, k: number) => r[m].run.partsOut.find((p) => p.total >= k)?.t;
+  const typ = Array.from({ length: n }, (_, k) => at("typ", k + 1));
+  const made = typ.filter((t) => t !== undefined).length;
+  if (!made) return "<p class='muted'>No part came out in the typical case.</p>";
+  const max = Math.max(...MODES.flatMap((m) => Array.from({ length: n }, (_, k) => at(m, k + 1) ?? 0)), 1);
+  const yStep = niceStep(max, 5);
+  const top = Math.ceil(max / yStep) * yStep;
+  const left = 56;
+  const H = 220;
+  const W = Math.min(900, Math.max(240, n * 28));
+  const slot = W / n;
+  const bw = Math.max(2, Math.min(22, slot * 0.7));
+  const y = (t: number) => 10 + H - (t / top) * H;
+  const out: string[] = [];
+  for (let t = 0; t <= top + 1e-9; t += yStep) {
+    out.push(`<line x1="${left}" x2="${left + W}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${left - 6}" y="${y(t) + 4}" class="tick" text-anchor="end">${(t / 1000).toFixed(yStep < 1000 ? 1 : 0)} s</text>`);
+  }
+  const labelEvery = Math.ceil(n / Math.max(1, Math.floor(W / 28)));
+  for (let k = 0; k < n; k++) {
+    const cx = left + slot * (k + 0.5);
+    const t = typ[k];
+    const lo = at("min", k + 1);
+    const hi = at("max", k + 1);
+    if (t !== undefined) {
+      out.push(`<rect x="${cx - bw / 2}" y="${y(t)}" width="${bw}" height="${10 + H - y(t)}" class="pbar"><title>Part ${k + 1}: ${sec(t)} typical${lo !== undefined ? `, ${sec(lo)} best` : ""}${hi !== undefined ? `, ${sec(hi)} worst` : ""}</title></rect>`);
+    } else {
+      out.push(`<text x="${cx}" y="${10 + H - 4}" class="tick bad" text-anchor="middle">✕</text>`);
+    }
+    if (lo !== undefined && hi !== undefined) {
+      out.push(`<line x1="${cx}" x2="${cx}" y1="${y(hi)}" y2="${y(lo)}" class="whisker"/><line x1="${cx - 3}" x2="${cx + 3}" y1="${y(hi)}" y2="${y(hi)}" class="whisker"/><line x1="${cx - 3}" x2="${cx + 3}" y1="${y(lo)}" y2="${y(lo)}" class="whisker"/>`);
+    }
+    if ((k + 1) % labelEvery === 0 || k === 0) out.push(`<text x="${cx}" y="${10 + H + 14}" class="tick">${k + 1}</text>`);
+  }
+  out.push(`<text x="${left + W / 2}" y="${10 + H + 30}" class="tick">part number</text>`);
+  const total = r.typ.allPartsMs;
+  const caption =
+    total !== undefined
+      ? `Typical: <b>${sec(total)}</b> to make ${n} parts (best ${sec(r.min.allPartsMs)}, worst ${sec(r.max.allPartsMs)}), from a standing start.`
+      : `<span class="bad">The typical case made ${made} of ${n} parts before it stopped.</span>`;
+  return `<p class="muted">${caption} Each bar is when that part came out (typical); the line on it runs from best to worst case.</p>
+<svg width="${left + W + 20}" height="${H + 50}">${out.join("")}</svg>`;
+}
+
 export function renderHtml(
   project: ProjectFile,
   library: BlockLibrary,
@@ -231,9 +303,11 @@ export function renderHtml(
   const row = (label: string, f: (m: Mode) => string) => `<tr><th>${label}</th>${MODES.map((m) => `<td>${f(m)}</td>`).join("")}</tr>`;
   const summary = `<table class="summary"><tr><th></th>${MODES.map((m) => `<th>${MODE_NAME[m]}</th>`).join("")}</tr>
 ${row("Cycle time", (m) => sec(r[m].steady?.cycleMs))}
+${report.partsPerCycle !== 1 ? row(`Time per part (${report.partsPerCycle} per cycle)`, (m) => sec(r[m].steady?.perPartMs)) : ""}
 ${row("Parts per hour", (m) => (r[m].steady ? r[m].steady!.partsPerHour.toFixed(0) : "–"))}
-${row("Part time", (m) => sec(r[m].steady?.partTimeMs))}
+${row("Time in machine", (m) => sec(r[m].steady?.partTimeMs))}
 ${row("First part out", (m) => sec(r[m].steady?.firstPartMs))}
+${row(`Time to make ${report.parts} parts`, (m) => sec(r[m].allPartsMs))}
 ${row("Status", status)}</table>`;
 
   const problems: string[] = [];
@@ -279,12 +353,12 @@ ${row("Status", status)}</table>`;
     const what = st
       ? `Typical case, two steady-state cycles (${sec(from)} to ${sec(to)}).`
       : `<span class="bad">Typical case from the start until it stopped (${r.typ.run.status}) at ${sec(to)}.</span>`;
-    charts = `<p class="muted">${what} Each colour is one part (P10 = part 10).
+    charts = `<p class="muted">${what} Each colour is one cycle (C10 = cycle 10). <span class="partkey">▼ ✔</span> a part complete, with the running count.
 <span class="swatch wait"></span>step waiting for its condition <span class="swatch held"></span>action held by an interlock. Hover a bar for details.</p>
 <div class="player"><button id="play">Play</button>
 <label>Speed <select id="speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select></label>
 <input id="time" type="range" min="${from}" max="${to}" step="any" value="${from}"><span id="readout">${sec(from)}</span></div>
-<h3>Timing bars</h3>${timingChart(report, chart)}
+<h3>Timing bars</h3>${timingChart(report, project, chart)}
 <h3>Bit chart (I/O signals)</h3>${bitChart(report, project, library, chart)}`;
   }
 
@@ -319,13 +393,15 @@ table{border-collapse:collapse;font-size:14px}td,th{border:1px solid #ddd;paddin
 .finding{border-left:4px solid #f9a825;background:#fffde7;padding:6px 10px;margin:6px 0;font-size:14px}.finding.error{border-color:#c62828;background:#ffebee}.finding ul{margin:4px 0 0 18px;padding:0}
 svg text{font-size:12px;fill:#333}.label{font-size:12px}.small{font-size:11px}.tick{font-size:10px;fill:#777;text-anchor:middle}.section{font-weight:600;font-size:12px}.bar{fill:#fff;font-size:11px}
 .grid{stroke:#eee}.wave{fill:none;stroke:#1565c0;stroke-width:1.5}.high{fill:#1565c0;fill-opacity:0.15;stroke:none}.base{stroke:#333;stroke-dasharray:3 3}.cursor{stroke:#c62828;stroke-width:1.5}
-.wait{fill:#bbb}.wait.stuck{fill:#ef9a9a}.stucktext{fill:#c62828;font-size:11px}.held{fill:#ef6c00}.swatch{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}.swatch.wait{background:#bbb}.swatch.held{background:#ef6c00}
+.partmark{fill:#2e7d32}.partcount{font-size:10px;fill:#2e7d32;font-weight:600}.partlabel{fill:#2e7d32;font-weight:600}.partbar{stroke:#2e7d32;stroke-width:2}.partkey{color:#2e7d32;font-weight:600}
+.pbar{fill:#4E79A7}.whisker{stroke:#333;stroke-width:1}.wait{fill:#bbb}.wait.stuck{fill:#ef9a9a}.stucktext{fill:#c62828;font-size:11px}.held{fill:#ef6c00}.swatch{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}.swatch.wait{background:#bbb}.swatch.held{background:#ef6c00}
 .player{display:flex;gap:12px;align-items:center;margin:8px 0;font-size:14px}.player input[type=range]{width:600px}#readout{font-variant-numeric:tabular-nums;min-width:70px}
 </style></head><body>
 <h1>${esc(project.name)}</h1>
-<p class="muted">Simulation report, app v${esc(appVersion)}, ${report.parts} parts simulated. ${esc(project.description ?? "")}</p>
+<p class="muted">Simulation report, app v${esc(appVersion)}, ${report.cycles} cycles simulated, ${report.partsPerCycle} part${report.partsPerCycle === 1 ? "" : "s"} per cycle. ${esc(project.description ?? "")}</p>
 <h2>Results</h2>${summary}
-<p class="muted">Cycle time = time between finished parts once running steadily. Part time = time one part spends in the machine.</p>
+<p class="muted">Cycle time = time between cycles once running steadily. Time in machine = one cycle, from its first step to its last part out.</p>
+<h3>Time to make all parts</h3>${allPartsChart(report)}
 <h2>Problems</h2>${problems.length ? problems.join("\n") : "<p class='ok'>No logic problems, rule breaks or warnings.</p>"}
 <h2>Timing</h2>${charts}
 <h2>Waiting and interlock holds (steady state)</h2><h3>Steps that waited</h3>${waits}<h3>Actions held by interlocks</h3>${holds}

@@ -92,10 +92,12 @@ export const Step = z.strictObject({
   notes: z.string().optional(),
   /** Position on the editor's step chart. */
   layout: XY.optional(),
+  /** This step finishes a part (true = 1 part, or how many parts it finishes at once). A cycle may have several. */
+  partComplete: z.union([z.literal(true), z.number().int().min(1).max(100)]).optional(),
 });
 export type Step = z.infer<typeof Step>;
 
-export const ProjectFile = z.strictObject({
+const ProjectFileShape = z.strictObject({
   format: z.literal("ats-project"),
   formatVersion: z.literal(1),
   /** App version that last saved the file, "00.00.00". */
@@ -106,12 +108,20 @@ export const ProjectFile = z.strictObject({
   plc: PlcSettings.default({}),
   simulation: z
     .strictObject({
-      /** Parts to simulate. Steady state normally settles after a few. */
-      parts: z.number().int().min(2).max(500).default(12),
-      /** The step whose completion counts as a finished part (default: the last step). */
-      partDoneStep: StepId.optional(),
+      /** How long to run: a number of cycles OR a number of parts, not both (default 12 parts). */
+      cycles: z.number().int().min(1).max(500).optional(),
+      parts: z.number().int().min(1).max(5000).optional(),
+      /**
+       * When the next cycle may start its first step.
+       * afterCycle: once the cycle-complete step is done for the previous cycle (one cycle at a time).
+       * free: as soon as the first step's own conditions allow, so cycles overlap (default for files before 00.10.00).
+       */
+      nextCycleStarts: z.enum(["afterCycle", "free"]).default("free"),
+      /** The step that completes a cycle (default: the last step). Repeat goes from here back to the start. */
+      cycleCompleteStep: StepId.optional(),
     })
-    .default({ parts: 12 }),
+    .refine((s) => s.cycles === undefined || s.parts === undefined, "give cycles or parts, not both")
+    .default({ nextCycleStarts: "free" }),
   blocks: z.array(BlockInstance),
   /** Named logic (AND / OR / NOT of device states and positions), usable in steps, interlocks and rules. */
   signals: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "letters, digits and _"), Condition).default({}),
@@ -128,4 +138,23 @@ export const ProjectFile = z.strictObject({
     })
     .optional(),
 });
-export type ProjectFile = z.infer<typeof ProjectFile>;
+/**
+ * Files from before 00.10.00 marked the part's end with simulation.partDoneStep. It is read as partComplete on that
+ * step, so they give the same results. (With neither, the last step counts as one part, as before.)
+ */
+export function migrateProject(v: unknown): unknown {
+  if (!v || typeof v !== "object") return v;
+  const p = v as { savedWith?: unknown; simulation?: Record<string, unknown>; steps?: Record<string, unknown>[] };
+  if (!Array.isArray(p.steps) || p.steps.length === 0) return v;
+  const partDoneStep = p.simulation?.partDoneStep;
+  if (partDoneStep === undefined) return v;
+  const steps = p.steps.map((s) => ({ ...s }));
+  const target = steps.find((s) => s.id === partDoneStep);
+  if (target && !steps.some((s) => "partComplete" in s)) target.partComplete = true;
+  const simulation = { ...(p.simulation ?? {}) };
+  delete simulation.partDoneStep;
+  return { ...p, steps, simulation };
+}
+
+export const ProjectFile = z.preprocess(migrateProject, ProjectFileShape);
+export type ProjectFile = z.infer<typeof ProjectFileShape>;

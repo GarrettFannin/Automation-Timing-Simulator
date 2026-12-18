@@ -60,3 +60,38 @@ export function saveIfNoWorse(
   writeFileSync(file, newText, "utf8");
   return true;
 }
+
+/**
+ * Applies --parts N or --cycles N from the command line to a copy of the project (one replaces the other,
+ * as in the app). Returns undefined and prints why if the value is not usable.
+ */
+export function withRunLength<T extends { simulation: { parts?: number; cycles?: number } }>(
+  project: T,
+  values: { parts?: string; cycles?: string },
+): T | undefined {
+  if (values.parts !== undefined && values.cycles !== undefined) {
+    console.log("Give --parts or --cycles, not both.");
+    return undefined;
+  }
+  const check = (text: string, flag: string, max: number) => {
+    const n = Number(text);
+    if (!(Number.isInteger(n) && n >= 1 && n <= max)) {
+      console.log(`${flag} must be a whole number from 1 to ${max}`);
+      return undefined;
+    }
+    return n;
+  };
+  if (values.parts !== undefined) {
+    const n = check(values.parts, "--parts", 5000);
+    if (n === undefined) return undefined;
+    const { cycles: _c, ...rest } = project.simulation;
+    return { ...project, simulation: { ...rest, parts: n } };
+  }
+  if (values.cycles !== undefined) {
+    const n = check(values.cycles, "--cycles", 500);
+    if (n === undefined) return undefined;
+    const { parts: _p, ...rest } = project.simulation;
+    return { ...project, simulation: { ...rest, cycles: n } };
+  }
+  return project;
+}

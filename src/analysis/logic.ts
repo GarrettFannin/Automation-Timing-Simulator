@@ -1,8 +1,9 @@
 import type { Action, BlockDefinition } from "../schema/block.js";
-import { type Condition, describeCondition, forEachLeaf, inRange, positionRange } from "../schema/condition.js";
+import { type Condition, describeCondition, forEachLeaf, inRange, positionRange, stepNamer } from "../schema/condition.js";
 import type { ProjectFile } from "../schema/project.js";
 import type { BlockLibrary } from "../load.js";
 import { callTarget, definitionFor } from "../validateProject.js";
+import { cycleInfo, effectiveStart } from "../engine/cycle.js";
 
 /**
  * Logic checks that run before any simulation, from the project file alone.
@@ -18,7 +19,7 @@ import { callTarget, definitionFor } from "../validateProject.js";
  * - The part ahead is assumed to have finished all its steps (steady running).
  */
 
-export type FindingKind = "deadlock" | "never-starts" | "held-forever" | "never-true" | "unprotected-rule" | "may-fault" | "unused";
+export type FindingKind = "deadlock" | "never-starts" | "held-forever" | "never-true" | "unprotected-rule" | "may-fault" | "unused" | "cycles-overlap";
 
 export interface Finding {
   severity: "error" | "warning";
@@ -63,6 +64,8 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
     if (d) defs.set(b.id, d);
   }
   const inst = new Map(project.blocks.map((b) => [b.id, b]));
+  const info = cycleInfo(project);
+  const names = stepNamer(project.steps);
   const positionsOf = (block: string) => inst.get(block)?.positions ?? {};
 
   /** Leaves joined by "all" (signals expanded). */
@@ -84,7 +87,7 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
     index,
     id: s.id,
     name: s.name ?? s.id,
-    cond: s.startWhen ?? (index > 0 ? { step: project.steps[index - 1]!.id, is: "done" } : undefined),
+    cond: effectiveStart(project, index, info),
     calls: s.actions.flatMap((call) => {
       const { block, action, to } = callTarget(call);
       const def = defs.get(block);
@@ -180,6 +183,48 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
   };
   const mustPath = (a: number, b: number) => mustPathNodes(a, b)?.reasons;
 
+  // ---- 0. the next cycle starting while this one still uses the same devices
+  {
+    // previous-cycle steps certainly finished when the next cycle's first step starts
+    const finished = new Set<number>([0]);
+    const first = steps[0]!;
+    for (const leaf of allLeaves(first.cond)) {
+      const ref = "step" in leaf ? { id: leaf.step, done: leaf.is === "done" } : "afterStep" in leaf ? { id: leaf.afterStep, done: leaf.event === "done" } : undefined;
+      if (!ref || !("part" in leaf) || leaf.part !== "previous") continue;
+      const p = stepIndex.get(ref.id);
+      if (p === undefined) continue;
+      if (ref.done) finished.add(p);
+      for (const q of donePreds(p)) finished.add(q);
+    }
+    const firstDevices = new Set(first.calls.map((c) => c.block));
+    const clashes = new Map<string, number[]>();
+    for (const s of steps) {
+      if (finished.has(s.index)) continue;
+      for (const c of s.calls) {
+        if (!firstDevices.has(c.block)) continue;
+        const list = clashes.get(c.block) ?? [];
+        if (!list.includes(s.index)) list.push(s.index);
+        clashes.set(c.block, list);
+      }
+    }
+    if (clashes.size) {
+      const devices = [...clashes.keys()];
+      const later = [...new Set([...clashes.values()].flat())].sort((a, b) => a - b);
+      findings.push({
+        severity: "warning",
+        kind: "cycles-overlap",
+        title: `Cycles overlap on ${devices.join(", ")}`,
+        lines: [
+          `The next cycle's ${label(0)} can start while this cycle's ${later.map(label).join(", ")} may still have to run.`,
+          `${later.length > 1 ? "They" : "It"} and ${label(0)} both use ${devices.join(", ")}, so one cycle's commands can be used up by the other.`,
+          info.nextCycleStarts === "free"
+            ? `If only one part is in the machine at a time, set Start to "one cycle at a time". Otherwise make ${label(0)} wait for the previous cycle's ${label(later[later.length - 1]!)}.`
+            : `Make ${label(0)} wait for the previous cycle's ${label(later[later.length - 1]!)}, or choose a later cycle-complete step.`,
+        ],
+      });
+    }
+  }
+
   // ---- 1. steps waiting for each other in a loop
   const reported = new Set<string>();
   for (const s of steps) {
@@ -256,7 +301,7 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
     if (holds(leaf, st) !== false) return;
     const preds = donePreds(i);
     const producers = steps.filter((s) => !preds.has(s.index) && s.calls.some((c) => produces(c, leaf))).map((s) => s.index);
-    const needText = describeCondition(leaf);
+    const needText = describeCondition(leaf, names);
     const subject =
       what === "start"
         ? `${label(i)} cannot start until ${needText}`
@@ -372,7 +417,7 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
           severity: "error",
           kind: "never-true",
           title: `Step ${label(i)} can never complete`,
-          lines: [`It completes when ${describeCondition(leaf)}, but no step ever makes that true.`],
+          lines: [`It completes when ${describeCondition(leaf, names)}, but no step ever makes that true.`],
         });
       }
     }
@@ -384,7 +429,7 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
           severity: "warning",
           kind: "never-true",
           title: `Signal ${name} can never be on`,
-          lines: [`It needs ${describeCondition(leaf)}, but no step ever makes that true.`],
+          lines: [`It needs ${describeCondition(leaf, names)}, but no step ever makes that true.`],
         });
       }
     }

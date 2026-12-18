@@ -19,20 +19,26 @@ code as the command-line tools, so results are identical.
 | Middle: **Devices & interlocks** | The devices, signals and rules, with lines for interlocks and logic |
 | Middle: **Results** | The full report (same as `npm run report`) after Run |
 | Bottom: Problems | Live list of file problems and logic findings (deadlocks, unprotected rules, …). Updates as you edit. Click a file problem to jump to it |
-| Right: panel | Edit whatever is selected. Click empty canvas for the machine's own settings (name, parts, PLC timing) |
+| Right: panel | Edit whatever is selected. Click empty canvas for the machine's own settings (name, run length, PLC timing). **Run length**: type either the number of cycles or the number of parts; the other is worked out from the parts per cycle and shown greyed |
 
 Text boxes take effect when you press Enter or click elsewhere. **Escape** puts the old value back.
 
 ## Step chart
 
-- Each box is a step, numbered in list order, with its actions. **Part out** marks the step that counts as a
-  finished part. ⧗ lines are things the step also waits for that are not steps (device states, signals).
+- **▶ START** above the first step and **↻ REPEAT** after the cycle-complete step, with a dashed green
+  "next cycle" line back to Start: every cycle runs the list from Start. Click either to choose when the next cycle
+  starts (*when this cycle is complete*, or *as soon as step 1 may* so cycles overlap), which step completes the
+  cycle, and the run length.
+- Each box is a step, numbered in list order, with its actions. A step that finishes a part has a green
+  **✔ PART COMPLETE** banner and border (× 2 when it finishes two at once); tick *Part complete* in its panel. A
+  cycle can have several. If none is ticked, the last step counts and its banner says *(default)*.
+  ⧗ lines are things the step also waits for that are not steps (device states, signals).
 - **Grey dashed "next in list"**: the step has no start condition of its own, so it starts when the step above it
   in the list is done.
 - **Draw a line** from the dot at the bottom of one step to the top of another: the second step now also waits for
   the first to be **done**. Click the line to change it to *started*, *running*, add a delay, or delete it.
   - Writing a start condition replaces "after the step above", so the editor keeps that one too.
-  - A line drawn to a step **above** (or to itself) means **the part ahead**, because the same part could never
+  - A line drawn to a step **above** (or to itself) means **the previous cycle**, because the same cycle could never
     get there. These lines are orange and run down the right-hand side.
 - Lines inside OR / NOT groups are drawn dotted. Edit those from the step's panel.
 - Drag boxes to arrange them; the positions are saved in the file. Shift- or Ctrl-click to select several.
@@ -67,7 +73,7 @@ Every condition (step start, completion, interlocks, signals, rules) uses the sa
 | Axis position above / below | `Carriage3 position below 2500 mm` (where it is now) |
 | Axis commanded position above / below | `Carriage3 commanded position below 2500 mm` (target of the move last started) |
 | Signal is true | `ArmsClear` |
-| Step state | `unload is done` for *this part* or *the part ahead* |
+| Step state | `unload is done` for *this cycle* or *the previous cycle* |
 | After a device moment (+ delay) | `after Clamp.extend.clear_for_motion + 100 ms` |
 | After a step starts / ends (+ delay) | `after step load done + 200 ms` |
 

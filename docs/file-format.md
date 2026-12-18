@@ -31,9 +31,24 @@ plc:                         # PLC timing for this machine
   outputDelay: { min: 1, typ: 2,  max: 3 }
 
 simulation:
-  parts: 12                  # parts to simulate; steady state usually settles after a few
-  partDoneStep: unload       # the step whose completion counts as a finished part (default: last step)
+  parts: 12                  # how long to run: parts OR cycles (cycles: 6), not both. Default 12 parts.
+  nextCycleStarts: afterCycle  # afterCycle: one cycle at a time. free: cycles overlap (step 1 starts when it may)
+  cycleCompleteStep: unload  # the step after which the cycle is complete (default: the last step)
 ```
+
+**Cycles and parts.** A *cycle* is one pass through the step list. Each step marked `partComplete` finishes a part
+when it is done (`partComplete: true`), or several at once (`partComplete: 2`); a cycle can have several of them.
+Parts per cycle = the total, and running for N parts means running enough cycles to make them (the last cycle
+may make a few extra). If no step is marked, the last step counts as one part (with a warning).
+
+**Next cycle.** With `afterCycle` (what the app uses for new machines), the first step of a cycle also waits for
+the cycle-complete step of the previous cycle to be done, so one cycle runs at a time. With `free` (the default
+for files from before 00.10.00), it starts as soon as its own condition allows, so cycles overlap: give it a
+condition on the previous cycle (`part: previous`) so two cycles never fight over a device. The logic checks warn
+when they might.
+
+Files from before 00.10.00 used `partDoneStep: unload`; they still open, and are saved with `partComplete: true`
+on that step.
 
 ## Blocks
 
@@ -157,7 +172,7 @@ steps:
 | `{ block: Carriage3, position: { below: 2500 } }` | an axis is below (or `above`) a position, mm |
 | `{ block: Carriage3, commanded: { below: 2500 } }` | an axis's **commanded position** is below (or `above`), mm: the target of the move the PLC last started, or the start position before any move. It changes the moment a move starts, while the axis is still on its way, and keeps the target after it arrives. A move held by an interlock has not started, so it does not change the commanded position yet. Use it for logic written on the PLC's target value rather than on the encoder. |
 | `{ step: load, is: done }` | a step is `done`, `started`, `running` or `not_started` for this part |
-| `{ step: unload, is: done, part: previous }` | ... for the part ahead |
+| `{ step: unload, is: done, part: previous }` | ... for the previous cycle |
 | `{ after: Clamp.extend.clear_for_motion }` | a moment of an action has happened for this part |
 | `{ after: Clamp.extend.started, delay: 300 }` | ... plus a delay, ms |
 | `{ afterStep: load, event: started, delay: 200 }` | a step's `started` / `done` moment, plus a delay |

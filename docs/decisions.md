@@ -24,6 +24,8 @@
 | Lines in the step chart | A line means "waits until done"; a line to a step above means the part ahead | The common case in one drag; the part-ahead rule avoids drawing an instant deadlock |
 | App updates | A new installer over the old one; no in-app update check; files and templates are never touched | Matches the share-drive release process |
 | Templates | Template = steps + the devices they use + their signals; inserted copies are renamed where names clash | Stations repeat across machines; renaming everywhere keeps copies independent |
+| Cycles and parts | A cycle is one pass through the steps; steps marked Part complete finish parts (one or more each, several per cycle). Start and Repeat are shown; the next cycle waits for the cycle-complete step by default. No goto | Machines that make 2+ parts per cycle; one-at-a-time is what most stations do, and the hidden overlap caused confusing results. A goto would make cycle time path-dependent and weaken the checks; structured branches can come later |
+| Messages | Steps are named as the person typed them everywhere; the id only when a step has no name | One name per thing |
 | Source of truth | GitHub repo on Garrett's personal account; changes by pull request; Claude delivers zip files for now | Company account access for Claude is hard to get |
 
 ## Open questions

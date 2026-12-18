@@ -17,10 +17,10 @@ export function newProject(name: string, config: DefaultsFile | undefined, appVe
     savedWith: appVersion,
     name,
     plc: { ...(config?.plc ?? {}) },
-    simulation: { parts: 12 },
+    simulation: { parts: 12, nextCycleStarts: "afterCycle" },
     blocks: [],
     signals: {},
-    steps: [{ id: "step_1", name: "Step 1", actions: [], layout: { x: 0, y: 0 } }],
+    steps: [{ id: "step_1", name: "Step 1", actions: [], layout: { x: 0, y: 0 }, partComplete: true }],
     rules: [],
   };
 }
@@ -131,7 +131,9 @@ export function renameEverywhere(project: ProjectFile, r: Renames): ProjectFile 
       : {}),
     simulation: {
       ...project.simulation,
-      ...(project.simulation.partDoneStep ? { partDoneStep: r.steps?.get(project.simulation.partDoneStep) ?? project.simulation.partDoneStep } : {}),
+      ...(project.simulation.cycleCompleteStep
+        ? { cycleCompleteStep: r.steps?.get(project.simulation.cycleCompleteStep) ?? project.simulation.cycleCompleteStep }
+        : {}),
     },
   };
 }

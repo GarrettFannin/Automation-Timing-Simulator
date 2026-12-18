@@ -23,7 +23,7 @@ plc:
 
 simulation:
   parts: 12
-  partDoneStep: unload
+  nextCycleStarts: free           # cycles overlap: the next part starts before this one is out
 
 blocks:
   - id: Operator
@@ -156,6 +156,7 @@ steps:
     actions: [SwingArmL.retract, SwingArmR.retract]
 
   - id: unload
+    partComplete: true                 # a finished part leaves the machine here
     name: Shuttle part out
     actions: [Unload.to_b]
 

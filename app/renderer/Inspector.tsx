@@ -5,6 +5,7 @@ import { PARAM_UNITS } from "../../src/schema/block.js";
 import { resolveParams } from "../../src/params.js";
 import { callTarget } from "../../src/validateProject.js";
 import { renameEverywhere, uniqueId } from "../../src/edit/model.js";
+import { cycleInfo } from "../../src/engine/cycle.js";
 import { ConditionEditor } from "./ConditionEditor.js";
 import { interlockSentence } from "./interlockText.js";
 import { NumberField, RangeField, Select, TextField, rangeText } from "./fields.js";
@@ -19,6 +20,8 @@ export function Inspector() {
   switch (selection.kind) {
     case "project":
       return <ProjectPanel />;
+    case "start":
+      return <StartPanel />;
     case "step":
       return <StepPanel id={selection.id} />;
     case "stepEdge":
@@ -61,22 +64,94 @@ function ProjectPanel() {
       <Row label="Description">
         <TextField multiline value={project.description ?? ""} onCommit={(v) => update((p) => void (v ? (p.description = v) : delete p.description))} />
       </Row>
-      <h4>Simulation</h4>
-      <Row label="Parts to run" hint="Steady state normally settles after a few parts">
-        <NumberField value={project.simulation.parts} onCommit={(n) => n && n >= 2 && n <= 500 && update((p) => void (p.simulation.parts = Math.round(n)))} />
-      </Row>
-      <Row label="Part is out when" hint="The step whose end counts as a finished part">
-        <Select
-          value={project.simulation.partDoneStep ?? ""}
-          options={[{ value: "", label: `last step (${project.steps[project.steps.length - 1]!.id})` }, ...project.steps.map((s) => ({ value: s.id, label: s.id }))]}
-          onChange={(v) => update((p) => void (v ? (p.simulation.partDoneStep = v) : delete p.simulation.partDoneStep))}
-        />
-      </Row>
+      <RunLength />
       <h4>PLC timing (min / typ / max)</h4>
       {plc("scanTime", "Scan time")}
       {plc("inputDelay", "Input delay")}
       {plc("outputDelay", "Output delay")}
       <p className="muted small">Click a step, device, signal, rule or line to edit it. Draw a line from one box's bottom or right dot to another box to add a dependency.</p>
+    </div>
+  );
+}
+
+/** Run length: cycles or parts, one entered and the other worked out from parts per cycle. */
+function RunLength() {
+  const { project, update } = useStore();
+  const info = cycleInfo(project);
+  const ppc = Math.max(1, info.partsPerCycle);
+  const byCycles = project.simulation.cycles !== undefined;
+  const cycles = byCycles ? project.simulation.cycles! : Math.ceil((project.simulation.parts ?? 12) / ppc);
+  const parts = byCycles ? project.simulation.cycles! * ppc : (project.simulation.parts ?? 12);
+  const set = (key: "cycles" | "parts", n: number | undefined) => {
+    if (n === undefined || n < 1) return;
+    const v = Math.min(key === "cycles" ? 500 : 5000, Math.round(n));
+    update((p) => {
+      delete p.simulation.cycles;
+      delete p.simulation.parts;
+      p.simulation[key] = v;
+    });
+  };
+  return (
+    <>
+      <h4>Run length (enter one)</h4>
+      <Row label="Cycles" hint="One cycle = one pass through the steps">
+        <span className={byCycles ? "entered" : "derived"}>
+          <NumberField value={cycles} onCommit={(n) => set("cycles", n)} testId="run-cycles" />
+        </span>
+        {!byCycles && <span className="muted small">from parts</span>}
+      </Row>
+      <Row label="Parts">
+        <span className={byCycles ? "derived" : "entered"}>
+          <NumberField value={parts} onCommit={(n) => set("parts", n)} testId="run-parts" />
+        </span>
+        {byCycles && <span className="muted small">from cycles</span>}
+      </Row>
+      <p className="muted small">
+        {info.partsPerCycle} part{info.partsPerCycle === 1 ? "" : "s"} per cycle, from the steps marked ✔ Part complete
+        {!project.steps.some((s) => s.partComplete !== undefined) ? " (none marked: the last step counts as one)" : ""}.
+        {!byCycles && parts % ppc !== 0 ? ` ${cycles} cycles make ${cycles * ppc} parts; times are measured to part ${parts}.` : ""}
+      </p>
+    </>
+  );
+}
+
+function StartPanel() {
+  const { project, update } = useStore();
+  const info = cycleInfo(project);
+  return (
+    <div className="panel" data-testid="panel-start">
+      <h3>Start and Repeat</h3>
+      <p className="muted small">
+        Every cycle runs the step list from Start. When the cycle is complete, Repeat starts the next one. A cycle finishes the
+        parts of every step marked ✔ Part complete.
+      </p>
+      <Row label="Next cycle starts">
+        <Select
+          testId="next-cycle"
+          value={project.simulation.nextCycleStarts}
+          options={[
+            { value: "afterCycle", label: "when this cycle is complete" },
+            { value: "free", label: "as soon as step 1 may (overlap)" },
+          ]}
+          onChange={(v) => update((p) => void (p.simulation.nextCycleStarts = v))}
+        />
+      </Row>
+      <Row label="Cycle complete after">
+        <Select
+          value={project.simulation.cycleCompleteStep ?? ""}
+          options={[
+            { value: "", label: `the last step ("${project.steps[project.steps.length - 1]!.name ?? project.steps[project.steps.length - 1]!.id}")` },
+            ...project.steps.map((s) => ({ value: s.id, label: s.name ?? s.id })),
+          ]}
+          onChange={(v) => update((p) => void (v ? (p.simulation.cycleCompleteStep = v) : delete p.simulation.cycleCompleteStep))}
+        />
+      </Row>
+      <p className="muted small">
+        {info.nextCycleStarts === "afterCycle"
+          ? "One cycle at a time: step 1 of the next cycle waits until the cycle-complete step is done. Pick an earlier step if the next part can be loaded while this one is still finishing."
+          : "Cycles overlap: step 1 of the next cycle starts as soon as its own start condition allows. Give step 1 a condition on the previous cycle so two cycles never use the same device at once; the checks warn when they might."}
+      </p>
+      <RunLength />
     </div>
   );
 }
@@ -109,7 +184,7 @@ function StepPanel({ id }: { id: string }) {
     if (project.steps.length === 1) return notify("A machine needs at least one step.", "warn");
     update((p) => void p.steps.splice(index, 1));
     select({ kind: "project" });
-    notify(`Deleted step ${id}. Anything that waited on it is listed under Problems. Undo with Ctrl+Z.`);
+    notify(`Deleted step "${step.name ?? id}". Anything that waited on it is listed under Problems. Undo with Ctrl+Z.`);
   };
 
   const setAction = (i: number, a: ActionCall | undefined) =>
@@ -139,11 +214,38 @@ function StepPanel({ id }: { id: string }) {
         </button>
       </div>
 
+      <div className={`part-ed ${step.partComplete !== undefined ? "on" : ""}`}>
+        <label className="check">
+          <input
+            type="checkbox"
+            data-testid="part-complete"
+            checked={step.partComplete !== undefined}
+            onChange={(e) => setStep((s) => void (e.target.checked ? (s.partComplete = true) : delete s.partComplete))}
+          />
+          <b>✔ Part complete</b>: a finished part leaves the machine when this step is done
+        </label>
+        {step.partComplete !== undefined && (
+          <Row label="Parts it finishes" hint="More than 1 when this step finishes several parts at once (two nests, a tray)">
+            <NumberField
+              testId="part-count"
+              value={step.partComplete === true ? 1 : step.partComplete}
+              onCommit={(n) => n !== undefined && n >= 1 && setStep((s) => void (s.partComplete = Math.round(n) === 1 ? true : Math.min(100, Math.round(n))))}
+            />
+          </Row>
+        )}
+      </div>
+
       <h4>Starts when</h4>
       <ConditionEditor
         value={step.startWhen}
         onChange={(c) => setStep((s) => void (c ? (s.startWhen = c) : delete s.startWhen))}
-        emptyText={index === 0 ? "Default: right away (after this step finished the part ahead)" : `Default: when ${project.steps[index - 1]!.id} is done`}
+        emptyText={
+          index === 0
+            ? project.simulation.nextCycleStarts === "afterCycle"
+              ? "Default: when the previous cycle is complete (see Start)"
+              : "Default: right away, once this step is done for the previous cycle (cycles overlap, see Start)"
+            : `Default: when "${project.steps[index - 1]!.name ?? project.steps[index - 1]!.id}" is done`
+        }
         testId="step-start"
       />
 
@@ -237,10 +339,10 @@ function StepEdgePanel(props: { step: string; path: (number | "n")[] | "default"
       <div className="panel" data-testid="panel-edge">
         <h3>Next in list</h3>
         <p>
-          <b>{step.id}</b> has no start condition of its own, so it starts when <b>{project.steps[index - 1]?.id}</b> (the step above it in the list) is done.
+          <b>{step.name ?? step.id}</b> has no start condition of its own, so it starts when <b>{project.steps[index - 1]?.name ?? project.steps[index - 1]?.id}</b> (the step above it in the list) is done.
         </p>
-        <p className="muted small">Draw a line into {step.id} or edit its start condition to change this.</p>
-        <button onClick={() => select({ kind: "step", id: step.id })}>Edit {step.id}</button>
+        <p className="muted small">Draw a line into it or edit its start condition to change this.</p>
+        <button onClick={() => select({ kind: "step", id: step.id })}>Edit "{step.name ?? step.id}"</button>
       </div>
     );
   }
@@ -257,7 +359,7 @@ function StepEdgePanel(props: { step: string; path: (number | "n")[] | "default"
   const leaf = found.leaf;
   return (
     <div className="panel" data-testid="panel-edge">
-      <h3>Start condition of {step.id}</h3>
+      <h3>Start condition of "{step.name ?? step.id}"</h3>
       {!found.direct && <p className="warn small">This test is inside an OR or NOT group. Edit the whole condition from the step.</p>}
       <ConditionEditor value={leaf} onChange={(c) => set(c)} />
       <div className="btnrow">
@@ -271,7 +373,7 @@ function StepEdgePanel(props: { step: string; path: (number | "n")[] | "default"
         >
           Delete this line
         </button>
-        <button onClick={() => select({ kind: "step", id: step.id })}>Edit {step.id}</button>
+        <button onClick={() => select({ kind: "step", id: step.id })}>Edit "{step.name ?? step.id}"</button>
       </div>
       <p className="muted small">If every line into a step is deleted, it goes back to starting when the step above it is done.</p>
     </div>

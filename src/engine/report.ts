@@ -9,25 +9,27 @@ export function formatReport(report: SimulationReport, options: { chartWidth?: n
   const out: string[] = [];
   const width = options.chartWidth ?? 60;
   const r = report.results;
-  out.push(`Machine: ${report.project}  (${report.parts} parts simulated)`);
+  out.push(`Machine: ${report.project}  (${report.cycles} cycles simulated, ${report.partsPerCycle} part${report.partsPerCycle === 1 ? "" : "s"} per cycle)`);
   out.push("");
 
   const col = (label: string, f: (m: Mode) => string) =>
     out.push(label.padEnd(20) + MODES.map((m) => f(m).padStart(14)).join(""));
   col("", (m) => ({ min: "Best case", typ: "Typical", max: "Worst case" })[m]);
   col("Cycle time", (m) => s(r[m].steady?.cycleMs) + (r[m].steady && !r[m].steady!.settled ? "*" : ""));
+  if (report.partsPerCycle !== 1) col("Time per part", (m) => s(r[m].steady?.perPartMs));
   col("Parts per hour", (m) => (r[m].steady ? r[m].steady!.partsPerHour.toFixed(0) : "-"));
-  col("Part time", (m) => s(r[m].steady?.partTimeMs));
+  col("Time in machine", (m) => s(r[m].steady?.partTimeMs));
   col("First part out", (m) => s(r[m].steady?.firstPartMs));
+  col(`Time for ${report.parts} parts`, (m) => s(r[m].allPartsMs));
   col("Status", (m) =>
     r[m].run.status === "ok" && r[m].run.violations.length
       ? "RULE BROKEN"
       : { ok: "OK", stuck: "STUCK", fault: "FAULT", limit: "LIMIT" }[r[m].run.status],
   );
   out.push("");
-  out.push("Cycle time = time between finished parts once running steadily. Part time = time one part spends in the machine.");
+  out.push("Cycle time = time between cycles once running steadily. Time in machine = one cycle, first step to last part out.");
   if (MODES.some((m) => r[m].steady && !r[m].steady!.settled)) {
-    out.push("* did not settle into a repeating pattern; average of the last parts shown. Try more parts (--parts).");
+    out.push("* did not settle into a repeating pattern; average of the last cycles shown. Try more (--cycles or --parts).");
   }
   const typ = r.typ.steady?.cycleMs;
   if (typ !== undefined && ((r.min.steady && r.min.steady.cycleMs > typ + 1e-6) || (r.max.steady && r.max.steady.cycleMs < typ - 1e-6))) {
@@ -79,7 +81,7 @@ export function formatReport(report: SimulationReport, options: { chartWidth?: n
   const nameWidth = Math.min(24, Math.max(...steps.map((x) => x.name.length)) + 2);
 
   out.push("");
-  out.push(`Steps for one part in steady state (${mode === "typ" ? "typical" : mode}, part ${lastPart + 1}), 0 to ${s(span)}:`);
+  out.push(`Steps for one cycle in steady state (${mode === "typ" ? "typical" : mode}, cycle ${lastPart + 1}), 0 to ${s(span)}:`);
   for (const x of steps) {
     const a = Math.round(((x.startedAt! - t0) / span) * width);
     const b = Math.max(a + 1, Math.round(((x.doneAt! - t0) / span) * width));

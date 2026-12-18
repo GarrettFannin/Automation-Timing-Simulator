@@ -81,8 +81,8 @@ function collectValues(project: ProjectFile, library: BlockLibrary): ValueInfo[]
 }
 
 /** Steady-state cycle time for a picker, or the reason it did not finish. */
-function cycle(project: ProjectFile, library: BlockLibrary, picker: Picker, parts?: number): { ms?: number; failed?: string } {
-  const run = simulate(buildModel(project, library, "typ", picker), { parts, trace: false });
+function cycle(project: ProjectFile, library: BlockLibrary, picker: Picker, cycles?: number): { ms?: number; failed?: string } {
+  const run = simulate(buildModel(project, library, "typ", picker), { cycles, trace: false });
   if (run.status !== "ok") return { failed: run.status };
   const st = steadyState(run);
   return st ? { ms: st.cycleMs } : { failed: "no steady state" };
@@ -118,7 +118,8 @@ const percentile = (sorted: number[], p: number) => {
 };
 
 export interface AnalyzeOptions {
-  parts?: number;
+  /** Cycles per run (default: from the project). */
+  cycles?: number;
   /** Random runs for the spread (0 = skip). Default 200. */
   samples?: number;
   seed?: number;
@@ -127,7 +128,7 @@ export interface AnalyzeOptions {
 }
 
 export function analyze(project: ProjectFile, library: BlockLibrary, options: AnalyzeOptions = {}): Analysis | undefined {
-  const parts = options.parts;
+  const parts = options.cycles;
   const typPick: Picker = (v, kind) => pick(v, kind, "typ");
   const base = cycle(project, library, typPick, parts);
   if (base.ms === undefined) return undefined;

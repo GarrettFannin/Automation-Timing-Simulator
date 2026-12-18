@@ -21,6 +21,7 @@ happen to run fine with today's numbers, and they explain each one as a chain of
 | **Rule not protected by an interlock** | warning | SwingArmL.extend can help make the rule true, and nothing on SwingArmL checks Carriage3 before it runs |
 | **Action may be commanded from the wrong state** (would fault) | warning | For the first part, C is extending; extend is allowed from: retracted, retracting |
 | **Block not used by any step** | warning | |
+| **Cycles overlap on a shared device**: the next cycle's first step can start while this cycle still has steps to run on the same device | warning | The next cycle's "Move to 3000" can start while this cycle's "Step 2", "Step 4" may still have to run. They and "Move to 3000" both use ServoAxis |
 
 ## How it works
 

@@ -16,10 +16,11 @@ any web browser.
 
 | Section | What it tells you |
 |---|---|
-| **Results** | Cycle time, parts per hour, part time and first part out, for best case, typical and worst case. |
+| **Results** | Cycle time, time per part (when a cycle makes more than one), parts per hour, time in machine, first part out and **time to make all the parts asked for**, for best case, typical and worst case. |
+| **Time to make all parts** | Vertical bars: when each part came out, from a standing start (typical), with a line from best to worst case. The last bar is the time to make all of them. |
 | **Problems** | Logic check findings, broken rules, stuck runs (with what each step was waiting for) and warnings. |
-| **Timing bars** | Two steady-state cycles: one row per step and one per device, each bar coloured by part. Grey: a step waiting for its condition. Orange: an action held by an interlock. Red: a step that never started (stuck). Hover a bar for details. |
-| **Bit chart** | Every physical I/O signal high / low over the same time span (shaded = on). |
+| **Timing bars** | Two steady-state cycles: one row per step and one per device, each bar coloured by cycle (C10 = cycle 10). The top row marks every part complete (▼) with the running count; part-complete steps are labelled ✔ in green, their bars outlined and marked where they end. Grey: a step waiting for its condition. Orange: an action held by an interlock. Red: a step that never started (stuck). Hover a bar for details. |
+| **Bit chart** | The same part-complete row, then every physical I/O signal high / low over the same time span (shaded = on). |
 | **Time cursor** | Drag the slider, or press Play with a speed from 0.1× to 10×, to move a cursor through the timing bars and the bit chart together. |
 | **Waiting and holds** | Steps that waited in steady state and what for; actions held by interlocks and by what. |
 | **Busy share** | How much of the cycle each device is busy. |

@@ -37,11 +37,13 @@ where it already is) it completes at once.
 
 | Result | Meaning |
 |---|---|
-| **Cycle time** | Time between finished parts once running steadily. Found by running until the pattern repeats (also handles alternating patterns of 2-4 parts). |
-| **Parts per hour** | 3600 s / cycle time. |
-| **Part time** | Time one part spends in the machine, first step start to part done. |
+| **Cycle time** | Time between cycles once running steadily. Found by running until the pattern repeats (also handles alternating patterns of 2-4 cycles). |
+| **Time per part** | Cycle time / parts per cycle (shown when a cycle makes more than one part). |
+| **Parts per hour** | 3600 s / cycle time × parts per cycle. |
+| **Time in machine** | One steady-state cycle, from its first step starting to its last part out. |
 | **First part out** | Time until the first finished part, from an empty machine. |
-| **Steps for one part** | Text chart of when each step runs for one steady-state part. Dots show waiting. |
+| **Time to make N parts** | When the N-th part came out, from an empty machine (N = the parts asked for, or cycles × parts per cycle). |
+| **Steps for one cycle** | Text chart of when each step runs in one steady-state cycle. Dots show waiting. |
 | **Waiting** | For each step, time between its turn coming (the steps it follows are done) and it starting, and what it waited for. This is waste to look at. |
 | **Held by interlocks** | For each action, how long an interlock held it in steady state, and which condition was off. |
 | **Busy share** | How much of the steady-state cycle each device is busy. The busiest is usually the bottleneck. |

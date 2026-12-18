@@ -15,20 +15,21 @@ import { analyze } from "../analysis/sensitivity.js";
 import { simulateAllModes } from "../engine/results.js";
 import { renderHtml } from "../report/html.js";
 import { validateProject } from "../validateProject.js";
-import { loadEnvironment } from "./common.js";
+import { loadEnvironment, withRunLength } from "./common.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, parts: { type: "string" }, samples: { type: "string" } },
+  options: { out: { type: "string" }, parts: { type: "string" }, cycles: { type: "string" }, samples: { type: "string" } },
 });
 const file = positionals[0];
 if (!file) {
-  console.log("Usage: npm run report -- <project file> [--out report.html] [--parts N] [--samples N]");
+  console.log("Usage: npm run report -- <project file> [--out report.html] [--parts N | --cycles N] [--samples N]");
   process.exit(1);
 }
 
 const env = loadEnvironment();
-const { project, issues } = loadProject(file);
+const { project: loaded, issues } = loadProject(file);
+const project = loaded && withRunLength(loaded, values);
 if (!project) {
   console.log(formatIssues(issues));
   process.exit(1);
@@ -40,11 +41,10 @@ if (hasErrors(problems)) {
   process.exit(1);
 }
 
-const parts = values.parts !== undefined ? Number(values.parts) : undefined;
 const samples = values.samples !== undefined ? Number(values.samples) : 200;
 const findings = checkLogic(project, env.library);
-const report = simulateAllModes(project, env.library, parts);
-const analysis = analyze(project, env.library, { parts, samples });
+const report = simulateAllModes(project, env.library);
+const analysis = analyze(project, env.library, { samples });
 const out = values.out ?? `${basename(file).replace(/\.atsproj\.yaml$/, "")}.report.html`;
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, renderHtml(project, env.library, report, findings, analysis, env.app), "utf8");

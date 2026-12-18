@@ -81,12 +81,23 @@ export function forEachLeaf(c: Condition, fn: (leaf: Condition) => void): void {
   else fn(c);
 }
 
-/** Short human-readable text for a condition, used in reports. */
-export function describeCondition(c: Condition): string {
-  if ("all" in c) return c.all.map(describeCondition).join(" AND ");
-  if ("any" in c) return `(${c.any.map(describeCondition).join(" OR ")})`;
-  if ("not" in c) return `NOT (${describeCondition(c.not)})`;
-  const part = (p?: string) => (p === "previous" ? " (previous part)" : "");
+/** Step names as the person typed them (falls back to the id). */
+export type StepNamer = (stepId: string) => string;
+
+/** A StepNamer for a project: the step's name, or its id if it has none. */
+export function stepNamer(steps: { id: string; name?: string }[]): StepNamer {
+  const m = new Map(steps.map((s) => [s.id, s.name ?? s.id]));
+  return (id) => m.get(id) ?? id;
+}
+
+/** Short human-readable text for a condition, used in reports. Pass names to show steps by their names. */
+export function describeCondition(c: Condition, names?: StepNamer): string {
+  const d = (x: Condition) => describeCondition(x, names);
+  if ("all" in c) return c.all.map(d).join(" AND ");
+  if ("any" in c) return `(${c.any.map(d).join(" OR ")})`;
+  if ("not" in c) return `NOT (${d(c.not)})`;
+  const sn = (id: string) => (names ? `"${names(id)}"` : id);
+  const part = (p?: string) => (p === "previous" ? " (previous cycle)" : "");
   const delay = (d?: RangeInput) => (d === undefined ? "" : ` + ${typeof d === "number" ? d : d.typ} ms`);
   const range = positionRange(c);
   if (range) {
@@ -97,8 +108,8 @@ export function describeCondition(c: Condition): string {
   }
   if ("block" in c && "is" in c) return `${c.block} is ${c.is}`;
   if ("signal" in c) return c.signal;
-  if ("step" in c) return `step ${c.step} ${c.is.replace("_", " ")}${part(c.part)}`;
-  if ("afterStep" in c) return `step ${c.afterStep} ${c.event}${delay(c.delay)}${part(c.part)}`;
+  if ("step" in c) return `step ${sn(c.step)} ${c.is.replace("_", " ")}${part(c.part)}`;
+  if ("afterStep" in c) return `step ${sn(c.afterStep)} ${c.event}${delay(c.delay)}${part(c.part)}`;
   if (!("after" in c)) return "";
   return `${c.after}${delay(c.delay)}${part(c.part)}`;
 }
