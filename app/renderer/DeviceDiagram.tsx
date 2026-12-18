@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   useReactFlow,
   ReactFlow,
@@ -178,12 +178,16 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
   }, [project, selection, def, shown]);
   const [nodes, setNodes] = useState<DNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well
-  const { clearCount } = useStore();
-  useEffect(() => {
-    if (clearCount) setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)) as typeof ns);
-  }, [clearCount]);
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
   useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as DNode[]), [derived]);
+  // Escape, placing and pasting: exactly these boxes are selected, nothing else
+  const { only } = useStore();
+  const mountedAt = useRef(only.n);
+  useEffect(() => {
+    // on opening the diagram, only a selection made just before (placing from another tab) applies
+    if (!only.n || (only.n === mountedAt.current && Date.now() - only.at > 1500)) return;
+    setNodes((ns) => ns.map((n) => ({ ...n, selected: only.ids.includes(n.id) })) as typeof ns);
+  }, [only]);
 
   const edges: Edge[] = useMemo(() => {
     const out: Edge[] = [];

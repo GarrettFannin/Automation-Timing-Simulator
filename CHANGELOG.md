@@ -2,6 +2,42 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.18.01
+
+- Fix (logic checks): to know where each device is when a step's turn comes, the checks applied the earlier steps
+  in **list** order instead of the order they run in. A move listed lower down (but run earlier) could be taken as
+  the last one, giving false "held forever" errors (e.g. Carriage_3 "at 3000 mm" when it is home). The simulation
+  was not affected.
+- **Copy problems**: a 📋 button on each problem copies its full text (with the explanation lines), and
+  📋 Copy all copies the whole list. Selecting text with the mouse and pressing Ctrl+C now copies that text (before,
+  Ctrl+C copied the selected step or device instead).
+- No change to files or results.
+
+## 00.18.00
+
+- **One title per step and device: its id.** The id is what the program uses (conditions, links, the file), so it
+  is now the title on every box, panel, chart row, Live view and message. It is always filled in (step_7,
+  Timer_2) and anything typed is cleaned up so it is always valid. The old name / label is an optional
+  **Description**, shown small under the title and nowhere else.
+- **Step ids may use capitals**, like devices: `Load_Part_1`, `WELD`.
+- **Use the names as titles** (machine panel, shown when a machine still has names): each step's name and each
+  device's label becomes its id, renamed everywhere, and the name is cleared. Two with the same name become
+  Name and Name_2.
+- File format: step ids with capitals. Files using them do not open in 00.17.
+
+## 00.17.03
+
+- New steps (and the first step of a new machine) have **no name** until you type one. The box, the panel and
+  every message show the step id until then (step_7); nothing needs the name.
+- Editor only: no change to files or results.
+
+## 00.17.02
+
+- Placing a device, adding a step, signal, rule, subsystem or buffer, inserting a template and pasting now select
+  **only** what was added (all of it, when several were pasted or inserted), so a drag moves just that. Before, an
+  earlier multi-selection stayed selected and moved along.
+- Editor only: no change to files or results.
+
 ## 00.17.01
 
 - **Step numbers follow the "starts when" flow.** A step's number is how far down the flow it is: 1 for the

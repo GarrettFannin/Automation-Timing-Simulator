@@ -75,9 +75,15 @@ export interface Store {
   /** Steps or devices copied or cut (kept while the app is open). */
   clip?: Clip;
   setClip: (c: Clip | undefined) => void;
-  /** Escape: nothing selected. clearCount changes each time, so the diagrams drop their own selections too. */
+  /** Escape: nothing selected. The diagrams drop their own (multi-)selections too. */
   clearSelection: () => void;
-  clearCount: number;
+  /**
+   * Select exactly these diagram boxes (node ids: step id, "blk:Id", "sig:Name", "rule:n", "sub:Id", "buf:Id") and
+   * nothing else, e.g. after placing or pasting, so a drag moves only them. primary is shown in the panel.
+   */
+  selectOnly: (nodeIds: string[], primary: Selection) => void;
+  /** Changes on every clearSelection / selectOnly; the diagrams apply onlyIds. */
+  only: { n: number; ids: string[]; at: number };
 }
 
 const Ctx = createContext<Store | undefined>(undefined);
@@ -104,11 +110,12 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
   const [message, setMessage] = useState<Store["message"]>();
   const [scopeRaw, setScope] = useState<string>(MACHINE);
   const [clip, setClip] = useState<Clip | undefined>();
-  const [clearCount, setClearCount] = useState(0);
-  const clearSelection = useCallback(() => {
-    select({ kind: "project" });
-    setClearCount((n) => n + 1);
+  const [only, setOnly] = useState<{ n: number; ids: string[]; at: number }>({ n: 0, ids: [], at: 0 });
+  const selectOnly = useCallback((ids: string[], primary: Selection) => {
+    select(primary);
+    setOnly((o) => ({ n: o.n + 1, ids, at: Date.now() }));
   }, []);
+  const clearSelection = useCallback(() => selectOnly([], { kind: "project" }), [selectOnly]);
   const timer = useRef<number | undefined>(undefined);
 
   const notify = useCallback((text: string, tone: "info" | "warn" | "error" = "info") => {
@@ -180,7 +187,8 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
     clip,
     setClip,
     clearSelection,
-    clearCount,
+    selectOnly,
+    only,
   };
   return <Ctx.Provider value={store}>{props.children}</Ctx.Provider>;
 }

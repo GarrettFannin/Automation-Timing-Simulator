@@ -81,7 +81,7 @@ describe("HTML report", () => {
   it("marks parts complete on both charts and has the time-to-make-all-parts bars", () => {
     const h = html("tackup-swing-arms");
     expect(h.match(/✔ Parts complete/g)).toHaveLength(2); // timing bars and bit chart
-    expect(h).toContain("✔ Shuttle part out"); // the part-complete step's label
+    expect(h).toContain("✔ unload"); // the part-complete step's label
     expect(h).toContain("Time to make 12 parts");
     expect(h).toContain("Time to make all parts");
     expect(h.match(/class="pbar"/g)).toHaveLength(12);
@@ -91,7 +91,7 @@ describe("HTML report", () => {
     expect(html("tackup-missing-interlock")).toContain("RULE BROKEN");
     const d = html("tackup-deadlock");
     expect(d).toContain("C1 never starts");
-    expect(d).toContain('Deadlock at step &quot;Swing arms in&quot;');
+    expect(d).toContain('Deadlock at step &quot;arms_in&quot;');
   });
 });
 

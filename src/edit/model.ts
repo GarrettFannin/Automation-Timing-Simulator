@@ -20,7 +20,7 @@ export function newProject(name: string, config: DefaultsFile | undefined, appVe
     simulation: { parts: 12, nextCycleStarts: "afterCycle" },
     blocks: [],
     signals: {},
-    steps: [{ id: "step_1", name: "Step 1", actions: [], layout: { x: 0, y: 0 }, partLoaded: true, partComplete: true }],
+    steps: [{ id: "step_1", actions: [], layout: { x: 0, y: 0 }, partLoaded: true, partComplete: true }],
     rules: [],
     subsystems: [],
     buffers: [],
@@ -70,22 +70,73 @@ export function placeBlock(
 
 export function newStep(project: ProjectFile, layout?: { x: number; y: number }): Step {
   const id = uniqueId(`step_${project.steps.length + 1}`, project.steps.map((s) => s.id));
-  return { id, name: `Step ${project.steps.length + 1}`, actions: [], ...(layout ? { layout } : {}) };
+  return { id, actions: [], ...(layout ? { layout } : {}) };
 }
 
 /**
  * Turns what someone typed into a valid id, so renaming never silently fails:
- * steps: lower_snake_case ("Move home" -> move_home); devices and signals: letters, digits and _ ("Clamp-Left" -> Clamp_Left).
+ * letters, digits and _ ("Move home" -> Move_home, "Clamp-Left" -> Clamp_Left); a leading digit gets s_ (steps) or X_.
  * Returns "" if nothing usable is left.
  */
 export function cleanId(text: string, kind: "step" | "block" | "signal"): string {
   let s = text.trim().replace(/[\s\-./]+/g, "_").replace(/[^A-Za-z0-9_]/g, "").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
-  if (kind === "step") s = s.toLowerCase();
   if (s && !/^[A-Za-z]/.test(s)) s = (kind === "step" ? "s_" : "X_") + s;
   return s;
 }
 
 // ---------------------------------------------------------------- renaming
+
+/**
+ * For machines made with both a title (id) and a name: each step's name and each device's label becomes its id
+ * (cleaned up, renamed everywhere) and the name is cleared. Two with the same name become Name and Name_2.
+ */
+export function namesToTitles(project: ProjectFile): { project: ProjectFile; changed: string[]; kept: string[] } {
+  const steps = new Map<string, string>();
+  const blocks = new Map<string, string>();
+  const changed: string[] = [];
+  const kept: string[] = [];
+  const takenSteps = new Set(project.steps.map((s) => s.id));
+  for (const s of project.steps) {
+    if (!s.name || s.name === s.id) continue;
+    const clean = cleanId(s.name, "step");
+    if (!clean) {
+      kept.push(s.id);
+      continue;
+    }
+    // two with the same name: the second becomes Name_2
+    const to = clean === s.id ? clean : uniqueId(clean, [...takenSteps].filter((x) => x !== s.id));
+    takenSteps.delete(s.id);
+    takenSteps.add(to);
+    if (to !== s.id) steps.set(s.id, to);
+    changed.push(to);
+  }
+  const takenBlocks = new Set(project.blocks.map((b) => b.id));
+  for (const b of project.blocks) {
+    if (!b.label || b.label === b.id) continue;
+    const clean = cleanId(b.label, "block");
+    if (!clean) {
+      kept.push(b.id);
+      continue;
+    }
+    // two with the same name: the second becomes Name_2
+    const to = clean === b.id ? clean : uniqueId(clean, [...takenBlocks].filter((x) => x !== b.id));
+    takenBlocks.delete(b.id);
+    takenBlocks.add(to);
+    if (to !== b.id) blocks.set(b.id, to);
+    changed.push(to);
+  }
+  const renamed = renameEverywhere(project, { steps, blocks });
+  const done = new Set(changed);
+  return {
+    project: {
+      ...renamed,
+      steps: renamed.steps.map(({ name, ...s }) => (done.has(s.id) || !name ? s : { ...s, name })),
+      blocks: renamed.blocks.map(({ label, ...b }) => (done.has(b.id) || !label ? b : { ...b, label })),
+    },
+    changed,
+    kept,
+  };
+}
 
 export interface Renames {
   blocks?: Map<string, string>;

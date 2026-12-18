@@ -276,7 +276,8 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   const partsIn: PartOut[] = [];
   /** Steps as the person named them, for every message. */
   const nameIndex = new Map(steps.map((x, i) => [x.id, i]));
-  const nameOf = (id: string) => steps[nameIndex.get(id) ?? -1]?.name ?? id;
+  /** Steps are called by their title (id) in every message. */
+  const nameOf = (id: string) => (nameIndex.has(id) ? id : id);
   const reactionMs = model.inputDelayMs + model.scanMs;
 
   const q = new EventQueue();
@@ -1033,7 +1034,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       p.filter((s) => !s.extra).map((s) => ({
         ...(multi ? { subsystem: info.sequences[s.seq]!.id } : {}),
         step: s.step.id,
-        name: s.step.name ?? s.step.id,
+        name: s.step.id,
         part: s.part,
         readyAt: s.readyAt,
         startedAt: s.startedAt,

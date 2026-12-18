@@ -146,7 +146,7 @@ export function ConditionEditor(props: {
   };
 
   const blockIds = project.blocks.map((b) => b.id);
-  const stepIds = project.steps.map((s) => ({ value: s.id, label: s.name ? `${s.name} (${s.id})` : s.id }));
+  const stepIds = project.steps.map((s) => ({ value: s.id, label: s.id }));
   const partSel = (part: "this" | "previous" | undefined, onChange: (p: "this" | "previous" | undefined) => void) => (
     <Select value={part ?? "this"} options={[{ value: "this", label: "this cycle" }, { value: "previous", label: "previous cycle" }]} onChange={(v) => onChange(v === "this" ? undefined : v)} />
   );
@@ -248,8 +248,8 @@ export function ConditionEditor(props: {
     if (isCycleDone(c)) {
       const n = project.steps.find((s) => s.id === cycleStep);
       return (
-        <span className="kw" title={`Step "${n?.name ?? cycleStep}" is done for the previous cycle (the cycle-complete step, see Start / Repeat)`} data-testid="cycle-done-leaf">
-          the previous cycle is complete <span className="muted small">("{n?.name ?? cycleStep}" done)</span>
+        <span className="kw" title={`Step "${cycleStep}" is done for the previous cycle (the cycle-complete step, see Start / Repeat)`} data-testid="cycle-done-leaf">
+          the previous cycle is complete <span className="muted small">("{cycleStep}" done)</span>
         </span>
       );
     }

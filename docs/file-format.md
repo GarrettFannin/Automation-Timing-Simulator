@@ -228,6 +228,10 @@ steps:
 Every action has the moments `started` and `done`; some blocks add more (the cylinder has `clear_for_motion`).
 For the first part, conditions on the "previous part" count as met.
 
+**Titles**: a step's `id` (letters, digits and _, starting with a letter; capitals allowed since 00.18.00) is its
+title everywhere. `name` is an optional description. The same for a device: `id` is the title, `label` a
+description.
+
 **If `startWhen` is left out**, the step starts when the step above it is done (the first step: right away).
 **If you write `startWhen`, it replaces that default**, so include the step(s) it follows.
 

@@ -101,11 +101,12 @@ function partsRow(run: SimulationReport["results"]["typ"]["run"], c: Chart, y: n
   return out.join("");
 }
 
-const stepName = (run: SimulationReport["results"]["typ"]["run"], id: string) => run.steps.find((s) => s.step === id)?.name ?? id;
+const stepName = (run: SimulationReport["results"]["typ"]["run"], id: string) => id;
 
 function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): string {
   const run = report.results.typ.run;
-  const stepNames = [...new Map(run.steps.map((s) => [s.step, s.name])).entries()];
+  // rows are titled by the step's id, as on the step chart
+  const stepNames = [...new Map(run.steps.map((s) => [s.step, s.step])).entries()];
   const partSteps = new Set(cycleInfo(project).partSteps.map((p) => p.id));
   const blocks = [...new Set(run.actions.map((a) => a.block))];
   const rowH = 22;

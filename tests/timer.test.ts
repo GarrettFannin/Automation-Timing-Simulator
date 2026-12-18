@@ -158,7 +158,7 @@ steps:
   - { id: a, name: Load, completesWhen: { block: M, is: idle }, actions: [M.perform] }
 `, 1);
     expect(r.warnings.map((w) => w.text)).toContain(
-      'Step "Load" finished as soon as it started (cycle 1): its "Complete when" (M is idle) was already true, so it did not wait for M.perform. To wait for the actions, leave "Complete when" empty, or wait for a moment such as M.perform.done.',
+      'Step "a" finished as soon as it started (cycle 1): its "Complete when" (M is idle) was already true, so it did not wait for M.perform. To wait for the actions, leave "Complete when" empty, or wait for a moment such as M.perform.done.',
     );
   });
 });

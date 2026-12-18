@@ -3,8 +3,8 @@ import { MACHINE, useStore } from "./store.js";
 
 /** Copy, cut and paste for steps and devices, used by the Edit menu / Ctrl+C, X, V and the panel buttons. */
 export function useClipOps() {
-  const { project, update, select, notify, scope, selection, clip, setClip } = useStore();
-  const name = (id: string) => project.steps.find((s) => s.id === id)?.name ?? id;
+  const { project, update, select, notify, scope, selection, clip, setClip, selectOnly } = useStore();
+  const name = (id: string) => id;
   const list = (ids: string[], f = (x: string) => x) => (ids.length > 3 ? `${ids.length}` : ids.map((x) => `"${f(x)}"`).join(", "));
 
   const copy = (kind: "steps" | "blocks", ids: string[]) => {
@@ -52,7 +52,10 @@ export function useClipOps() {
       .filter(Boolean)
       .join(" ");
     notify(`Pasted ${r.ids.length} ${what}${where}. ${extra}`);
-    if (r.ids.length === 1) select(clip.kind === "steps" ? { kind: "step", id: r.ids[0]! } : { kind: "block", id: r.ids[0]! });
+    // only what was pasted is selected, so a drag moves just that
+    const nodeIds = clip.kind === "steps" ? r.ids : r.ids.map((id) => `blk:${id}`);
+    const primary = r.ids.length === 1 ? (clip.kind === "steps" ? { kind: "step" as const, id: r.ids[0]! } : { kind: "block" as const, id: r.ids[0]! }) : { kind: "project" as const };
+    selectOnly(nodeIds, primary);
     return clip.kind;
   };
 

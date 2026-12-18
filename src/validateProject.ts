@@ -204,7 +204,7 @@ export function validateProject(
         add(
           "warning",
           `${w} > inWhen`,
-          `${inst.id} is driven by "IN when" and also started by step "${stepCalls[0]!.name ?? stepCalls[0]!.id}". ` +
+          `${inst.id} is driven by "IN when" and also started by step "${stepCalls[0]!.id}". ` +
             `Use one or the other: a step start runs until the time is up, but "IN when" stops it whenever its condition turns false.`,
         );
       }
@@ -283,7 +283,7 @@ export function validateProject(
   const subName = (id: string | undefined) => (id ? (subs.find((x) => x.id === id)?.name ?? id) : "");
   project.steps.forEach((st, i) => {
     const w = `steps[${i}] ${st.id}`;
-    if (subs.length && !st.subsystem) add("error", w, `this machine has subsystems: choose which one step "${st.name ?? st.id}" belongs to`);
+    if (subs.length && !st.subsystem) add("error", w, `this machine has subsystems: choose which one step "${st.id}" belongs to`);
     if (st.subsystem && !subIds.has(st.subsystem)) add("error", `${w} > subsystem`, `no subsystem named "${st.subsystem}"`);
   });
   if (subs.length && project.simulation.cycleCompleteStep) {
@@ -297,7 +297,7 @@ export function validateProject(
       for (const c of st.actions) {
         const b = callTarget(c).block;
         const m = commandedBy.get(b) ?? new Map<string, string>();
-        if (!m.has(st.subsystem)) m.set(st.subsystem, st.name ?? st.id);
+        if (!m.has(st.subsystem)) m.set(st.subsystem, st.id);
         commandedBy.set(b, m);
       }
     }

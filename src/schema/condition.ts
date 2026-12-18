@@ -25,7 +25,7 @@ import { RangeInput } from "./time.js";
  */
 
 const BlockRef = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "a block id");
-const StepRef = z.string().regex(/^[a-z][a-z0-9_]*$/, "a step id");
+const StepRef = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "a step id");
 const PartRef = z.enum(["this", "previous"]);
 
 export type Condition =
@@ -113,8 +113,9 @@ export type StepNamer = (stepId: string) => string;
 
 /** A StepNamer for a project: the step's name, or its id if it has none. */
 export function stepNamer(steps: { id: string; name?: string }[]): StepNamer {
-  const m = new Map(steps.map((s) => [s.id, s.name ?? s.id]));
-  return (id) => m.get(id) ?? id;
+  // the title (id) is what is shown everywhere since 00.18.00; the name is only a description
+  void steps;
+  return (id) => id;
 }
 
 /** Short human-readable text for a condition, used in reports. Pass names to show steps by their names. */

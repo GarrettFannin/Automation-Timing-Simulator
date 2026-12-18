@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { ReactFlow, Background, Controls, Handle, Position, MarkerType, type Node, type Edge, type NodeProps, type OnNodesChange } from "@xyflow/react";
 import { forEachLeaf, type Condition } from "../../src/schema/condition.js";
 import { handoff, type ProjectFile } from "../../src/schema/project.js";
@@ -85,7 +85,7 @@ function handshakes(project: ProjectFile): { from: string; to: string; what: str
       } else if ("step" in leaf || "afterStep" in leaf) {
         const id = "step" in leaf ? leaf.step : leaf.afterStep;
         other = subOfStep.get(id);
-        what = project.steps.find((s) => s.id === id)?.name ?? id;
+        what = id;
       } else if ("after" in leaf) {
         what = leaf.after.split(".")[0]!;
         other = owners.get(what);
@@ -149,11 +149,15 @@ export function MachineChart() {
   }, [project, info, owners, selection, setScope]);
   const [nodes, setNodes] = useState<MNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well
-  const { clearCount } = useStore();
-  useEffect(() => {
-    if (clearCount) setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)) as typeof ns);
-  }, [clearCount]);
   useEffect(() => setNodes(derived), [derived]);
+  // Escape, placing and pasting: exactly these boxes are selected, nothing else
+  const { only } = useStore();
+  const mountedAt = useRef(only.n);
+  useEffect(() => {
+    // on opening the diagram, only a selection made just before (placing from another tab) applies
+    if (!only.n || (only.n === mountedAt.current && Date.now() - only.at > 1500)) return;
+    setNodes((ns) => ns.map((n) => ({ ...n, selected: only.ids.includes(n.id) })) as typeof ns);
+  }, [only]);
   const onNodesChange: OnNodesChange<MNode> = (changes) => setNodes((ns) => changes.applyTo(ns));
 
   const edges: Edge[] = useMemo(() => {

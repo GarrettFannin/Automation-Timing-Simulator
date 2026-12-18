@@ -115,11 +115,41 @@ describe("starter templates", () => {
 
 describe("ids typed in the editor", () => {
   it("are cleaned up into valid ids instead of being refused", () => {
-    expect(cleanId("Move home", "step")).toBe("move_home");
-    expect(cleanId("Move-Home 2", "step")).toBe("move_home_2");
+    expect(cleanId("Move home", "step")).toBe("Move_home");
+    expect(cleanId("Move-Home 2", "step")).toBe("Move_Home_2");
     expect(cleanId("2nd move", "step")).toBe("s_2nd_move");
     expect(cleanId("Clamp-Left cyl", "block")).toBe("Clamp_Left_cyl");
     expect(cleanId("  Arms clear! ", "signal")).toBe("Arms_clear");
     expect(cleanId("###", "block")).toBe("");
+  });
+});
+
+describe("titles", () => {
+  it("step ids may have capitals, like devices", async () => {
+    const { projectFromYaml, APP } = await import("./helpers.js");
+    const p = projectFromYaml(`
+format: ats-project
+formatVersion: 1
+savedWith: "${APP}"
+name: t
+steps:
+  - { id: Load_Part_1, actions: [] }
+  - { id: WELD, startWhen: { step: Load_Part_1, is: done }, actions: [] }
+blocks: []
+`);
+    expect(p.steps.map((s) => s.id)).toEqual(["Load_Part_1", "WELD"]);
+  });
+
+  it("turns names and labels into titles, renamed everywhere", async () => {
+    const { namesToTitles } = await import("../src/edit/model.js");
+    const { sample } = await import("./helpers.js");
+    const p = sample("tackup-swing-arms");
+    const r = namesToTitles(p);
+    expect(r.kept).toEqual([]);
+    expect(r.project.steps.every((s) => s.name === undefined)).toBe(true);
+    expect(r.project.steps.find((s) => s.id === "Swing_arms_in")).toBeDefined();
+    const { simulateAllModes } = await import("../src/engine/results.js");
+    const { library } = await import("./helpers.js");
+    expect(simulateAllModes(r.project, library).results.typ.steady!.cycleMs).toBe(simulateAllModes(p, library).results.typ.steady!.cycleMs);
   });
 });

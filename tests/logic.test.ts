@@ -28,11 +28,11 @@ describe("sample machines", () => {
   it("finds the Tack Up deadlock before running, with the chain of waits", () => {
     const f = findings("tackup-deadlock");
     expect(f).toHaveLength(1);
-    expect(f[0]).toMatchObject({ severity: "error", kind: "deadlock", title: 'Deadlock at step "Swing arms in"' });
+    expect(f[0]).toMatchObject({ severity: "error", kind: "deadlock", title: 'Deadlock at step "arms_in"' });
     expect(f[0]!.lines).toEqual([
-      '"Swing arms in" cannot start until Carriage3 position < 2500 mm (when its turn comes, Carriage3 is at 3000 mm).',
-      'Only "Carriage 3 home" makes that true, but:',
-      '  "Carriage 3 home" waits for "Swing arms in" to be done',
+      '"arms_in" cannot start until Carriage3 position < 2500 mm (when its turn comes, Carriage3 is at 3000 mm).',
+      'Only "carriage_home" makes that true, but:',
+      '  "carriage_home" waits for "arms_in" to be done',
     ]);
   });
 
@@ -178,16 +178,32 @@ ${body}`);
     return checkLogic(project, library).filter((f) => f.kind === "cycles-overlap");
   };
 
-  it("warns, by step name, when the next cycle can start while this one still uses the same device", () => {
+  it("warns, by step title, when the next cycle can start while this one still uses the same device", () => {
     const f = overlap(machine("nextCycleStarts: free"));
     expect(f).toHaveLength(1);
     expect(f[0]!.title).toBe("Cycles overlap on X");
-    expect(f[0]!.lines[0]).toBe('The next cycle\'s "Move out" can start while this cycle\'s "Move back" may still have to run.');
+    expect(f[0]!.lines[0]).toBe('The next cycle\'s "out" can start while this cycle\'s "back" may still have to run.');
     expect(f[0]!.lines[2]).toContain('set Start to "one cycle at a time"');
   });
 
   it("is quiet with one cycle at a time, or when the first step waits for the previous cycle", () => {
     expect(overlap(machine("nextCycleStarts: afterCycle"))).toEqual([]);
     expect(overlap(machine("nextCycleStarts: free", ", startWhen: { step: back, is: done, part: previous }"))).toEqual([]);
+  });
+});
+
+describe("list order", () => {
+  it("follows the order steps run in, not the list order, to know where devices are", () => {
+    // 'away' (listed last) runs before 'home'; 'clamp' needs the axis home
+    const f = check(`blocks:
+  - { id: X, type: servo_axis@1, params: { speed: 1000, accel: 0, settle: 0 }, positions: { home: 0, far: 3000 }, startPosition: home }
+  - { id: C, type: pneumatic_cylinder@1, params: ${CYL}, interlocks: [ { action: extend, requires: { block: X, position: { below: 2500 } } } ] }
+steps:
+  - { id: home, startWhen: { step: away, is: done }, actions: [ { do: X.move, to: home } ] }
+  - { id: clamp, startWhen: { step: home, is: done }, actions: [C.extend] }
+  - { id: open, startWhen: { step: clamp, is: done }, actions: [C.retract] }
+  - { id: away, startWhen: { step: open, is: done, part: previous }, actions: [ { do: X.move, to: far } ] }
+`);
+    expect(f.filter((x) => x.severity === "error")).toEqual([]);
   });
 });

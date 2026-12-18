@@ -202,9 +202,9 @@ describe("logic errors", () => {
     const run = report.results.typ.run;
     expect(run.status).toBe("stuck");
     expect(run.stuck!.lines[0]).toBe(
-      'Cycle 1, step "Swing arms in" cannot start. Waiting for: Carriage3 position < 2500 mm (it is at 3000 mm)',
+      'Cycle 1, step "arms_in" cannot start. Waiting for: Carriage3 position < 2500 mm (it is at 3000 mm)',
     );
-    expect(run.stuck!.lines[1]).toBe('Cycle 1, step "Carriage 3 home" cannot start. Waiting for: step "Swing arms in" done');
+    expect(run.stuck!.lines[1]).toBe('Cycle 1, step "carriage_home" cannot start. Waiting for: step "arms_in" done');
   });
 
   it("warns when an action does nothing because another part left the device in that state", () => {
@@ -437,7 +437,7 @@ describe("Tack Up with interlocks", () => {
     const v = report.results.typ.run.violations;
     expect(v.length).toBe(12);
     expect(v[0]!.rule).toBe("Swing arms vs carriage 3");
-    expect(v[0]!.detail).toContain('SwingArmL extending (cycle 1, step "Swing arms in")');
+    expect(v[0]!.detail).toContain('SwingArmL extending (cycle 1, step "arms_in")');
   });
 });
 

@@ -33,7 +33,7 @@ export interface RenumberResult {
 export function renumberSteps(project: ProjectFile, only?: string[], mode: "flow" | "columns" | "rows" = "flow"): RenumberResult {
   const info = cycleInfo(project);
   const steps = project.steps.map((s) => structuredClone(s));
-  const name = (s: Step) => `"${s.name ?? s.id}"`;
+  const name = (s: Step) => `"${s.id}"`;
   const kept: string[] = [];
   const heldBack: string[] = [];
   const out: Step[] = [...steps];

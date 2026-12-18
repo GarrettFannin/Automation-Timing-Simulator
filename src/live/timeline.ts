@@ -132,7 +132,7 @@ export function buildLive(project: ProjectFile, library: BlockLibrary, run: SimR
     numbers: flowNumbers(project),
     subsystems: project.subsystems.length ? subs.filter((s) => s.id) : [],
     devices,
-    stepsOf: (sub) => project.steps.filter((s) => (sub ? s.subsystem === sub : true)).map((s) => ({ id: s.id, name: s.name ?? s.id })),
+    stepsOf: (sub) => project.steps.filter((s) => (sub ? s.subsystem === sub : true)).map((s) => ({ id: s.id, name: s.id })),
     activeSteps: (t) => run.steps.filter((s) => s.startedAt !== undefined && s.startedAt <= t && (s.doneAt === undefined || t < s.doneAt)),
     lastOf: (step, t) => {
       const list = stepsBy.get(step) ?? [];

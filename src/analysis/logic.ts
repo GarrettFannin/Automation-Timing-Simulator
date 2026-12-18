@@ -171,7 +171,7 @@ function checkPart(project: ProjectFile, library: BlockLibrary, mode: "all" | "s
   const steps: StepInfo[] = project.steps.map((s, index) => ({
     index,
     id: s.id,
-    name: s.name ?? s.id,
+    name: s.id,
     cond: effectiveStart(project, index, info),
     calls: s.actions.flatMap((call) => {
       const { block, action, to } = callTarget(call);
@@ -351,12 +351,14 @@ function checkPart(project: ProjectFile, library: BlockLibrary, mode: "all" | "s
       });
     }
     const copy = (st: Map<string, DeviceState>) => new Map([...st].map(([k, v]) => [k, { ...v }]));
+    // steps in the order they run (a step after every step it waits for), not the list order
+    const runOrder = [...steps].sort((a, b) => donePreds(a.index).size - donePreds(b.index).size || a.index - b.index);
     const endOfPart = copy(initial);
-    for (const s of steps) apply(endOfPart, s.calls);
+    for (const s of runOrder) apply(endOfPart, s.calls);
     const atTurn = (i: number, from: Map<string, DeviceState> = endOfPart) => {
       const st = copy(from);
       const preds = donePreds(i);
-      for (const s of steps) if (preds.has(s.index)) apply(st, s.calls);
+      for (const s of runOrder) if (preds.has(s.index)) apply(st, s.calls);
       return st;
     };
 

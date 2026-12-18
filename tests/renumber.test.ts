@@ -50,7 +50,7 @@ describe("renumbering steps", () => {
       expect(cyc(r.project)).toEqual(cyc(p));
     }
     const r = renumberSteps(machine(), undefined, "rows");
-    expect(r.kept).toEqual(['"Step C" starts when "Step A" is done']);
+    expect(r.kept).toEqual(['"c" starts when "a" is done']);
   });
 
   it("leaves an already ordered machine alone, and keeps the samples' results", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   ReactFlow,
   useReactFlow,
@@ -64,10 +64,10 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
         <span className="badge" title="Step number in the starts-when flow (3_1, 3_2: steps that can run side by side)">
           {number}
         </span>
-        <b>{step.name ?? step.id}</b>
+        <b>{step.id}</b>
         {cycleComplete && <span className="tag" title="The cycle is complete when this step is done; Repeat goes from here">cycle complete</span>}
       </div>
-      <div className="node-id">{step.id}</div>
+      {step.name && <div className="node-id">{step.name}</div>}
       <div className="node-body">
         {step.actions.length === 0 && <div className="muted">no actions</div>}
         {step.actions.map((a, i) => {
@@ -155,7 +155,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
   const seq = info.sequences.find((q) => q.id === scope) ?? info.sequences[0]!;
   const list = useMemo(() => (scope ? project.steps.filter((s) => s.subsystem === scope) : project.steps), [project.steps, scope]);
   const inList = useMemo(() => new Set(list.map((s) => s.id)), [list]);
-  const nameOfStep = (id: string) => project.steps.find((s) => s.id === id)?.name ?? id;
+  const nameOfStep = (id: string) => id;
   const numbers = useMemo(() => flowNumbers(project), [project]);
 
   const derived: ChartNode[] = useMemo(() => {
@@ -214,12 +214,16 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
   }, [list, inList, info, seq, marked, loadMarked, selection, project.buffers, numbers]);
   const [nodes, setNodes] = useState<ChartNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well
-  const { clearCount } = useStore();
-  useEffect(() => {
-    if (clearCount) setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)) as typeof ns);
-  }, [clearCount]);
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
   useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as ChartNode[]), [derived]);
+  // Escape, placing and pasting: exactly these boxes are selected, nothing else
+  const { only } = useStore();
+  const mountedAt = useRef(only.n);
+  useEffect(() => {
+    // on opening the diagram, only a selection made just before (placing from another tab) applies
+    if (!only.n || (only.n === mountedAt.current && Date.now() - only.at > 1500)) return;
+    setNodes((ns) => ns.map((n) => ({ ...n, selected: only.ids.includes(n.id) })) as typeof ns);
+  }, [only]);
 
   const loopOffset = useMemo(() => {
     const ps = list.map((s, i) => stepPos(s, i));

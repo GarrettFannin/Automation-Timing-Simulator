@@ -207,7 +207,7 @@ export function App() {
     const b = placeBlock(d, env.config, project.blocks.map((x) => x.id), at);
     update((p) => void p.blocks.push(b));
     setTab("devices");
-    select({ kind: "block", id: b.id });
+    store.selectOnly([`blk:${b.id}`], { kind: "block", id: b.id });
     notify(`Placed ${b.id} with today's company default values written in full.`);
   };
 
@@ -230,7 +230,7 @@ export function App() {
     update((p) => void p.steps.push(s));
     setScope(target ?? "");
     setTab("steps");
-    select({ kind: "step", id: s.id });
+    store.selectOnly([s.id], { kind: "step", id: s.id });
   };
 
   // ------------------------------------------------------------ subsystems and buffers
@@ -327,11 +327,11 @@ export function App() {
         }
       }
       p.subsystems.push({ id, name: `Station ${n}`, layout: subPos(p.subsystems.length) });
-      p.steps.push({ id: step.id, name: step.name, actions: [], layout: step.layout, subsystem: id });
+      p.steps.push({ id: step.id, actions: [], layout: step.layout, subsystem: id });
     });
     setTab("steps");
     setScope(MACHINE);
-    select({ kind: "subsystem", id });
+    store.selectOnly([`sub:${id}`], { kind: "subsystem", id });
     notify(
       project.subsystems.length
         ? `Added subsystem "Station ${n}" with one step. Double-click it to open its steps.`
@@ -344,7 +344,7 @@ export function App() {
     update((p) => void p.buffers.push({ id, name: id.replace("_", " "), capacity: 2, initial: 0, layout: bufPos(p.buffers.length) }));
     setTab("steps");
     setScope(MACHINE);
-    select({ kind: "buffer", id });
+    store.selectOnly([`buf:${id}`], { kind: "buffer", id });
     notify(`Added ${id}. In a step, set "Puts part into" on the subsystem before it and "Takes part from" on the one after.`);
   };
 
@@ -354,7 +354,7 @@ export function App() {
     const name = uniqueId("Signal", Object.keys(project.signals));
     update((p) => void (p.signals[name] = { block: b.id, is: store.def(b.type)?.initialState ?? "state" }));
     setTab("devices");
-    select({ kind: "signal", id: name });
+    store.selectOnly([`sig:${name}`], { kind: "signal", id: name });
   };
 
   const addRule = () => {
@@ -363,7 +363,7 @@ export function App() {
     const name = uniqueId("Rule", project.rules.map((r) => r.name));
     update((p) => void p.rules.push({ name, never: { block: b.id, is: store.def(b.type)?.initialState ?? "state" } }));
     setTab("devices");
-    select({ kind: "rule", index: project.rules.length });
+    store.selectOnly([`rule:${project.rules.length}`], { kind: "rule", index: project.rules.length });
   };
 
   // ------------------------------------------------------------ templates
@@ -415,6 +415,10 @@ export function App() {
       setScope(target);
     }
     update(() => result.project);
+    // only the inserted steps are selected, so they can be dragged together
+    const before = new Set(project.steps.map((x) => x.id));
+    const added = result.project.steps.filter((x) => !before.has(x.id)).map((x) => x.id);
+    store.selectOnly(added, added.length === 1 ? { kind: "step", id: added[0]! } : { kind: "project" });
     notify(result.renamed.length ? `Inserted ${tpl.name}. Renamed to avoid clashes: ${result.renamed.join(", ")}` : `Inserted ${tpl.name}.`);
   };
 
@@ -504,6 +508,8 @@ export function App() {
   useEffect(() => {
     const onClip = (verb: "copy" | "cut" | "paste") => (e: ClipboardEvent) => {
       if (isTyping() || document.querySelector(".modal")) return;
+      // text selected on the page (a problem message, the report...): copy that text as usual
+      if (verb !== "paste" && (window.getSelection()?.toString() ?? "").trim()) return;
       const { picked: pk, clipOps: ops, setTab: st } = clipRef.current;
       if (verb === "paste") {
         const kind = ops.paste();
@@ -741,17 +747,38 @@ export function App() {
         <section className={`problems ${problemsOpen ? "open" : ""}`} data-testid="problems">
           <div className="problems-head" onClick={() => setProblemsOpen(!problemsOpen)}>
             Problems: <span className={errorCount ? "bad" : "ok"}>{errorCount} error(s)</span>, {warnCount} warning(s) {problemsOpen ? "▾" : "▸"}
+            {(problems.issues.length > 0 || problems.findings.length > 0) && (
+              <button
+                className="copybtn"
+                title="Copy every problem as text"
+                data-testid="copy-problems"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const text = [
+                    ...problems.issues.map((i) => `${i.severity.toUpperCase()}: ${i.where}: ${i.message}`),
+                    ...problems.findings.map((f) => [`${f.severity.toUpperCase()}: ${f.title}`, ...f.lines.map((l) => `    ${l}`)].join("\n")),
+                  ].join("\n");
+                  void copyText(text).then((ok) => notify(ok ? "Copied all problems to the clipboard." : "Could not copy to the clipboard.", ok ? "info" : "warn"));
+                }}
+              >
+                📋 Copy all
+              </button>
+            )}
           </div>
           {problemsOpen && (
             <div className="problems-list">
               {problems.issues.map((i, k) => (
                 <div key={`i${k}`} className={`prob ${i.severity}`} onClick={() => goTo(i.where)}>
                   <b>{i.where}</b>: {i.message}
+                  <CopyButton text={`${i.severity.toUpperCase()}: ${i.where}: ${i.message}`} />
                 </div>
               ))}
               {problems.findings.map((f, k) => (
                 <details key={`f${k}`} className={`prob ${f.severity}`}>
-                  <summary>{f.title}</summary>
+                  <summary>
+                    {f.title}
+                    <CopyButton text={[`${f.severity.toUpperCase()}: ${f.title}`, ...f.lines.map((l) => `    ${l}`)].join("\n")} />
+                  </summary>
                   {f.lines.map((l, j) => (
                     <div key={j} className="small">
                       {l}
@@ -786,7 +813,7 @@ export function App() {
   );
 
   function goTo(where: string) {
-    const step = /steps\[\d+\]\s+([a-z][a-z0-9_]*)/.exec(where);
+    const step = /steps\[\d+\]\s+([A-Za-z][A-Za-z0-9_]*)/.exec(where);
     const block = /blocks\[\d+\]\s+([A-Za-z][A-Za-z0-9_]*)/.exec(where);
     const sig = /signals\.([A-Za-z][A-Za-z0-9_]*)/.exec(where);
     if (step && project.steps.some((s) => s.id === step[1])) {
@@ -800,6 +827,43 @@ export function App() {
       select({ kind: "signal", id: sig[1]! });
     }
   }
+}
+
+/** Puts text on the clipboard (with a fallback for when the clipboard API is not allowed). */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }
+}
+
+/** A small copy button for one problem: copies its whole text, with the explanation lines. */
+function CopyButton(props: { text: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      className="copybtn"
+      title="Copy this problem as text"
+      onClick={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        void copyText(props.text).then((ok) => {
+          setDone(ok);
+          window.setTimeout(() => setDone(false), 1200);
+        });
+      }}
+    >
+      {done ? "✓ copied" : "📋"}
+    </button>
+  );
 }
 
 /** Shown while something is on the clipboard: pastes into the subsystem shown (or selected). */

@@ -4,7 +4,7 @@ import type { RangeInput } from "../../src/schema/time.js";
 import { PARAM_UNITS } from "../../src/schema/block.js";
 import { resolveParams } from "../../src/params.js";
 import { callTarget } from "../../src/validateProject.js";
-import { renameEverywhere, uniqueId } from "../../src/edit/model.js";
+import { namesToTitles, renameEverywhere, uniqueId } from "../../src/edit/model.js";
 import { cycleInfo, deviceOwners } from "../../src/engine/cycle.js";
 import { ConditionEditor } from "./ConditionEditor.js";
 import { interlockSentence } from "./interlockText.js";
@@ -17,7 +17,7 @@ import { deleteSubsystem } from "../../src/edit/clipboard.js";
 import { useState } from "react";
 
 const BLOCK_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
-const STEP_ID = /^[a-z][a-z0-9_]*$/;
+const STEP_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 export function Inspector() {
   const { selection, project } = useStore();
@@ -80,6 +80,7 @@ function ProjectPanel() {
       <Row label="Name">
         <TextField value={project.name} onCommit={(v) => update((p) => void (p.name = v))} testId="project-name" />
       </Row>
+      <NamesToTitles />
       <Row label="Description">
         <TextField multiline value={project.description ?? ""} onCommit={(v) => update((p) => void (v ? (p.description = v) : delete p.description))} />
       </Row>
@@ -161,7 +162,7 @@ function StartPanel() {
           value={project.simulation.cycleCompleteStep ?? ""}
           options={[
             { value: "", label: `the last step ("${project.steps[project.steps.length - 1]!.name ?? project.steps[project.steps.length - 1]!.id}")` },
-            ...project.steps.map((s) => ({ value: s.id, label: s.name ?? s.id })),
+            ...project.steps.map((s) => ({ value: s.id, label: s.id })),
           ]}
           onChange={(v) => update((p) => void (v ? (p.simulation.cycleCompleteStep = v) : delete p.simulation.cycleCompleteStep))}
         />
@@ -172,6 +173,30 @@ function StartPanel() {
           : "Cycles overlap: step 1 of the next cycle starts as soon as its own start condition allows. Give step 1 a condition on the previous cycle so two cycles never use the same device at once; the checks warn when they might."}
       </p>
       <RunLength />
+    </div>
+  );
+}
+
+/** Older machines: steps and devices whose name / label is what the person reads. One click makes it the title. */
+function NamesToTitles() {
+  const { project, update, notify } = useStore();
+  const named = project.steps.filter((s) => s.name && s.name !== s.id).length + project.blocks.filter((b) => b.label && b.label !== b.id).length;
+  if (!named) return null;
+  return (
+    <div className="hintbox">
+      <p className="small">
+        {named} step{named === 1 ? "" : "s"} / device{named === 1 ? "" : "s"} have a name or label as well as their title (id).
+      </p>
+      <button
+        data-testid="names-to-titles"
+        onClick={() => {
+          const r = namesToTitles(project);
+          update(() => r.project);
+          notify(`${r.changed.length} title${r.changed.length === 1 ? "" : "s"} now come from the names${r.kept.length ? `; kept ${r.kept.join(", ")} (the name would clash)` : ""}. Undo with Ctrl+Z.`);
+        }}
+      >
+        Use the names as titles
+      </button>
     </div>
   );
 }
@@ -260,7 +285,7 @@ function SubsystemPanel({ id }: { id: string }) {
       <Row label="Cycle complete after">
         <Select
           value={sub.cycleCompleteStep ?? ""}
-          options={[{ value: "", label: last ? `its last step ("${last.name ?? last.id}")` : "its last step" }, ...steps.map((s) => ({ value: s.id, label: s.name ?? s.id }))]}
+          options={[{ value: "", label: last ? `its last step ("${last.id}")` : "its last step" }, ...steps.map((s) => ({ value: s.id, label: s.id }))]}
           onChange={(v) => setSub((x) => void (v ? (x.cycleCompleteStep = v) : delete x.cycleCompleteStep))}
         />
       </Row>
@@ -394,7 +419,7 @@ function StepPanel({ id }: { id: string }) {
     if (project.steps.length === 1) return notify("A machine needs at least one step.", "warn");
     update((p) => void p.steps.splice(index, 1));
     select({ kind: "project" });
-    notify(`Deleted step "${step.name ?? id}". Anything that waited on it is listed under Problems. Undo with Ctrl+Z.`);
+    notify(`Deleted step "${id}". Anything that waited on it is listed under Problems. Undo with Ctrl+Z.`);
   };
 
   const setAction = (i: number, a: ActionCall | undefined) =>
@@ -406,10 +431,10 @@ function StepPanel({ id }: { id: string }) {
   return (
     <div className="panel" data-testid="panel-step">
       <h3>Step {flowNumbers(project).get(step.id) ?? at + 1}{step.subsystem ? ` of ${project.subsystems.find((x) => x.id === step.subsystem)?.name ?? step.subsystem}` : ""}</h3>
-      <Row label="Id">
+      <Row label="Step" hint="The step's title, used everywhere (conditions, charts, the file). Letters, digits and _: what you type is cleaned up.">
         <IdField value={step.id} kind="step" taken={project.steps.map((s) => s.id)} onRename={rename} testId="step-id" />
       </Row>
-      <Row label="Name">
+      <Row label="Description" hint="Optional. Shown under the title.">
         <TextField value={step.name ?? ""} onCommit={(v) => setStep((s) => void (v ? (s.name = v) : delete s.name))} testId="step-name" />
       </Row>
       <div className="btnrow">
@@ -521,7 +546,7 @@ function StepPanel({ id }: { id: string }) {
             ? seq?.nextCycleStarts === "afterCycle"
               ? "Default: when the previous cycle is complete (see Start)"
               : "Default: right away, once this step is done for the previous cycle (cycles overlap, see Start)"
-            : `Default: when "${prevStep.name ?? prevStep.id}" is done`
+            : `Default: when "${prevStep.id}" is done`
         }
         testId="step-start"
       />
@@ -623,10 +648,10 @@ function StepEdgePanel(props: { step: string; path: (number | "n")[] | "default"
       <div className="panel" data-testid="panel-edge">
         <h3>Next in list</h3>
         <p>
-          <b>{step.name ?? step.id}</b> has no start condition of its own, so it starts when <b>{project.steps[index - 1]?.name ?? project.steps[index - 1]?.id}</b> (the step above it in the list) is done.
+          <b>{step.id}</b> has no start condition of its own, so it starts when <b>{project.steps[index - 1]?.id}</b> (the step above it in the list) is done.
         </p>
         <p className="muted small">Draw a line into it or edit its start condition to change this.</p>
-        <button onClick={() => select({ kind: "step", id: step.id })}>Edit "{step.name ?? step.id}"</button>
+        <button onClick={() => select({ kind: "step", id: step.id })}>Edit "{step.id}"</button>
       </div>
     );
   }
@@ -643,7 +668,7 @@ function StepEdgePanel(props: { step: string; path: (number | "n")[] | "default"
   const leaf = found.leaf;
   return (
     <div className="panel" data-testid="panel-edge">
-      <h3>Start condition of "{step.name ?? step.id}"</h3>
+      <h3>Start condition of "{step.id}"</h3>
       {!found.direct && <p className="warn small">This test is inside an OR or NOT group. Edit the whole condition from the step.</p>}
       <ConditionEditor stepId={step.id} value={leaf} onChange={(c) => set(c)} />
       <div className="btnrow">
@@ -657,7 +682,7 @@ function StepEdgePanel(props: { step: string; path: (number | "n")[] | "default"
         >
           Delete this line
         </button>
-        <button onClick={() => select({ kind: "step", id: step.id })}>Edit "{step.name ?? step.id}"</button>
+        <button onClick={() => select({ kind: "step", id: step.id })}>Edit "{step.id}"</button>
       </div>
       <p className="muted small">If every line into a step is deleted, it goes back to starting when the step above it is done.</p>
     </div>
@@ -688,10 +713,10 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
     <div className="panel" data-testid="panel-block">
       <h3>{d?.name ?? block.type}</h3>
       {d && <p className="muted small">{d.description}</p>}
-      <Row label="Id">
+      <Row label="Device" hint="The device's title, used everywhere (conditions, charts, the file). Letters, digits and _: what you type is cleaned up.">
         <IdField value={block.id} kind="block" taken={project.blocks.map((b) => b.id)} onRename={rename} testId="block-id" />
       </Row>
-      <Row label="Label">
+      <Row label="Description" hint="Optional. Shown under the title.">
         <TextField value={block.label ?? ""} onCommit={(v) => setBlock((b) => void (v ? (b.label = v) : delete b.label))} />
       </Row>
       <Row label="Type">

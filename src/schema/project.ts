@@ -12,7 +12,7 @@ import { Condition } from "./condition.js";
  */
 
 const BlockId = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "letters, digits and _ , starting with a letter");
-const StepId = z.string().regex(/^[a-z][a-z0-9_]*$/, "lower_snake_case");
+const StepId = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "letters, digits and _ , starting with a letter");
 const XY = z.strictObject({ x: z.number(), y: z.number() });
 
 export const BlockInstance = z.strictObject({
