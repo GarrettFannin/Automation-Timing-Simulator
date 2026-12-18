@@ -48,13 +48,21 @@ Text boxes take effect when you press Enter or click elsewhere. **Escape** puts 
   **starts when** (condition editor), **actions** (with a target for axis moves, and an optional "start this
   action only when…"), **complete when**, notes.
 
+## Step numbers
+
+The number on each step box follows the "starts when" flow: 1 for the steps that start a cycle, then one more than
+the highest-numbered step a step waits for. Steps with the same number can run side by side; they are numbered
+3_1, 3_2... from left to right. The numbers change by themselves as you change the conditions; nothing in the file
+or in your names changes.
+
 ## Renumbering steps
 
-**⇅ Renumber steps** (above the step chart) numbers the steps in the order they sit on the chart: top to bottom,
-then left to right within a row. Names and ids stay as you typed them. A step is never numbered before a step it
-waits for. Anything that depended on the old order (a step's default "after the step above", the first step's
-"previous cycle is complete", the cycle-complete step) is written into the steps, and the app checks the typical
-cycle time before and after and tells you if it changed. Ctrl+Z undoes it.
+**⇅ Renumber steps** (above the step chart) numbers the steps in the order they sit on the chart. Choose **down each
+column, then the next column to the right** (boxes whose left edges are within 120 px are one column), or **across
+each row, then the next row down**. Names and ids stay as you typed them. Since 00.17.00 the numbers do not change
+when steps start (only "starts when" does); anything that relied on the old order (a step's default "after the
+step above", the cycle-complete step) is written into the steps, and the app checks the typical cycle time before
+and after. Ctrl+Z undoes it.
 
 ## Subsystems (big machines)
 

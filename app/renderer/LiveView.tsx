@@ -328,7 +328,7 @@ function SubsystemLevel(props: { live: Live; t: number; sub: string }) {
           const waiting = !runs.length && rec === undefined;
           return (
             <div key={s.id} className={`lstep ${runs.length ? "on" : ""}`} data-testid={`lstep-${s.id}`}>
-              <span className="badge">{i + 1}</span>
+              <span className="badge">{live.numbers.get(s.id) ?? i + 1}</span>
               <span className="lname">{s.name}</span>
               {runs.map((r) => (
                 <span key={r.part} className="cyc" style={{ background: cycleColor(r.part) }}>

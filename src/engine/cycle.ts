@@ -21,6 +21,11 @@ export interface SequenceInfo {
   partsPerCycle: number;
   /** Cycles this sequence runs to make the parts asked for (at least 2). */
   cyclesToRun: number;
+  /**
+   * Global indices of its entry steps: the steps that do not wait for another step of the same cycle (they hang off
+   * Start). With nextCycleStarts afterCycle they wait for the previous cycle to be complete.
+   */
+  entries: number[];
 }
 
 export interface CycleInfo {
@@ -106,6 +111,7 @@ export function cycleInfo(project: ProjectFile): CycleInfo {
       id: g.id,
       name: g.name,
       indices: g.indices,
+      entries: g.indices.filter((i, j) => isEntry(steps, i, j > 0, new Set(g.indices.map((x) => steps[x]!.id)))),
       cycleCompleteStep: g.cycleCompleteStep ?? steps[g.indices[g.indices.length - 1]!]!.id,
       nextCycleStarts: g.nextCycleStarts ?? sim.nextCycleStarts,
       partsPerCycle: ppc,
@@ -138,6 +144,32 @@ export function cycleInfo(project: ProjectFile): CycleInfo {
 }
 
 /**
+ * True if a step does not wait for any other step of its own sequence in the same cycle: its start condition names no
+ * such step (directly, or through a moment of an action another step commands), and it has one (no condition after
+ * the first step means "after the step above").
+ */
+function isEntry(steps: ProjectFile["steps"], index: number, hasAbove: boolean, seqIds: Set<string>): boolean {
+  const st = steps[index]!;
+  if (!st.startWhen) return !hasAbove;
+  let entry = true;
+  const visit = (c: Condition) => {
+    if ("all" in c) return c.all.forEach(visit);
+    if ("any" in c) return c.any.forEach(visit);
+    if ("not" in c) return visit(c.not);
+    if ("part" in c && c.part === "previous") return;
+    if ("step" in c && seqIds.has(c.step) && c.step !== st.id) entry = false;
+    else if ("afterStep" in c && seqIds.has(c.afterStep) && c.afterStep !== st.id) entry = false;
+    else if ("after" in c) {
+      const [block, action] = c.after.split(".");
+      const call = `${block}.${action}`;
+      if (steps.some((x) => x !== st && seqIds.has(x.id) && x.actions.some((a) => (typeof a === "string" ? a : a.do) === call))) entry = false;
+    }
+  };
+  visit(st.startWhen);
+  return entry;
+}
+
+/**
  * Cycles each sequence runs when the machine runs `machineCycles` cycles (the final sequence's), so the
  * other sequences make or take the same number of parts.
  */
@@ -149,15 +181,15 @@ export function sequenceCycles(info: CycleInfo, machineCycles?: number): number[
 
 /**
  * The start condition the simulation and the checks use for a step: its own startWhen, or "the step above (in its
- * sequence) is done"; for a sequence's first step with nextCycleStarts afterCycle, also "the cycle-complete step is
- * done for the previous cycle".
+ * sequence) is done"; for an entry step (one that waits for no other step of the same cycle) with nextCycleStarts
+ * afterCycle, also "the cycle-complete step is done for the previous cycle". The list order means nothing else.
  */
 export function effectiveStart(project: ProjectFile, index: number, info: CycleInfo = cycleInfo(project)): Condition | undefined {
   const steps = project.steps;
   const prev = info.prevInSeq[index];
   const own = steps[index]!.startWhen ?? (prev !== undefined ? { step: steps[prev]!.id, is: "done" as const } : undefined);
   const seq = info.sequences[info.seqOfStep[index]!]!;
-  if (seq.indices[0] !== index || seq.nextCycleStarts !== "afterCycle") return own;
+  if (!seq.entries.includes(index) || seq.nextCycleStarts !== "afterCycle") return own;
   const gate: Condition = { step: seq.cycleCompleteStep, is: "done", part: "previous" };
   if (!own) return gate;
   return "all" in own ? { all: [...own.all, gate] } : { all: [own, gate] };

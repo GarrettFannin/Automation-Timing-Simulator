@@ -19,9 +19,10 @@ import { type Step, handoff } from "../../src/schema/project.js";
 import { cycleInfo } from "../../src/engine/cycle.js";
 import { callTarget } from "../../src/validateProject.js";
 import { andWith, leaves, same } from "./conditionOps.js";
+import { flowNumbers } from "../../src/edit/flowNumbers.js";
 import { stepsView, useStore } from "./store.js";
 
-type StepNodeData = { bufName: (id: string) => string; step: Step; index: number; parts: number; partsDefault: boolean; loads: number; loadsDefault: boolean; cycleComplete: boolean; waits: string[]; others: string[] };
+type StepNodeData = { number: string; bufName: (id: string) => string; step: Step; index: number; parts: number; partsDefault: boolean; loads: number; loadsDefault: boolean; cycleComplete: boolean; waits: string[]; others: string[] };
 type StepNode = Node<StepNodeData, "step">;
 type EndData = { kind: "start" | "repeat"; text: string };
 type EndNode = Node<EndData, "end">;
@@ -30,7 +31,7 @@ type ChartNode = StepNode | EndNode;
 export const stepPos = (s: Step, i: number) => s.layout ?? { x: 40, y: 30 + i * 130 };
 
 function StepBox({ data, selected }: NodeProps<StepNode>) {
-  const { step, index, parts, partsDefault, loads, loadsDefault, cycleComplete, waits, others, bufName } = data;
+  const { step, number, parts, partsDefault, loads, loadsDefault, cycleComplete, waits, others, bufName } = data;
   const take = step.takesFrom && handoff(step.takesFrom);
   const put = step.putsInto && handoff(step.putsInto);
   return (
@@ -60,7 +61,9 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
         </div>
       )}
       <div className="node-head">
-        <span className="badge">{index + 1}</span>
+        <span className="badge" title="Step number in the starts-when flow (3_1, 3_2: steps that can run side by side)">
+          {number}
+        </span>
         <b>{step.name ?? step.id}</b>
         {cycleComplete && <span className="tag" title="The cycle is complete when this step is done; Repeat goes from here">cycle complete</span>}
       </div>
@@ -153,6 +156,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
   const list = useMemo(() => (scope ? project.steps.filter((s) => s.subsystem === scope) : project.steps), [project.steps, scope]);
   const inList = useMemo(() => new Set(list.map((s) => s.id)), [list]);
   const nameOfStep = (id: string) => project.steps.find((s) => s.id === id)?.name ?? id;
+  const numbers = useMemo(() => flowNumbers(project), [project]);
 
   const derived: ChartNode[] = useMemo(() => {
     const ns: ChartNode[] = list.map((s, i) => {
@@ -170,6 +174,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
         type: "step" as const,
         position: stepPos(s, i),
         data: {
+          number: numbers.get(s.id) ?? String(i + 1),
           bufName: (b: string) => project.buffers.find((x) => x.id === b)?.name ?? b,
           step: s,
           index: i,
@@ -206,7 +211,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       selected: selection.kind === "start",
     });
     return ns;
-  }, [list, inList, info, seq, marked, loadMarked, selection, project.buffers]);
+  }, [list, inList, info, seq, marked, loadMarked, selection, project.buffers, numbers]);
   const [nodes, setNodes] = useState<ChartNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well
   const { clearCount } = useStore();
@@ -227,6 +232,19 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
   const edges: (Edge | BuiltInEdge)[] = useMemo(() => {
     const out: (Edge | BuiltInEdge)[] = [
       { id: "__start-edge", source: "__start", target: list[0]!.id, className: "edge-cycle", markerEnd: { type: MarkerType.ArrowClosed } },
+      // the other entry steps (they wait for no step of the same cycle) also start from Start
+      ...seq.entries
+        .map((i) => project.steps[i]!)
+        .filter((st) => st.id !== list[0]!.id && inList.has(st.id))
+        .filter((st) => !leaves(st.startWhen).some((l) => "step" in l.leaf && l.leaf.part === "previous" && l.leaf.is === "done" && l.leaf.step === seq.cycleCompleteStep))
+        .map((st) => ({
+          id: `__start-${st.id}`,
+          source: "__start",
+          target: st.id,
+          label: seq.nextCycleStarts === "afterCycle" ? "previous cycle complete" : "start",
+          className: "edge-cycle",
+          markerEnd: { type: MarkerType.ArrowClosed },
+        })),
       {
         id: "__repeat-in",
         source: seq.cycleCompleteStep,
@@ -311,7 +329,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       }
     });
     return out;
-  }, [list, inList, selection, seq, loopOffset]);
+  }, [list, inList, selection, seq, loopOffset, project.steps]);
 
   const onNodesChange: OnNodesChange<ChartNode> = (changes) => setNodes((ns) => changes.applyTo(ns));
 
@@ -321,8 +339,8 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
     const ti = list.findIndex((s) => s.id === c.target);
     if (si < 0 || ti < 0) return;
     const above = ti > 0 ? list[ti - 1]!.id : undefined;
-    // a line to a step listed above means "wait for the previous cycle": the same cycle would wait forever
-    const previous = si >= ti;
+    // a line up the chart (from a box lower down to one higher up) means "wait for the previous cycle"
+    const previous = si === ti || stepPos(list[si]!, si).y > stepPos(list[ti]!, ti).y + 40;
     const leaf = { step: c.source, is: "done" as const, ...(previous ? { part: "previous" as const } : {}) };
     update((p) => {
       const t = p.steps.find((x) => x.id === c.target)!;
@@ -338,7 +356,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
     const nm = (id: string) => `"${nameOfStep(id)}"`;
     notify(
       previous
-        ? `${nm(c.target)} now waits for ${nm(c.source)} to be done in the previous cycle (a line to a step above means the previous cycle). Click the line to change it.`
+        ? `${nm(c.target)} now waits for ${nm(c.source)} to be done in the previous cycle (a line up the chart means the previous cycle). Click the line to change it.`
         : `${nm(c.target)} now waits for ${nm(c.source)} to be done. Click the line to change it.`,
     );
   };

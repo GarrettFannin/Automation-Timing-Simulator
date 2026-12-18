@@ -1,43 +1,15 @@
 import type { Condition } from "../schema/condition.js";
 import type { ProjectFile, Step } from "../schema/project.js";
-import { cycleInfo, effectiveStart } from "../engine/cycle.js";
+import { cycleInfo } from "../engine/cycle.js";
+import { flowOrder } from "./flowNumbers.js";
 
 /** Where a step box sits on the step chart (the editor's default when it has never been moved). */
 export const stepPosition = (s: Step, indexInChart: number) => s.layout ?? { x: 40, y: 30 + indexInChart * 130 };
 
-/**
- * The steps of the same sequence that a step must wait for in the same cycle, as the machine is now: the step and
- * moment tests joined by AND in its start condition (with its default "the step above"), and the steps that call
- * the actions whose moments it waits for.
- */
-function waitsFor(project: ProjectFile, info: ReturnType<typeof cycleInfo>, st: Step, seqSteps: Step[]): Set<Step> {
-  const index = project.steps.findIndex((x) => x.id === st.id);
-  const cond = effectiveStart(project, index, info);
-  const out = new Set<Step>();
-  const byId = new Map(seqSteps.map((x) => [x.id, x]));
-  const visit = (c: Condition | undefined) => {
-    if (!c) return;
-    if ("all" in c) return c.all.forEach(visit);
-    if ("any" in c || "not" in c || "signal" in c) return;
-    if ("part" in c && c.part === "previous") return;
-    if ("step" in c) {
-      const d = byId.get(c.step);
-      if (d && d !== st && c.is !== "not_started") out.add(d);
-    } else if ("afterStep" in c) {
-      const d = byId.get(c.afterStep);
-      if (d && d !== st) out.add(d);
-    } else if ("after" in c) {
-      const [block, action] = c.after.split(".");
-      const callers = seqSteps.filter((x) => x !== st && x.actions.some((a) => (typeof a === "string" ? a : a.do) === `${block}.${action}`));
-      if (callers.length === 1) out.add(callers[0]!);
-    }
-  };
-  visit(cond);
-  return out;
-}
-
 /** Boxes whose tops are this close (px) count as one row, read left to right. */
 const ROW = 40;
+/** Boxes whose left edges are this close (px) count as one column, read top to bottom. */
+const COL = 120;
 
 export interface RenumberResult {
   project: ProjectFile;
@@ -45,19 +17,20 @@ export interface RenumberResult {
   changed: boolean;
   /** What was written so the machine behaves exactly as before, in words. */
   kept: string[];
-  /** Steps kept below a step they wait for, although the chart has them higher ("Step A" after "Step B"). */
+  /** Not used any more (steps are never held back): always empty. */
   heldBack: string[];
 }
 
 /**
- * Puts the steps in chart order: top to bottom, and left to right within a row. Each subsystem is renumbered on its
+ * Puts the steps in order. flow (default): the "starts when" flow, as flowNumbers numbers them. columns: down each column, top to bottom, then the next column to the
+ * right. rows: across each row, left to right, then the next row down. Each subsystem is renumbered on its
  * own (only: the subsystems given). Names and ids are never changed.
  *
  * The list order means something (a step's default start is "the step above is done"; the first step waits for the
  * previous cycle; the last step is the default cycle-complete step and part-complete step), so whatever relied on the
  * old order is written out explicitly and the machine runs exactly as before.
  */
-export function renumberSteps(project: ProjectFile, only?: string[]): RenumberResult {
+export function renumberSteps(project: ProjectFile, only?: string[], mode: "flow" | "columns" | "rows" = "flow"): RenumberResult {
   const info = cycleInfo(project);
   const steps = project.steps.map((s) => structuredClone(s));
   const name = (s: Step) => `"${s.name ?? s.id}"`;
@@ -73,36 +46,23 @@ export function renumberSteps(project: ProjectFile, only?: string[]): RenumberRe
   info.sequences.forEach((seq) => {
     if (only && !only.includes(seq.id)) return;
     const old = seq.indices.map((i) => steps[i]!);
-    const order = old
-      .map((s, k) => ({ s, p: stepPosition(s, k), k }))
-      .sort((a, b) => a.p.y - b.p.y || a.p.x - b.p.x);
-    // rows: a box starts a new row when its top is more than ROW below the row's first box
-    const rows: (typeof order)[] = [];
-    for (const e of order) {
-      const row = rows[rows.length - 1];
-      if (row && e.p.y - row[0]!.p.y <= ROW) row.push(e);
-      else rows.push([e]);
+    const placed = old.map((s, k) => ({ s, p: stepPosition(s, k), k }));
+    // group boxes into rows (tops within ROW px) or columns (left edges within COL px), in reading order
+    const groups: (typeof placed)[] = [];
+    const along = mode === "rows" ? (e: (typeof placed)[number]) => e.p.y : (e: (typeof placed)[number]) => e.p.x;
+    const across = mode === "rows" ? (e: (typeof placed)[number]) => e.p.x : (e: (typeof placed)[number]) => e.p.y;
+    const gap = mode === "rows" ? ROW : COL;
+    for (const e of [...placed].sort((a, b) => along(a) - along(b) || across(a) - across(b))) {
+      const g = groups[groups.length - 1];
+      if (g && along(e) - along(g[0]!) <= gap) g.push(e);
+      else groups.push([e]);
     }
-    const chart = rows.flatMap((r) => r.sort((a, b) => a.p.x - b.p.x || a.k - b.k)).map((e) => e.s);
-    // A step can never come before a step it waits for in the same cycle (the cycle would deadlock), so the chart
-    // order is followed as far as those waits allow: always take the highest-placed step whose waits come before it.
-    const rank = new Map(chart.map((st, k) => [st, k]));
-    const deps = new Map(old.map((st) => [st, waitsFor(project, info, st, old)]));
-    const sorted: Step[] = [];
-    const left = new Set(old);
-    while (left.size) {
-      const ready = [...left].filter((st) => [...deps.get(st)!].every((d) => !left.has(d)));
-      // waits in a loop (a deadlock the checks report): keep the rest in their old order
-      const next = ready.length ? ready.sort((a, b) => rank.get(a)! - rank.get(b)!)[0]! : old.find((st) => left.has(st))!;
-      sorted.push(next);
-      left.delete(next);
-    }
-    chart.forEach((st, k) => {
-      if (sorted[k] !== st && sorted.indexOf(st) > k) {
-        const blocker = [...deps.get(st)!].find((d) => sorted.indexOf(d) >= k);
-        if (blocker) heldBack.push(`${name(st)} stays after ${name(blocker)}, which it waits for`);
-      }
-    });
+    const chart =
+      mode === "flow"
+        ? flowOrder(project, seq.indices).map((st) => old[seq.indices.indexOf(project.steps.indexOf(st))]!)
+        : groups.flatMap((g) => g.sort((a, b) => across(a) - across(b) || a.k - b.k)).map((e) => e.s);
+    // the list order no longer decides when steps start (only "starts when" does), so the chart order is used as it is
+    const sorted = chart;
     if (sorted.every((s, k) => s === old[k])) return;
     changed = true;
 

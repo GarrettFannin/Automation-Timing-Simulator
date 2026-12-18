@@ -12,6 +12,7 @@ import { IdField, NumberField, RangeField, Select, TextField, rangeText } from "
 import { leaves, setAt } from "./conditionOps.js";
 import { MACHINE, useStore } from "./store.js";
 import { useClipOps } from "./clipOps.js";
+import { flowNumbers } from "../../src/edit/flowNumbers.js";
 import { deleteSubsystem } from "../../src/edit/clipboard.js";
 import { useState } from "react";
 
@@ -404,7 +405,7 @@ function StepPanel({ id }: { id: string }) {
 
   return (
     <div className="panel" data-testid="panel-step">
-      <h3>Step {at + 1}{step.subsystem ? ` of ${project.subsystems.find((x) => x.id === step.subsystem)?.name ?? step.subsystem}` : ""}</h3>
+      <h3>Step {flowNumbers(project).get(step.id) ?? at + 1}{step.subsystem ? ` of ${project.subsystems.find((x) => x.id === step.subsystem)?.name ?? step.subsystem}` : ""}</h3>
       <Row label="Id">
         <IdField value={step.id} kind="step" taken={project.steps.map((s) => s.id)} onRename={rename} testId="step-id" />
       </Row>

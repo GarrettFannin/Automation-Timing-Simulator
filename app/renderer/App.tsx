@@ -238,7 +238,18 @@ export function App() {
   /** Puts the steps shown (one subsystem, or all) in chart order: top to bottom, then left to right. */
   const renumber = async () => {
     const only = project.subsystems.length && scope !== MACHINE ? [scope] : undefined;
-    const r = renumberSteps(project, only);
+    const choice = await ask({
+      title: "Renumber steps",
+      body: "Put the steps in this order in the list. Names and ids stay as they are. (The numbers on the boxes always follow the starts-when flow.)",
+      buttons: [
+        { label: "Follow the starts-when flow", value: "flow", primary: true },
+        { label: "Down each column, then the next column right", value: "columns" },
+        { label: "Across each row, then the next row down", value: "rows" },
+        { label: "Cancel", value: "cancel" },
+      ],
+    });
+    if (choice.button === "cancel") return;
+    const r = renumberSteps(project, only, choice.button as "flow" | "rows" | "columns");
     if (!r.changed) {
       return notify(
         r.heldBack.length
@@ -268,7 +279,10 @@ export function App() {
       title: "Steps renumbered",
       body: (
         <div>
-          <p>Steps are now numbered top to bottom, then left to right{only ? " in this subsystem" : ""}. Names and ids are unchanged.</p>
+          <p>
+            Steps are now listed {choice.button === "rows" ? "across each row, then down" : choice.button === "flow" ? "in the starts-when flow" : "down each column, then to the right"}
+            {only ? " in this subsystem" : ""}. Names and ids are unchanged.
+          </p>
           {lines.map((l, i) => (
             <p key={i} className="small" style={{ margin: "2px 0" }}>
               {l}
@@ -276,8 +290,8 @@ export function App() {
           ))}
           {!same && (
             <p className="warn">
-              The typical cycle time changed from {((before ?? 0) / 1000).toFixed(2)} s to {after === undefined ? "not finishing" : `${(after / 1000).toFixed(2)} s`}: a
-              step now waits for the step above it to start. Undo (Ctrl+Z) to go back.
+              The typical cycle time changed from {((before ?? 0) / 1000).toFixed(2)} s to {after === undefined ? "not finishing" : `${(after / 1000).toFixed(2)} s`}. Undo
+              (Ctrl+Z) to go back.
             </p>
           )}
         </div>
@@ -621,7 +635,7 @@ export function App() {
                   ))}
                   <span className="grow" />
                   {tab === "steps" && (
-                    <button onClick={renumber} data-testid="renumber" title={scope === MACHINE ? "Renumber the steps of every subsystem: top to bottom, then left to right" : "Renumber this subsystem's steps: top to bottom, then left to right"}>
+                    <button onClick={renumber} data-testid="renumber" title={scope === MACHINE ? "Renumber the steps of every subsystem in chart order" : "Renumber this subsystem's steps in chart order"}>
                       ⇅ Renumber steps
                     </button>
                   )}
@@ -643,7 +657,7 @@ export function App() {
                   </button>
                   <span className="grow" />
                   {tab === "steps" && scope !== MACHINE && (
-                    <button onClick={renumber} data-testid="renumber" title="Renumber the steps: top to bottom, then left to right">
+                    <button onClick={renumber} data-testid="renumber" title="Renumber the steps in chart order">
                       ⇅ Renumber steps
                     </button>
                   )}

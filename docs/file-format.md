@@ -231,10 +231,15 @@ For the first part, conditions on the "previous part" count as met.
 **If `startWhen` is left out**, the step starts when the step above it is done (the first step: right away).
 **If you write `startWhen`, it replaces that default**, so include the step(s) it follows.
 
-Two rules always apply as well:
+One rule always applies as well: a step finishes one cycle before it starts the next (a station holds one part).
 
-1. A step finishes one part before it starts the next (a station holds one part).
-2. A step never starts before the step listed above it has started, for the same part.
+Otherwise **only "starts when" decides when a step starts**; the order of the list does not (since 00.17.00).
+The list order is used only for the defaults: a step without `startWhen` follows the step above it, and the last
+step is the default cycle-complete step.
+
+**Entry steps** are the steps that wait for no other step of the same cycle (the first step, and any step whose
+`startWhen` names no step of this cycle). They start each cycle: with `nextCycleStarts: afterCycle` every entry step
+also waits until the previous cycle is complete. On the step chart they hang off Start.
 
 ### Actions
 

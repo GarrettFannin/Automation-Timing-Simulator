@@ -29,9 +29,14 @@ steps:
 `);
 
 describe("renumbering steps", () => {
-  it("orders top to bottom, left to right within a row, without touching names or ids", () => {
+  it("by columns: down each column, then the next column to the right", () => {
+    const r = renumberSteps(machine(), undefined, "columns");
+    expect(r.project.steps.map((s) => s.id)).toEqual(["a", "b", "d", "c"]);
+  });
+
+  it("by rows: left to right within a row, then down, without touching names or ids", () => {
     const p = machine();
-    const r = renumberSteps(p);
+    const r = renumberSteps(p, undefined, "rows");
     expect(r.changed).toBe(true);
     expect(r.project.steps.map((s) => s.id)).toEqual(["a", "b", "c", "d"]);
     expect(r.project.steps.map((s) => s.name)).toEqual(["Step A", "Step B", "Step C", "Step D"]);
@@ -40,28 +45,29 @@ describe("renumbering steps", () => {
   it("writes out what the old order meant, so results are the same", () => {
     for (const sim of ["nextCycleStarts: afterCycle", "nextCycleStarts: free"]) {
       const p = machine(sim);
-      const r = renumberSteps(p);
+      const r = renumberSteps(p, undefined, "rows");
       expect(validateProject(r.project, library, config, APP).filter((i) => i.severity === "error")).toEqual([]);
       expect(cyc(r.project)).toEqual(cyc(p));
     }
-    const r = renumberSteps(machine());
+    const r = renumberSteps(machine(), undefined, "rows");
     expect(r.kept).toEqual(['"Step C" starts when "Step A" is done']);
   });
 
   it("leaves an already ordered machine alone, and keeps the samples' results", () => {
-    expect(renumberSteps(sample("tackup-swing-arms")).changed).toBe(false);
+    expect(renumberSteps(sample("tackup-swing-arms"), undefined, "columns").changed).toBe(false);
     const w = sample("weld-line");
-    const r = renumberSteps(w);
+    const r = renumberSteps(w, undefined, "columns");
     expect(cyc(r.project)).toEqual(cyc(w));
   });
 
-  it("never puts a step before one it waits for: it stays below and is reported", () => {
+  it("follows the chart even when a step is drawn above a step it waits for: results stay the same", () => {
     const w = sample("weld-line");
     w.steps.find((s) => s.id === "pick")!.layout = { x: 40, y: 500 };
     w.steps.find((s) => s.id === "out")!.layout = { x: 40, y: 100 };
-    const r = renumberSteps(w, ["Unload"]);
-    expect(r.changed).toBe(false);
-    expect(r.heldBack).toEqual(['"Part out" stays after "Robot unloads", which it waits for']);
+    const r = renumberSteps(w, ["Unload"], "columns");
+    expect(r.changed).toBe(true);
+    expect(r.project.steps.slice(6).map((s) => s.id)).toEqual(["out", "pick"]);
+    expect(cyc(r.project)).toEqual(cyc(w));
   });
 
   it("renumbers each subsystem on its own", () => {
@@ -72,8 +78,26 @@ describe("renumbering steps", () => {
     back.layout = { x: 40, y: 160 };
     w.steps.find((s) => s.id === "push_in")!.layout = { x: 300, y: 160 };
     w.steps.find((s) => s.id === "load_part")!.layout = { x: 40, y: 0 };
-    const r = renumberSteps(w, ["Load", "Weld"]);
+    const r = renumberSteps(w, ["Load", "Weld"], "rows");
     expect(r.project.steps.map((s) => s.id).slice(0, 3)).toEqual(["load_part", "pusher_back", "push_in"]);
     expect(r.project.steps.slice(3).map((s) => s.id)).toEqual(w.steps.slice(3).map((s) => s.id));
+  });
+
+  it("follows the starts-when flow, numbering side-by-side steps 2_1, 2_2", async () => {
+    const { flowNumbers } = await import("../src/edit/flowNumbers.js");
+    const p = machine();
+    const n = flowNumbers(p);
+    expect(["a", "b", "c", "d"].map((id) => n.get(id))).toEqual(["1", "2_1", "2_2", "3"]);
+    const r = renumberSteps(p);
+    expect(r.project.steps.map((s) => s.id)).toEqual(["a", "b", "c", "d"]);
+    expect(cyc(r.project)).toEqual(cyc(p));
+    // a step listed above the step it waits for goes below it
+    const w = sample("weld-line");
+    const pick = w.steps.findIndex((s) => s.id === "pick");
+    [w.steps[pick], w.steps[pick + 1]] = [w.steps[pick + 1]!, w.steps[pick]!];
+    w.steps.find((s) => s.id === "out")!.startWhen = { step: "pick", is: "done" };
+    w.steps.find((s) => s.id === "pick")!.startWhen = { step: "out", is: "done", part: "previous" };
+    expect(flowNumbers(w).get("pick")).toBe("1");
+    expect(renumberSteps(w, ["Unload"]).project.steps.slice(6).map((s) => s.id)).toEqual(["pick", "out"]);
   });
 });

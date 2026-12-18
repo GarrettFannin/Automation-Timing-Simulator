@@ -210,9 +210,6 @@ function checkPart(project: ProjectFile, library: BlockLibrary, mode: "all" | "s
         else s.startedDeps.set(p, why);
       }
     }
-    if (s.index > 0 && !s.doneDeps.has(s.index - 1) && !s.startedDeps.has(s.index - 1)) {
-      s.startedDeps.set(s.index - 1, `${label(s.index)} cannot start before ${label(s.index - 1)} (steps start in list order)`);
-    }
   }
 
   /** must-wait graph: i -> p means step i cannot start until p has started (or is done) */
@@ -402,7 +399,13 @@ function checkPart(project: ProjectFile, library: BlockLibrary, mode: "all" | "s
           severity: "error",
           kind: what === "start" ? "never-starts" : "held-forever",
           title: what === "start" ? `Step ${label(i)} can never start` : `${what.held} in step ${label(i)} is held forever`,
-          lines: [`${subject}.`, `When its turn comes, ${describeDevice(leaf, st)}, and no step that can still run makes that true.`],
+          lines: [
+          `${subject}.`,
+          `When its turn comes, ${describeDevice(leaf, st)}, and no step that can still run makes that true.`,
+          ...("is" in leaf && leaf.is === "idle" && st.get(leaf.block)?.state === "done"
+            ? [`${leaf.block} stays done until it is reset. To test that it is not running, use NOT (${leaf.block} is running / working / timing) instead.`]
+            : []),
+        ],
         });
         return;
       }

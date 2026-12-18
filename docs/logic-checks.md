@@ -37,8 +37,8 @@ the simulation still runs them exactly.
 For every step the checker works out:
 
 1. **Which steps it must follow**: from its start condition (`step ... is done / started`, `afterStep`,
-   `after Block.action.done` when only one step calls that action), the default (previous step done), and the
-   rule that steps start in list order.
+   `after Block.action.done` when only one step calls that action) and the default (previous step done). The
+   list order adds nothing else (since 00.17.00).
 2. **The state of every device when its turn comes**: starting from where the part ahead left everything
    (steady running) and applying the actions of every step it is guaranteed to follow.
 3. **What it still needs**: device states and positions in its start condition, in the start conditions of its

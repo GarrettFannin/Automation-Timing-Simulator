@@ -204,7 +204,7 @@ describe("logic errors", () => {
     expect(run.stuck!.lines[0]).toBe(
       'Cycle 1, step "Swing arms in" cannot start. Waiting for: Carriage3 position < 2500 mm (it is at 3000 mm)',
     );
-    expect(run.stuck!.lines[1]).toContain('step "Carriage 3 home" cannot start before "Swing arms in" starts');
+    expect(run.stuck!.lines[1]).toBe('Cycle 1, step "Carriage 3 home" cannot start. Waiting for: step "Swing arms in" done');
   });
 
   it("warns when an action does nothing because another part left the device in that state", () => {
@@ -438,5 +438,40 @@ describe("Tack Up with interlocks", () => {
     expect(v.length).toBe(12);
     expect(v[0]!.rule).toBe("Swing arms vs carriage 3");
     expect(v[0]!.detail).toContain('SwingArmL extending (cycle 1, step "Swing arms in")');
+  });
+});
+
+describe("steps start by their own condition, not the list order", () => {
+  const y = (steps: string) => `${header(4).replace("simulation: { parts: 4 }", "simulation: { parts: 4, nextCycleStarts: afterCycle }")}
+blocks:
+  - { id: A, type: pneumatic_cylinder@1, params: ${CYL} }
+  - { id: B, type: pneumatic_cylinder@1, params: ${CYL} }
+  - { id: C, type: pneumatic_cylinder@1, params: ${CYL} }
+steps:
+${steps}`;
+
+  it("a step listed above the step it waits for still runs", () => {
+    const r = run(
+      y(`  - { id: a, actions: [A.extend] }
+  - { id: c, startWhen: { step: b, is: done }, actions: [C.extend, A.retract, B.retract, C.retract] }
+  - { id: b, startWhen: { step: a, is: done }, actions: [B.extend] }`),
+    );
+    expect(r.status).toBe("ok");
+    const s = (id: string) => r.steps.find((x) => x.step === id && x.part === 0)!;
+    expect(s("c").startedAt).toBe(s("b").doneAt! + 10);
+  });
+
+  it("entry steps all start each cycle together, after the previous cycle", () => {
+    const r = run(
+      y(`  - { id: a, actions: [A.extend] }
+  - { id: b, startWhen: { block: C, is: retracted }, actions: [B.extend] }
+  - { id: c, startWhen: { all: [ { step: a, is: done }, { step: b, is: done } ] }, actions: [A.retract, B.retract] }`),
+    );
+    expect(r.status).toBe("ok");
+    const s = (id: string, p: number) => r.steps.find((x) => x.step === id && x.part === p)!;
+    expect(s("b", 0).startedAt).toBe(s("a", 0).startedAt);
+    // cycle 2's entry step b waits for cycle 1 to be complete, like a
+    expect(s("b", 1).startedAt).toBe(s("a", 1).startedAt);
+    expect(s("b", 1).startedAt).toBeGreaterThan(s("c", 0).doneAt!);
   });
 });

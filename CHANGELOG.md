@@ -2,6 +2,33 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.17.01
+
+- **Step numbers follow the "starts when" flow.** A step's number is how far down the flow it is: 1 for the
+  steps that start a cycle, otherwise one more than the highest-numbered step it waits for. Steps with the same
+  number can run side by side and are told apart left to right: 3_1, 3_2. Shown on the step boxes, the step
+  panel and the Live view; each subsystem is numbered on its own. Display only: nothing in the file changes.
+- **⇅ Renumber steps** puts the list in the same flow order by default (or by columns / rows, as before).
+- Editor only: no change to files or results.
+
+## 00.17.00
+
+- **Steps start only by their "starts when".** The built-in rule "a step never starts before the step listed above
+  it has started" is gone: it made machines whose steps were rearranged deadlock ("cannot start before … (steps
+  start in list order)"), and it delayed side-by-side steps by a scan. The list order now only gives the defaults
+  (a step without "starts when" follows the step above; the last step is the default cycle-complete step).
+- **Entry steps**: every step that waits for no other step of the same cycle starts each cycle, from Start. With
+  "one cycle at a time", each of them waits for the previous cycle to be complete (before, only the first step
+  did). The step chart draws a line from Start to each.
+- **⇅ Renumber steps** asks for the order: **down each column, then the next column to the right** (new, the
+  default), or across each row, then down. It now follows the chart exactly.
+- Drawing a line **up** the chart (from a lower box to a higher one) means "the previous cycle"; before, it went by
+  the list order.
+- Clearer messages when a timer, timed process or manual operation is tested for "idle" but is "done" (it stays
+  done until reset): the run and the checks suggest NOT (… is working) instead.
+- Results: unchanged for the samples and the machines checked (Tack Up 22.54 s). A machine that relied on the old
+  rule to keep a step waiting can run differently; the checks and the timing chart show it.
+
 ## 00.16.06
 
 - **+ Step** also places the new step in the **top-left corner of the step chart, as it is panned and zoomed**

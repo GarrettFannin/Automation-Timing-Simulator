@@ -92,7 +92,12 @@ export function unmet(c: Condition, w: ConditionWorld): string[] {
   if ("block" in c && "commanded" in c) {
     return [`${d(c)} (it is commanded to ${round(w.blockCommanded(c.block))} mm)`];
   }
-  if ("block" in c && "is" in c) return [`${d(c)} (it is ${w.blockState(c.block)})`];
+  if ("block" in c && "is" in c) {
+    const now = w.blockState(c.block);
+    // timers, timed processes and manual operations stay "done" until they are reset
+    const hint = now === "done" && c.is === "idle" ? `; it stays done until reset: to test that it is not running, use NOT (${c.block} is running / working / timing)` : "";
+    return [`${d(c)} (it is ${now}${hint})`];
+  }
   return [d(c)];
 }
 

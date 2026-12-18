@@ -6,6 +6,7 @@ import { buildModel } from "../engine/model.js";
 import { positionAt } from "../engine/motion.js";
 import type { ActionRecord, SimRun, StepRecord } from "../engine/simulate.js";
 import { cycleInfo, deviceOwners } from "../engine/cycle.js";
+import { flowNumbers } from "../edit/flowNumbers.js";
 
 /**
  * What the machine is doing at any moment of a simulation run, for the Live view: active steps, device states,
@@ -14,6 +15,8 @@ import { cycleInfo, deviceOwners } from "../engine/cycle.js";
 export interface Live {
   run: SimRun;
   end: number;
+  /** Step numbers in the starts-when flow (see flowNumbers). */
+  numbers: Map<string, string>;
   subsystems: { id: string; name: string; steps: string[]; devices: string[] }[];
   devices: LiveDevice[];
   /** Steps of a subsystem ("" = the whole machine without subsystems) in list order. */
@@ -126,6 +129,7 @@ export function buildLive(project: ProjectFile, library: BlockLibrary, run: SimR
   return {
     run,
     end: run.endTime,
+    numbers: flowNumbers(project),
     subsystems: project.subsystems.length ? subs.filter((s) => s.id) : [],
     devices,
     stepsOf: (sub) => project.steps.filter((s) => (sub ? s.subsystem === sub : true)).map((s) => ({ id: s.id, name: s.name ?? s.id })),

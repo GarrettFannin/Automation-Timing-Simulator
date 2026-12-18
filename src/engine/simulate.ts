@@ -828,15 +828,12 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     moment(`step:${s.step.id}.done`, s.part);
   };
 
-  /** Built-in order rules: one part at a time per step; never start before the step above has started. */
+  /**
+   * Built-in rule: one part at a time per step (a step finishes a cycle before it starts the next one). Otherwise
+   * steps start only by their own "starts when" (and Start, for entry steps); the list order does not matter.
+   */
   const orderOk = (s: StepRT) => {
-    if (s.part > 0 && rt[s.part - 1]![s.index]!.status !== "done") return false;
-    const prev = info.prevInSeq[s.index];
-    if (prev !== undefined) {
-      const above = rt[s.part]![prev]!.status;
-      if (above === "pending" || above === "armed") return false;
-    }
-    return true;
+    return !(s.part > 0 && rt[s.part - 1]![s.index]!.status !== "done");
   };
 
   const settle = () => {
@@ -1087,7 +1084,6 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
         if (s.extra) continue;
         const where = multi ? `${info.sequences[s.seq]!.name}: ` : "";
         const label = `${where}Cycle ${s.part + 1}, step "${nameOf(s.step.id)}"`;
-        const prev = info.prevInSeq[s.index];
         if (s.status === "pending" && orderOk(s) && s.bufferWait) {
           const h = handoff((s.bufferWait.kind === "starved" ? s.step.takesFrom : s.step.putsInto)!);
           const bf = buffers.get(h.buffer)!;
@@ -1099,17 +1095,6 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
           );
         } else if (s.status === "pending" && orderOk(s) && s.cond) {
           lines.push(`${label} cannot start. Waiting for: ${unmet(s.cond, world(s.part, s.seq)).join("; ")}`);
-        } else if (s.status === "pending" && prev !== undefined && (s.part === 0 || rt[s.part - 1]![s.index]!.status === "done")) {
-          const above = partSteps[prev]!;
-          const waitsOnStuckStep =
-            s.step.startWhen !== undefined && mentionsStep(s.step.startWhen, (id) => partSteps[stepIndex.get(id) ?? -1]?.status === "pending");
-          if (above.status === "pending" && orderOk(above) && waitsOnStuckStep) {
-            const own = s.cond ? unmet(s.cond, world(s.part, s.seq)) : [];
-            lines.push(
-              `${label} cannot start before "${above.step.name ?? above.step.id}" starts (steps start in list order)` +
-                (own.length ? `; it also waits for: ${own.join("; ")}` : ""),
-            );
-          }
         } else if (s.status === "running") {
           const w = world(s.part, s.seq);
           for (const call of s.calls) {
