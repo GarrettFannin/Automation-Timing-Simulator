@@ -1,0 +1,80 @@
+# Sample (made up): three subsystems running at the same time, handing parts over through two buffers.
+# Load station -> Buffer A (3 parts) -> Weld cell -> Buffer B (2 parts) -> Unload.
+# Each subsystem runs its own cycles; the weld cell is the bottleneck, so Load ends up blocked
+# (Buffer A full) and Unload starved (Buffer B empty) part of every cycle.
+format: ats-project
+formatVersion: 1
+savedWith: "00.13.00"
+name: Weld line (sample)
+description: Subsystems with part handoff through buffers.
+
+plc:
+  scanTime:    { min: 8, typ: 10, max: 12 }
+  inputDelay:  2
+  outputDelay: 2
+
+simulation:
+  parts: 12
+  nextCycleStarts: afterCycle
+
+subsystems:
+  - { id: Load, name: Load station }
+  - { id: Weld, name: Weld cell }
+  - { id: Unload, name: Unload }
+
+buffers:
+  - { id: BufA, name: Buffer A, capacity: 3 }
+  - { id: BufB, name: Buffer B, capacity: 2 }
+
+blocks:
+  - id: Operator
+    type: manual_operation@2
+    subsystem: Load
+    params:
+      operation_time: { min: 6000, typ: 8000, max: 12000 }
+      retentive: false
+  - id: Pusher
+    type: pneumatic_cylinder@1
+    subsystem: Load
+    params:
+      valve_response: 15
+      extend_time: { min: 400, typ: 500, max: 650 }
+      retract_time: { min: 350, typ: 450, max: 600 }
+      sensor_debounce: 15
+      extend_clear_fraction: 0.7
+      retract_clear_fraction: 1
+  - id: WeldClamp
+    type: pneumatic_cylinder@1
+    subsystem: Weld
+    params:
+      valve_response: 15
+      extend_time: { min: 300, typ: 400, max: 500 }
+      retract_time: { min: 300, typ: 400, max: 500 }
+      sensor_debounce: 15
+      extend_clear_fraction: 0.7
+      retract_clear_fraction: 1
+  - id: WeldTimer
+    type: timer@1
+    subsystem: Weld
+    params:
+      preset: { min: 14000, typ: 15000, max: 16000 }
+      retentive: false
+  - id: Robot
+    type: timed_process@2
+    subsystem: Unload
+    params:
+      process_time: { min: 3000, typ: 4000, max: 5000 }
+      retentive: false
+
+steps:
+  # ---- Load station
+  - { id: load_part, name: Operator loads part, subsystem: Load, partLoaded: true, actions: [Operator.perform] }
+  - { id: push_in, name: Push into Buffer A, subsystem: Load, putsInto: BufA, actions: [Pusher.extend] }
+  - { id: pusher_back, name: Pusher back, subsystem: Load, actions: [Pusher.retract] }
+  # ---- Weld cell
+  - { id: take_part, name: Take part and clamp, subsystem: Weld, takesFrom: BufA, actions: [WeldClamp.extend] }
+  - { id: weld, name: Weld, subsystem: Weld, actions: [WeldTimer.start] }
+  - { id: release, name: Release to Buffer B, subsystem: Weld, putsInto: BufB, actions: [WeldClamp.retract, WeldTimer.reset] }
+  # ---- Unload
+  - { id: pick, name: Robot unloads, subsystem: Unload, takesFrom: BufB, actions: [Robot.run] }
+  - { id: out, name: Part out, subsystem: Unload, partComplete: true, actions: [Robot.reset] }

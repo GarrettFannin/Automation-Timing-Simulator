@@ -2,7 +2,7 @@ import { stringify, parseDocument, isMap, isScalar, isSeq, Scalar, visit } from 
 import type { BlockDefinition } from "../schema/block.js";
 import type { DefaultsFile } from "../schema/config.js";
 import type { Condition } from "../schema/condition.js";
-import type { ActionCall, BlockInstance, ProjectFile, Step } from "../schema/project.js";
+import type { ActionCall, BlockInstance, Handoff, ProjectFile, Step } from "../schema/project.js";
 import type { RangeInput } from "../schema/time.js";
 
 /**
@@ -22,6 +22,8 @@ export function newProject(name: string, config: DefaultsFile | undefined, appVe
     signals: {},
     steps: [{ id: "step_1", name: "Step 1", actions: [], layout: { x: 0, y: 0 }, partLoaded: true, partComplete: true }],
     rules: [],
+    subsystems: [],
+    buffers: [],
   };
 }
 
@@ -71,12 +73,26 @@ export function newStep(project: ProjectFile, layout?: { x: number; y: number })
   return { id, name: `Step ${project.steps.length + 1}`, actions: [], ...(layout ? { layout } : {}) };
 }
 
+/**
+ * Turns what someone typed into a valid id, so renaming never silently fails:
+ * steps: lower_snake_case ("Move home" -> move_home); devices and signals: letters, digits and _ ("Clamp-Left" -> Clamp_Left).
+ * Returns "" if nothing usable is left.
+ */
+export function cleanId(text: string, kind: "step" | "block" | "signal"): string {
+  let s = text.trim().replace(/[\s\-./]+/g, "_").replace(/[^A-Za-z0-9_]/g, "").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+  if (kind === "step") s = s.toLowerCase();
+  if (s && !/^[A-Za-z]/.test(s)) s = (kind === "step" ? "s_" : "X_") + s;
+  return s;
+}
+
 // ---------------------------------------------------------------- renaming
 
 export interface Renames {
   blocks?: Map<string, string>;
   steps?: Map<string, string>;
   signals?: Map<string, string>;
+  subsystems?: Map<string, string>;
+  buffers?: Map<string, string>;
 }
 
 export function renameInCondition(c: Condition, r: Renames): Condition {
@@ -102,7 +118,10 @@ export function renameInCall(call: ActionCall, r: Renames): ActionCall {
   return { ...call, do: re(call.do), ...(call.startWhen ? { startWhen: renameInCondition(call.startWhen, r) } : {}) };
 }
 
-/** Renames a block, step or signal everywhere it is used in the project. */
+const renameHandoff = (h: Handoff, r: Renames): Handoff =>
+  typeof h === "string" ? (r.buffers?.get(h) ?? h) : { ...h, buffer: r.buffers?.get(h.buffer) ?? h.buffer };
+
+/** Renames a block, step, signal, subsystem or buffer everywhere it is used in the project. */
 export function renameEverywhere(project: ProjectFile, r: Renames): ProjectFile {
   const cond = (c: Condition | undefined) => (c ? renameInCondition(c, r) : undefined);
   return {
@@ -111,7 +130,16 @@ export function renameEverywhere(project: ProjectFile, r: Renames): ProjectFile 
       ...b,
       id: r.blocks?.get(b.id) ?? b.id,
       interlocks: b.interlocks.map((il) => ({ ...il, requires: renameInCondition(il.requires, r) })),
+      ...(b.inWhen ? { inWhen: cond(b.inWhen) } : {}),
+      ...(b.resetWhen ? { resetWhen: cond(b.resetWhen) } : {}),
+      ...(b.subsystem ? { subsystem: r.subsystems?.get(b.subsystem) ?? b.subsystem } : {}),
     })),
+    subsystems: (project.subsystems ?? []).map((sub) => ({
+      ...sub,
+      id: r.subsystems?.get(sub.id) ?? sub.id,
+      ...(sub.cycleCompleteStep ? { cycleCompleteStep: r.steps?.get(sub.cycleCompleteStep) ?? sub.cycleCompleteStep } : {}),
+    })),
+    buffers: (project.buffers ?? []).map((bf) => ({ ...bf, id: r.buffers?.get(bf.id) ?? bf.id })),
     signals: Object.fromEntries(Object.entries(project.signals).map(([k, v]) => [r.signals?.get(k) ?? k, renameInCondition(v, r)])),
     steps: project.steps.map((s) => ({
       ...s,
@@ -119,6 +147,9 @@ export function renameEverywhere(project: ProjectFile, r: Renames): ProjectFile 
       ...(s.startWhen ? { startWhen: cond(s.startWhen) } : {}),
       ...(s.completesWhen ? { completesWhen: cond(s.completesWhen) } : {}),
       actions: s.actions.map((a) => renameInCall(a, r)),
+      ...(s.subsystem ? { subsystem: r.subsystems?.get(s.subsystem) ?? s.subsystem } : {}),
+      ...(s.takesFrom ? { takesFrom: renameHandoff(s.takesFrom, r) } : {}),
+      ...(s.putsInto ? { putsInto: renameHandoff(s.putsInto, r) } : {}),
     })),
     rules: project.rules.map((rule) => ({ ...rule, never: renameInCondition(rule.never, r) })),
     ...(project.diagram
@@ -157,6 +188,9 @@ export function projectToYaml(project: ProjectFile): string {
   }
   if (clean.signals && !Object.keys(clean.signals).length) delete clean.signals;
   if (Array.isArray(clean.rules) && !clean.rules.length) delete clean.rules;
+  if (Array.isArray(clean.subsystems) && !clean.subsystems.length) delete clean.subsystems;
+  if (Array.isArray(clean.buffers) && !clean.buffers.length) delete clean.buffers;
+  for (const bf of clean.buffers ?? []) if (bf.initial === 0) delete bf.initial;
   for (const st of clean.steps ?? []) if (Array.isArray(st.actions) && !st.actions.length) delete st.actions;
 
   const doc = parseDocument(stringify(clean, { lineWidth: 0 }));

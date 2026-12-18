@@ -48,6 +48,25 @@ Text boxes take effect when you press Enter or click elsewhere. **Escape** puts 
   **starts when** (condition editor), **actions** (with a target for axis moves, and an optional "start this
   action only when…"), **complete when**, notes.
 
+## Subsystems (big machines)
+
+Press **+ Subsystem** above the step chart to split a machine into parts that run at the same time (a load
+station, a weld cell, a robot). The steps so far become the first subsystem, "Main". The bar above the chart then
+switches between:
+
+- **⊞ Machine**: one box per subsystem and per buffer, with the parts flowing between them (solid) and which
+  subsystem reads which (dashed, "reads …"). Click a box to edit it; double-click a subsystem (or "Open its
+  steps") to work on its steps.
+- **A subsystem**: only its steps, with its own Start and Repeat. + Step adds to it. Steps of other subsystems that
+  a step waits for are listed in the box with ⇄. The device diagram shows its own devices, and faded the devices of
+  other subsystems its interlocks read.
+
+**+ Buffer** adds a place parts wait between subsystems. In the step panel, under *Subsystem and part handoff*, set
+**Takes part from** on the step that picks the part up and **Puts part into** on the step that hands it over. The
+step boxes show ⇥ TAKES FROM and ⇤ PUTS INTO.
+
+Working on one subsystem at a time keeps each chart small, however big the machine.
+
 ## Devices & interlocks
 
 - **Place a device**: click its type on the left. It gets every value **in full from today's company defaults**.
@@ -91,6 +110,24 @@ Interlocks, signals and rules can only use device states, positions and signals 
 (about a second for a typical machine), and shows the report. If the machine has file errors, fix those first.
 After any change the Results tab says *out of date* until you run again. **Save report as web page…** writes the
 same report as `npm run report`, to email or keep.
+
+## Live view
+
+After **Run**, the **▶ Live** tab replays the typical run. Play from the start, pause, change the speed (up to 50×)
+or drag the time slider. The time is shared with the Results timing charts: move one and the other follows.
+
+- **Machine** (machines with subsystems): a tile per subsystem saying what it is doing now (running a step, with its
+  cycle and progress; *starved* with no part; *blocked* with no room; waiting), the buffers between them filling and
+  emptying, the parts in and out, the bottleneck ★, and a strip of the whole run per subsystem (click it to jump).
+  Click a tile to open that subsystem.
+- **A subsystem** (or the whole machine without subsystems): its steps, the active ones highlighted with their cycle,
+  and a card per device: an axis moves along its track with the commanded position marked, a cylinder's stroke
+  extends and retracts, a timer shows EN / TT / DN and its elapsed time against the preset, other devices show their
+  state and current action. I/O bits light up, an action held by an interlock says so, and a broken rule shows red.
+- **Test bench** (under a subsystem): run that subsystem on its own. Choose how parts arrive in each buffer it takes
+  from (always ready, one every N s, none) and leave each buffer it puts into (at once, every N s, never), and force
+  each test it makes on another subsystem ON or OFF. **Run test** gives its cycle, starved and blocked time, or why it
+  got stuck, and replays the test run (Back to the machine run returns).
 
 ## Station templates
 

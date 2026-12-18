@@ -59,10 +59,28 @@ which the charts and playback will use.
 | **Wrong state**: an action commanded from a state it does not allow | Status FAULT with the step, part and time. |
 | **Rule broken (collision)**: a `never` rule became true | Status RULE BROKEN, the time, and each device in the rule with its state / position and the part and step that last moved it. |
 | **Interlock set to fault** was off when the action was commanded | Status FAULT naming the interlock and what was off. |
+| **Step finished as soon as it started**: its "Complete when" was already true, so it did not wait for its actions | A warning naming the step and suggesting the action's done moment. |
+| **Waiting for a timer that was stopped**: a step waits for DN, but the timer was stopped or reset part-way | In the STUCK report, a note naming the device and when it was stopped. |
 | **Action did nothing because another part left the device that way**, e.g. part 2's clamp "extends" while part 1 still holds it, or an axis "moves" to where part 1 left it | A warning naming the step: usually a missing condition on the previous part. |
 
 Checks that find problems **before** running (deadlock loops in the conditions, impossible steps,
 missing interlocks between zones) come in phase 2.
+
+## Subsystems
+
+Each subsystem runs its own cycles alongside the others in the same event simulation. A step with `takesFrom` starts
+only when its buffer holds the part (it takes it as it starts); a step with `putsInto` starts only when the buffer
+has room (it keeps the room, and the part goes in when the step is done). The time a step waits only for a buffer is
+recorded as *starved* or *blocked* for its subsystem. Steady state is measured while every subsystem is still
+running (upstream subsystems finish their parts first). A stuck run names the buffer a subsystem waits for.
+
+## Stop and reset
+
+A stop or reset acts one output delay after it is commanded, without waiting for the device. The stopped action's
+scheduled moments and outputs are cancelled; its step treats it as finished. A retentive (RTO) action keeps the
+time it ran and the next start takes only the rest. Rung-style drive ("IN when") is evaluated like any start
+condition: the action starts or stops one input delay + scan after the condition changes. In the timing chart a
+stopped bar ends with a dark mark labelled "stop" or "reset".
 
 ## Limits to know
 

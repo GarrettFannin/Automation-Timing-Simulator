@@ -12,7 +12,8 @@ import { cycleInfo } from "../engine/cycle.js";
  * bit chart, what to speed up, sensitivity, spread, waiting and busy share, with a time cursor.
  */
 
-const PART_COLORS = ["#4E79A7", "#F28E2B", "#59A14F", "#E15759", "#76B7B2", "#B07AA1"];
+/** Cycles alternate blue and green. Orange is kept for interlock holds and red for problems, so neither is used here. */
+const PART_COLORS = ["#4E79A7", "#59A14F"];
 const MODES: Mode[] = ["min", "typ", "max"];
 const MODE_NAME: Record<Mode, string> = { min: "Best case", typ: "Typical", max: "Worst case" };
 
@@ -51,13 +52,14 @@ const PAD = 14;
 /** Labels column + scrolling plot, sharing rows. */
 function scrolling(c: Chart, plot: string, height: number): string {
   const s = c.steady;
+  // the steady-state span is marked under the time axis, without shading the chart
   const shade = s
-    ? `<rect x="${c.x(s.from)}" y="0" width="${c.x(s.to) - c.x(s.from)}" height="${height}" class="steady"/><text x="${c.x(s.from) + 4}" y="${height + 26}" class="tick" text-anchor="start">steady state</text>`
+    ? `<path d="M${c.x(s.from)},${height + 18} v4 H${c.x(s.to)} v-4" class="steadymark"/><text x="${(c.x(s.from) + c.x(s.to)) / 2}" y="${height + 32}" class="tick">steady state (2 cycles)</text>`
     : "";
   const labels = c.lab.join("\n");
   c.lab = [];
-  return `<div class="chartwrap"><svg class="labels" width="${c.labelW}" height="${height + 30}">${labels}</svg>
-<div class="scroller"><svg class="chart" width="${c.plotW + 40}" height="${height + 30}" data-from="${c.from}" data-to="${c.to}" data-left="${PAD}" data-width="${c.plotW}">
+  return `<div class="chartwrap"><svg class="labels" width="${c.labelW}" height="${height + 38}">${labels}</svg>
+<div class="scroller"><svg class="chart" width="${c.plotW + 40}" height="${height + 38}" data-from="${c.from}" data-to="${c.to}" data-left="${PAD}" data-width="${c.plotW}">
 ${shade}${axis(c, 0, height)}${plot}
 <line class="cursor" x1="${PAD}" x2="${PAD}" y1="0" y2="${height}"/></svg></div></div>`;
 }
@@ -111,11 +113,18 @@ function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): 
   let y = 0;
   out.push(partsRow(run, c, y, "✔ Parts complete"));
   y += rowH + 6;
-  c.lab.push(`<text x="4" y="${y + 15}" class="section">Steps</text>`);
-  y += rowH;
   const visible = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && b >= c.from && a <= c.to;
   const clip = (t: number) => Math.min(Math.max(t, c.from), c.to);
-  for (const [id, name] of stepNames) {
+  // with subsystems, steps are grouped under their subsystem, in the subsystem order
+  const subOf = new Map(project.steps.map((st) => [st.id, st.subsystem ?? ""]));
+  const groups = run.subsystems.length ? run.subsystems.map((sub) => ({ title: `Steps · ${sub.name}`, ids: stepNames.filter(([id]) => subOf.get(id) === sub.id) })) : [{ title: "Steps", ids: stepNames }];
+  const waitsOf = new Map<string, SimulationReport["results"]["typ"]["run"]["subsystems"][number]["waits"]>();
+  const bufName = (id: string) => run.buffers.find((x) => x.id === id)?.name ?? id;
+  for (const sub of run.subsystems) for (const w of sub.waits) waitsOf.set(w.step, [...(waitsOf.get(w.step) ?? []), w]);
+  for (const group of groups) {
+  c.lab.push(`<text x="4" y="${y + 15}" class="section">${esc(group.title)}</text>`);
+  y += rowH;
+  for (const [id, name] of group.ids) {
     const isPart = partSteps.has(id);
     c.lab.push(`<text x="${c.labelW - 8}" y="${y + 15}" class="label${isPart ? " partlabel" : ""}" text-anchor="end">${isPart ? "✔ " : ""}${esc(name)}</text>`);
     for (const s of run.steps.filter((x) => x.step === id)) {
@@ -138,7 +147,39 @@ function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): 
       if (isPart && s.doneAt! <= c.to) out.push(`<path d="M${x2 - 5},${y} L${x2 + 5},${y} L${x2},${y + 8} Z" class="partmark"/>`);
       if (x2 - x1 > 34) out.push(`<text x="${x1 + 4}" y="${y + 15}" class="bar">C${s.part + 1}</text>`);
     }
+    // waiting at a buffer: starved (no part) or blocked (no room)
+    for (const w of waitsOf.get(id) ?? []) {
+      const end = w.to ?? c.to;
+      if (!visible(w.from, end)) continue;
+      const x1 = c.x(clip(w.from));
+      const x2 = c.x(clip(end));
+      out.push(
+        `<rect x="${x1}" y="${y + 6}" width="${Math.max(x2 - x1, 0)}" height="10" class="${w.kind}"><title>${esc(name)}, cycle ${w.cycle + 1}: ${w.kind === "starved" ? `starved, no part in ${esc(bufName(w.buffer))}` : `blocked, ${esc(bufName(w.buffer))} full`} for ${dur(end - w.from)}</title></rect>`,
+      );
+    }
     y += rowH;
+  }
+  }
+  // buffer levels
+  if (run.buffers.length) {
+    c.lab.push(`<text x="4" y="${y + 15}" class="section">Buffers</text>`);
+    y += rowH;
+    for (const bf of run.buffers) {
+      const h = 18;
+      c.lab.push(`<text x="${c.labelW - 8}" y="${y + 15}" class="label" text-anchor="end">${esc(bf.name)} (${bf.capacity})</text>`);
+      const yOf = (n: number) => y + 2 + h - (n / bf.capacity) * h;
+      let d = "";
+      bf.levels.forEach(([t, n], i) => {
+        const tEnd = bf.levels[i + 1]?.[0] ?? c.to;
+        if (tEnd < c.from || t > c.to) return;
+        const x1 = c.x(clip(t));
+        const x2 = c.x(clip(tEnd));
+        d += `${d ? "L" : "M"}${x1},${yOf(n)} L${x2},${yOf(n)} `;
+        if (x2 - x1 > 22 && n > 0) out.push(`<text x="${x1 + 3}" y="${yOf(n) - 1}" class="small">${n}</text>`);
+      });
+      out.push(`<line x1="${c.x(c.from)}" y1="${yOf(bf.capacity)}" x2="${c.x(c.to)}" y2="${yOf(bf.capacity)}" class="base"/><path d="${d}" class="level"/>`);
+      y += rowH + 4;
+    }
   }
   c.lab.push(`<text x="4" y="${y + 15}" class="section">Devices</text>`);
   y += 0;
@@ -154,9 +195,13 @@ function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): 
       if (!visible(a.startedAt, a.doneAt)) continue;
       const x1 = c.x(clip(a.startedAt));
       const x2 = c.x(clip(a.doneAt));
+      const by = a.byRung ? "IN when" : `step "${esc(stepName(run, a.step))}"`;
+      const stoppedText = a.stopped ? ` (${a.stopped === "stop" ? "stopped" : "reset"} part-way)` : "";
       out.push(
-        `<rect x="${x1}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5)}" height="16" rx="2" fill="${partColor(a.part)}" opacity="0.85"><title>${esc(b)}.${esc(a.action)}, cycle ${a.part + 1}, step "${esc(stepName(run, a.step))}": ${dur(a.doneAt - a.startedAt)}</title></rect>`,
+        `<rect x="${x1}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5)}" height="16" rx="2" fill="${partColor(a.part)}" opacity="0.85"><title>${esc(b)}.${esc(a.action)}, cycle ${a.part + 1}, ${by}: ${dur(a.doneAt - a.startedAt)}${stoppedText}</title></rect>`,
       );
+      // a stopped action ends with a dark bar and a cross
+      if (a.stopped) out.push(`<rect x="${x2 - 3}" y="${y + 1}" width="3" height="20" class="stopmark"><title>${esc(b)}.${esc(a.action)}${stoppedText}</title></rect><text x="${x2 + 3}" y="${y + 15}" class="stoptext">${a.stopped === "stop" ? "stop" : "reset"}</text>`);
       if (x2 - x1 > 50) out.push(`<text x="${x1 + 4}" y="${y + 15}" class="bar">${esc(a.action)}</text>`);
     }
   }
@@ -313,7 +358,7 @@ function allPartsChart(report: SimulationReport): string {
       : `<span class="bad">The typical case made ${parts.length} of ${n} parts before it stopped.</span>`;
   const prodText = prod.length ? ` Each part took ${sec(Math.min(...prod))} to ${sec(Math.max(...prod))} from loading to complete.` : "";
   return `<p class="muted">${caption}${prodText}
-<span class="legend" style="background:#4E79A7"></span>part out at (time since start) <span class="legend" style="background:#F28E2B"></span>time to produce the part (loaded to complete)</p>
+<span class="legend" style="background:#4E79A7"></span>part out at (time since start) <span class="legend" style="background:#8E6BB0"></span>time to produce the part (loaded to complete)</p>
 <svg width="${left + W + 20}" height="${H + 50}">${out.join("")}</svg>`;
 }
 
@@ -340,6 +385,18 @@ ${row("Time in machine", (m) => sec(r[m].steady?.partTimeMs))}
 ${row("First part out", (m) => sec(r[m].steady?.firstPartMs))}
 ${row(`Time to make ${report.parts} parts`, (m) => sec(r[m].allPartsMs))}
 ${row("Status", status)}</table>`;
+
+  const subSt = r.typ.steady?.subsystems;
+  const subsystemsHtml = subSt
+    ? `<h2>Subsystems</h2><p class="muted">Typical case, steady state. <b>Own cycle</b>: a cycle of the subsystem without waiting at buffers, how fast it could run on its own. The longest per part is the bottleneck (★); the others wait for it.</p>
+<table><tr><th>Subsystem</th><th>Own cycle</th><th>Working</th><th>Starved (no part)</th><th>Blocked (no room)</th></tr>${subSt
+        .map(
+          (x) =>
+            `<tr><td>${x.id === r.typ.steady!.bottleneck ? "★ " : ""}${esc(x.name)}</td><td>${sec(x.ownCycleMs)}</td><td>${Math.round(x.working * 100)}%</td><td>${Math.round(x.starved * 100)}%</td><td>${Math.round(x.blocked * 100)}%</td></tr>`,
+        )
+        .join("")}</table>
+${r.typ.steady!.buffers!.length ? `<h3>Buffers</h3><table><tr><th>Buffer</th><th>Holds</th><th>Average</th><th>Most</th></tr>${r.typ.steady!.buffers!.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.capacity}</td><td>${b.averageLevel.toFixed(1)}</td><td>${b.maxLevel}</td></tr>`).join("")}</table><p class="muted">A buffer that stays full is waiting for the subsystem after it; one that stays empty is waiting for the one before.</p>` : ""}`
+    : "";
 
   const problems: string[] = [];
   for (const f of findings) {
@@ -393,10 +450,10 @@ ${row("Status", status)}</table>`;
       lab: [],
     };
     const what = st
-      ? `Typical case, the whole run (0 to ${sec(to)}). Scroll left / right; the shaded part is two steady-state cycles.`
+      ? `Typical case, the whole run (0 to ${sec(to)}). Scroll left / right; two steady-state cycles are marked under the time axis.`
       : `<span class="bad">Typical case from the start until it stopped (${r.typ.run.status}) at ${sec(to)}.</span>`;
-    charts = `<p class="muted">${what} Each colour is one cycle (C10 = cycle 10). <span class="partkey">▼ ✔</span> a part complete, with the running count; <span class="loadkey">▲</span> a part loaded.
-<span class="swatch wait"></span>step waiting for its condition <span class="swatch held"></span>action held by an interlock. Hover a bar for details.</p>
+    charts = `<p class="muted">${what} Cycles alternate blue and green (C10 = cycle 10). <span class="partkey">▼ ✔</span> a part complete, with the running count; <span class="loadkey">▲</span> a part loaded.
+<span class="swatch wait"></span>step waiting for its condition <span class="swatch held"></span>action held by an interlock${r.typ.run.subsystems.length ? ` <span class="swatch starved"></span>starved (no part in the buffer) <span class="swatch blocked"></span>blocked (buffer full)` : ""}. Hover a bar for details.</p>
 <div class="player"><button id="play">▶ Play from start</button><button id="pause" disabled>⏸ Pause</button>
 <label>Speed <select id="speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option><option value="20">20×</option><option value="50">50×</option></select></label>
 <input id="time" type="range" min="${from}" max="${to}" step="any" value="${from}"><span id="readout">${sec(from)}</span></div>
@@ -436,13 +493,14 @@ table{border-collapse:collapse;font-size:14px}td,th{border:1px solid #ddd;paddin
 svg text{font-size:12px;fill:#333}.label{font-size:12px}.small{font-size:11px}.tick{font-size:10px;fill:#777;text-anchor:middle}.section{font-weight:600;font-size:12px}.bar{fill:#fff;font-size:11px}
 .grid{stroke:#eee}.wave{fill:none;stroke:#1565c0;stroke-width:1.5}.high{fill:#1565c0;fill-opacity:0.15;stroke:none}.base{stroke:#333;stroke-dasharray:3 3}.cursor{stroke:#c62828;stroke-width:1.5}
 .partmark{fill:#2e7d32}.partcount{font-size:10px;fill:#2e7d32;font-weight:600}.partlabel{fill:#2e7d32;font-weight:600}.partbar{stroke:#2e7d32;stroke-width:2}.partkey{color:#2e7d32;font-weight:600}
-.pbar{fill:#4E79A7}.prodbar{fill:#F28E2B}.loadmark{fill:#1565c0}.loadkey{color:#1565c0;font-weight:600}.legend{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 12px;vertical-align:middle}
-.chartwrap{display:flex;align-items:flex-start}.chartwrap svg.labels{flex:none;background:#fff}.scroller{overflow-x:auto;flex:1;min-width:0;border-left:1px solid #ddd}.steady{fill:#fff8e1}.wait{fill:#bbb}.wait.stuck{fill:#ef9a9a}.stucktext{fill:#c62828;font-size:11px}.held{fill:#ef6c00}.swatch{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}.swatch.wait{background:#bbb}.swatch.held{background:#ef6c00}
+.pbar{fill:#4E79A7}.prodbar{fill:#8E6BB0}.loadmark{fill:#1565c0}.loadkey{color:#1565c0;font-weight:600}.legend{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 12px;vertical-align:middle}
+.chartwrap{display:flex;align-items:flex-start}.chartwrap svg.labels{flex:none;background:#fff}.scroller{overflow-x:auto;flex:1;min-width:0;border-left:1px solid #ddd}.steadymark{fill:none;stroke:#888;stroke-width:1}.wait{fill:#bbb}.wait.stuck{fill:#ef9a9a}.stucktext{fill:#c62828;font-size:11px}.held{fill:#ef6c00}.starved{fill:#c5b3e6}.blocked{fill:#f4a6a6}.level{fill:none;stroke:#4E79A7;stroke-width:1.5}.swatch.starved{background:#c5b3e6}.swatch.blocked{background:#f4a6a6}.stopmark{fill:#333}.stoptext{fill:#333;font-size:10px}.swatch{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}.swatch.wait{background:#bbb}.swatch.held{background:#ef6c00}
 .player{display:flex;gap:12px;align-items:center;margin:8px 0;font-size:14px}.player input[type=range]{width:600px}#readout{font-variant-numeric:tabular-nums;min-width:70px}
 </style></head><body>
 <h1>${esc(project.name)}</h1>
 <p class="muted">Simulation report, app v${esc(appVersion)}, ${report.cycles} cycles simulated, ${report.partsPerCycle} part${report.partsPerCycle === 1 ? "" : "s"} per cycle. ${esc(project.description ?? "")}</p>
 <h2>Results</h2>${summary}
+${subsystemsHtml}
 <p class="muted">Cycle time = time between cycles once running steadily. Time in machine = how long a part is in the machine, from its Part loaded step starting to its Part complete step finishing (average over a steady-state cycle).</p>
 <h3>Time to make all parts</h3>${allPartsChart(report)}
 <h2>Problems</h2>${problems.length ? problems.join("\n") : "<p class='ok'>No logic problems, rule breaks or warnings.</p>"}
@@ -475,16 +533,19 @@ svg text{font-size:12px;fill:#333}.label{font-size:12px}.small{font-size:11px}.t
       if(x<s.scrollLeft+20 || x>s.scrollLeft+s.clientWidth-40) s.scrollLeft=Math.max(0,x-s.clientWidth*0.2);
     }
   }
-  slider.addEventListener('input',function(){show(+slider.value,true);});
+  // inside the app: share the time cursor with the Live view
+  function tell(t){ if(window.parent!==window) window.parent.postMessage({atsTime:t},'*'); }
+  window.addEventListener('message',function(e){ if(e.data && typeof e.data.atsSetTime==='number'){ slider.value=e.data.atsSetTime; show(+slider.value,true); } });
+  slider.addEventListener('input',function(){show(+slider.value,true); tell(+slider.value);});
   function tick(now){
     if(!timer) return;
     var t=+slider.value+(now-last)*(+speed.value); last=now;
     if(t>=to){t=to;stop(true);}
     slider.value=t; show(t,true);
-    if(timer) timer=requestAnimationFrame(tick);
+    if(timer) timer=requestAnimationFrame(tick); else tell(t);
   }
   function stop(finished){
-    if(timer) cancelAnimationFrame(timer); timer=null;
+    if(timer) cancelAnimationFrame(timer); timer=null; tell(+slider.value);
     pause.textContent='▶ Resume'; pause.disabled=!!finished;
   }
   function run(){ last=performance.now(); timer=requestAnimationFrame(tick); pause.textContent='⏸ Pause'; pause.disabled=false; }

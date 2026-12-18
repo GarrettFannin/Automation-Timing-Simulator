@@ -55,6 +55,9 @@ io:
   - { id: sw_vacuum,  direction: DI, device: Vacuum switch,  description: Vacuum OK }
 ```
 
+`direction: internal` is a PLC bit with no wiring, such as a timer's `en`, `tt` and `dn`. It shows in the bit
+chart but not in the I/O list.
+
 ### Actions
 
 An action runs **phases** one after another. Each phase lasts for a time parameter (or a fixed number of ms),
@@ -88,6 +91,41 @@ actions:
 | `build.end` | the end of the phase called `build` (also `build.start`) |
 | `{ phase: travel, fraction: clear_point }` | part way through a phase (number or fraction param) |
 | `{ after: 300 }` | a time after the action starts (ms or a time param) |
+
+### Stop, reset and retentive (timer-like blocks)
+
+An action can **stop** or **reset** another action of the same block. These act at once, without waiting for
+the device, and have no phases. A stopped action ends where it is: the step that started it can finish, but its
+`done` moment does not happen.
+
+```yaml
+params:
+  - { id: retentive, kind: bool, default: false, description: "RTO: a stop keeps the time until a reset" }
+drive: { run: start, stop: stop, reset: reset }   # lets a device be driven by "IN when" / "reset when"
+actions:
+  - id: start
+    during: timing
+    endState: done
+    retainWhen: retentive       # bool param: when on, a stop keeps the time run (RTO); off, a stop clears it (TON)
+    phases: [ { id: timing, duration: preset } ]
+  - id: stop
+    stops: start                # stops "start" if it is running
+    endState: idle
+    io: [ { io: dn, value: false, at: start } ]
+  - id: reset
+    resets: start               # stops it if running and clears any kept time
+    endState: idle
+```
+
+What a stop does:
+
+| Device | Stop while running | Stop while not running | Reset |
+|---|---|---|---|
+| TON (`retainWhen` off) | ends the action, clears its time, stop's end state and outputs | stop's end state and outputs (clears DN) | as stop, always |
+| RTO (`retainWhen` on) | ends the action, **keeps** its time; the next start carries on | nothing (DN stays on) | ends it, clears its time, end state and outputs |
+
+Only timed phases can be stopped; an axis move cannot. `drive:` names the run, stop and reset actions that the
+device's "IN when" and "reset when" conditions use (see the file format).
 
 ### Axis blocks
 

@@ -1,0 +1,51 @@
+# Generic timed process: press, glue, weld, cure, inspect... anything that takes a time.
+# Version 2 adds stop and reset (like a PLC timer) and the retentive setting.
+schema: ats-block/2
+type: timed_process
+version: 2
+name: Timed process
+category: Process
+description: Runs for a set time. Can be stopped part-way and reset, like a PLC timer (TON, or RTO when retentive).
+
+states: [idle, running, done]
+initialState: idle
+
+params:
+  - { id: process_time, kind: time, description: How long the process takes }
+  - { id: retentive, kind: bool, default: false, description: "A stop keeps the time already run until a reset (RTO). Off: a stop starts over (TON)" }
+
+io:
+  - { id: run_cmd,  direction: DO, description: Start / run command }
+  - { id: complete, direction: DI, description: Process complete signal }
+
+drive: { run: run, stop: stop, reset: reset }
+
+actions:
+  - id: run
+    during: running
+    endState: done
+    retainWhen: retentive
+    phases:
+      - { id: process, duration: process_time }
+    io:
+      - { io: complete, value: false, at: start }
+      - { io: run_cmd,  value: true,  at: start }
+      - { io: run_cmd,  value: false, at: end }
+      - { io: complete, value: true,  at: end }
+  - id: stop
+    description: Stop part-way. The step that started it finishes; complete stays off.
+    stops: run
+    endState: idle
+    io:
+      - { io: run_cmd, value: false, at: start }
+  - id: reset
+    description: Clear the time kept by a stop (retentive) and the complete signal.
+    resets: run
+    endState: idle
+    io:
+      - { io: run_cmd,  value: false, at: start }
+      - { io: complete, value: false, at: start }
+
+migrateFrom:
+  version: 1
+  notes: Same run action and timing. Adds stop, reset and retentive (off = the same behaviour as version 1). After run the state is now "done" instead of "idle".

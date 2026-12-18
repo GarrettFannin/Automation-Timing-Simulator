@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { newProject, placeBlock, projectToYaml, renameEverywhere } from "../src/edit/model.js";
+import { cleanId, newProject, placeBlock, projectToYaml, renameEverywhere } from "../src/edit/model.js";
 import { extractTemplate, insertTemplate, TemplateFile } from "../src/edit/templates.js";
 import { simulateAllModes } from "../src/engine/results.js";
 import { ProjectFile } from "../src/schema/project.js";
@@ -110,5 +110,16 @@ describe("starter templates", () => {
       const { project } = insertTemplate(sample("tackup-swing-arms"), t);
       expect(errors(project)).toEqual([]);
     }
+  });
+});
+
+describe("ids typed in the editor", () => {
+  it("are cleaned up into valid ids instead of being refused", () => {
+    expect(cleanId("Move home", "step")).toBe("move_home");
+    expect(cleanId("Move-Home 2", "step")).toBe("move_home_2");
+    expect(cleanId("2nd move", "step")).toBe("s_2nd_move");
+    expect(cleanId("Clamp-Left cyl", "block")).toBe("Clamp_Left_cyl");
+    expect(cleanId("  Arms clear! ", "signal")).toBe("Arms_clear");
+    expect(cleanId("###", "block")).toBe("");
   });
 });

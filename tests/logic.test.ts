@@ -49,6 +49,26 @@ describe("sample machines", () => {
 });
 
 describe("constructed problems", () => {
+  it("a rule with \"any of\" branches needs protection on each branch", () => {
+    // C must not extend while D is extended OR while E is extended. C's interlock only checks D.
+    const f = check(`blocks:
+${cyl("C", ", interlocks: [ { action: extend, requires: { block: D, is: retracted } } ]")}
+${cyl("D")}
+${cyl("E")}
+rules:
+  - name: C clash
+    never: { any: [ { all: [ { block: C, is: extended }, { block: D, is: extended } ] }, { all: [ { block: C, is: extended }, { block: E, is: extended } ] } ] }
+steps:
+  - { id: a, actions: [C.extend, D.extend, E.extend] }
+  - { id: b, actions: [C.retract, D.retract, E.retract] }
+`).filter((x) => x.kind === "unprotected-rule");
+    const c = f.find((x) => x.title.includes("C.extend"))!;
+    expect(c).toBeDefined();
+    expect(c.lines[0]).toContain("2 ways to become true");
+    expect(c.lines).toContain("• E");
+    expect(c.lines).not.toContain("• D");
+  });
+
   it("steps that wait for each other in a loop", () => {
     const f = check(`blocks:
 ${cyl("C")}

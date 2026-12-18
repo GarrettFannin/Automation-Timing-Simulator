@@ -34,6 +34,27 @@ export interface SteadyState {
   waits: { step: string; name: string; waitMs: number; waitedFor: string[] }[];
   /** Actions held by interlocks in steady state, longest first. */
   holds: { block: string; action: string; step: string; heldMs: number; heldBy: string }[];
+  /** Machines with subsystems: each subsystem's own cycle time and how it spent the steady-state window. */
+  subsystems?: SubsystemSteady[];
+  /** The subsystem with the longest own time per part (it sets the pace). */
+  bottleneck?: string;
+  buffers?: { id: string; name: string; capacity: number; averageLevel: number; maxLevel: number }[];
+}
+
+export interface SubsystemSteady {
+  id: string;
+  name: string;
+  /**
+   * Its own cycle time without waiting at buffers (median over its cycles), ms: how fast it could run on its own.
+   * The subsystem with the longest time per part is the bottleneck.
+   */
+  ownCycleMs: number;
+  /** ownCycleMs per part it handles. */
+  ownPerPartMs: number;
+  /** Shares of the window (0-1): waiting for a part (starved), waiting for room (blocked), the rest (working). */
+  starved: number;
+  blocked: number;
+  working: number;
 }
 
 export interface ModeResult {
@@ -58,7 +79,15 @@ export interface SimulationReport {
 const EPS = 1e-6;
 
 export function steadyState(run: SimRun, partsPerCycle = 1): SteadyState | undefined {
-  const done = run.cycleDone.filter((t): t is number => t !== undefined);
+  let done = run.cycleDone.filter((t): t is number => t !== undefined);
+  if (run.subsystems.length) {
+    // Subsystems before the last one run out of work first (they have made all their parts). Measure while every
+    // subsystem is still running: up to the last cycle start of the subsystem that stops first.
+    const lastStarts = run.subsystems.map((s) => Math.max(...s.cycleStart.filter((t): t is number => t !== undefined)));
+    const limit = Math.min(...lastStarts);
+    const inside = done.filter((t) => t <= limit + EPS);
+    if (inside.length >= 2) done = inside;
+  }
   const n = done.length;
   if (n < 2) return undefined;
 
@@ -104,14 +133,17 @@ export function steadyState(run: SimRun, partsPerCycle = 1): SteadyState | undef
     .sort((a, b) => b.busy - a.busy);
 
   const lastPart = endIndex;
-  const steadySteps = run.steps.filter((s) => s.part === lastPart);
+  const multi = run.subsystems.length > 0;
+  // with subsystems, cycle numbers differ between subsystems: use what happened in the window
+  const inWindow = (t: number | undefined) => t !== undefined && t >= from - EPS && t < to - EPS;
+  const steadySteps = multi ? run.steps.filter((s) => inWindow(s.startedAt)) : run.steps.filter((s) => s.part === lastPart);
   const waits = steadySteps
     .filter((s) => s.waitMs > EPS)
     .map((s: StepRecord) => ({ step: s.step, name: s.name, waitMs: s.waitMs, waitedFor: s.waitedFor }))
     .sort((a, b) => b.waitMs - a.waitMs);
 
   const holds = run.actions
-    .filter((a) => a.part === lastPart && a.heldMs > EPS)
+    .filter((a) => (multi ? inWindow(a.startedAt) : a.part === lastPart) && a.heldMs > EPS)
     .map((a) => ({ block: a.block, action: a.action, step: a.step, heldMs: a.heldMs, heldBy: a.heldBy ?? "" }))
     .sort((a, b) => b.heldMs - a.heldMs);
 
@@ -123,7 +155,45 @@ export function steadyState(run: SimRun, partsPerCycle = 1): SteadyState | undef
     : lastStart !== undefined
       ? done[endIndex]! - lastStart
       : NaN;
+  // ---- subsystems and buffers
+  let subsystems: SubsystemSteady[] | undefined;
+  let bottleneck: string | undefined;
+  let buffers: SteadyState["buffers"];
+  if (multi && windowMs > 0) {
+    const overlap = (a: number, b: number | undefined) => Math.max(0, Math.min(b ?? run.endTime, to) - Math.max(a, from));
+    subsystems = run.subsystems.map((sub) => {
+      const starts = sub.cycleStart.filter((t): t is number => t !== undefined);
+      // each cycle's length less the time it waited at buffers inside it
+      const own: number[] = [];
+      for (let k = 0; k + 1 < starts.length; k++) {
+        const a = starts[k]!;
+        const b = starts[k + 1]!;
+        const waited = sub.waits.reduce((m, w) => m + Math.max(0, Math.min(w.to ?? run.endTime, b) - Math.max(w.from, a)), 0);
+        own.push(b - a - waited);
+      }
+      own.sort((x, y) => x - y);
+      const ownCycle = own.length ? own[Math.floor(own.length / 2)]! : NaN;
+      const starved = sub.waits.filter((w) => w.kind === "starved").reduce((n, w) => n + overlap(w.from, w.to), 0) / windowMs;
+      const blocked = sub.waits.filter((w) => w.kind === "blocked").reduce((n, w) => n + overlap(w.from, w.to), 0) / windowMs;
+      const ownPerPart = ownCycle / Math.max(1, sub.partsPerCycle);
+      return { id: sub.id, name: sub.name, ownCycleMs: ownCycle, ownPerPartMs: ownPerPart, starved, blocked, working: Math.max(0, 1 - starved - blocked) };
+    });
+    bottleneck = [...subsystems].filter((x) => !Number.isNaN(x.ownPerPartMs)).sort((a, b) => b.ownPerPartMs - a.ownPerPartMs)[0]?.id;
+    buffers = run.buffers.map((bf) => {
+      let area = 0;
+      let max = 0;
+      bf.levels.forEach(([t, n], i) => {
+        const tEnd = bf.levels[i + 1]?.[0] ?? run.endTime;
+        const o = Math.max(0, Math.min(tEnd, to) - Math.max(t, from));
+        area += o * n;
+        if (o > 0 || (t >= from && t < to)) max = Math.max(max, n);
+      });
+      return { id: bf.id, name: bf.name, capacity: bf.capacity, averageLevel: area / windowMs, maxLevel: max };
+    });
+  }
+
   return {
+    ...(subsystems ? { subsystems, bottleneck, buffers } : {}),
     cycleMs,
     settled,
     period,

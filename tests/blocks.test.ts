@@ -8,10 +8,13 @@ describe("installed block library", () => {
     expect(library.issues).toEqual([]);
     expect([...library.blocks.keys()].sort()).toEqual([
       "manual_operation@1",
+      "manual_operation@2",
       "pneumatic_cylinder@1",
       "servo_axis@1",
       "shuttle_transfer@1",
       "timed_process@1",
+      "timed_process@2",
+      "timer@1",
       "two_hand_start@1",
     ]);
   });

@@ -62,6 +62,20 @@ export function validateBlockDefinition(def: BlockDefinition, where: string): Is
     if (moves > 1) err(aw, "only one move phase per action");
     if (moves > 0 && !action.needsTarget) err(aw, "an action with a move phase must set needsTarget: true");
     if (moves === 0 && action.needsTarget) err(aw, "needsTarget is only for actions with a move phase");
+    const immediate = action.stops ?? action.resets;
+    if (action.stops && action.resets) err(aw, "an action either stops or resets another action, not both");
+    if (!immediate && action.phases.length === 0) err(`${aw} > phases`, "needs at least one phase (only a stop or reset action has none)");
+    if (immediate) {
+      if (action.phases.length) err(`${aw} > phases`, "a stop or reset action acts at once and has no phases");
+      const target = def.actions.find((x) => x.id === immediate);
+      if (!target) err(aw, `"${immediate}" is not an action of this block`);
+      else if (target.phases.some((ph) => "move" in ph)) err(aw, `"${immediate}" moves an axis; stopping or resetting a move is not supported`);
+      else if (target.stops || target.resets) err(aw, `"${immediate}" is itself a stop or reset action`);
+    }
+    if (action.retainWhen) {
+      checkParam(`${aw} > retainWhen`, action.retainWhen, "bool");
+      if (action.phases.some((ph) => "move" in ph)) err(`${aw} > retainWhen`, "a move cannot keep its elapsed time");
+    }
 
     const checkAt = (w: string, at: At) => {
       if (typeof at === "string") {
@@ -81,6 +95,18 @@ export function validateBlockDefinition(def: BlockDefinition, where: string): Is
       checkAt(`${aw} > io[${i}]`, s.at);
     });
   });
+
+  if (def.drive) {
+    const has = (id: string | undefined, what: string, check: (x: (typeof def.actions)[number]) => boolean) => {
+      if (id === undefined) return;
+      const x = def.actions.find((y) => y.id === id);
+      if (!x) err(`drive > ${what}`, `"${id}" is not an action of this block`);
+      else if (!check(x)) err(`drive > ${what}`, `"${id}" is not a ${what} action for drive.run`);
+    };
+    has(def.drive.run, "run", (x) => !x.stops && !x.resets && !x.needsTarget);
+    has(def.drive.stop, "stop", (x) => x.stops === def.drive!.run);
+    has(def.drive.reset, "reset", (x) => x.resets === def.drive!.run);
+  }
 
   if (def.migrateFrom && def.migrateFrom.version >= def.version) {
     err("migrateFrom.version", `must be lower than this block's version (${def.version})`);

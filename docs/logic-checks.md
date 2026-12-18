@@ -18,10 +18,19 @@ happen to run fine with today's numbers, and they explain each one as a chain of
 | **Step can never start**: it needs a device state no remaining step produces | error | When its turn comes, D is retracted, and no step that can still run makes that true |
 | **Action held forever**: an interlock that can never be satisfied at that point | error | C.extend in "a" is held by "C needs D out" until D is extended |
 | **Step can never complete / signal can never be on** | error / warning | no step ever makes that true |
-| **Rule not protected by an interlock** | warning | SwingArmL.extend can help make the rule true, and nothing on SwingArmL checks Carriage3 before it runs |
+| **Rule not protected by an interlock** | warning | SwingArmL.extend can help make the rule true, and nothing on SwingArmL checks Carriage3 before it runs. A rule with "any of" is checked branch by branch: each way it can become true needs its own interlock |
 | **Action may be commanded from the wrong state** (would fault) | warning | For the first part, C is extending; extend is allowed from: retracted, retracting |
 | **Block not used by any step** | warning | |
 | **Cycles overlap on a shared device**: the next cycle's first step can start while this cycle still has steps to run on the same device | warning | The next cycle's "Move to 3000" can start while this cycle's "Step 2", "Step 4" may still have to run. They and "Move to 3000" both use ServoAxis |
+
+**Subsystems**: each subsystem is checked as a sequence of its own (titled with its name). Devices of other
+subsystems and their steps change by themselves, so conditions about them are left to the simulation. The machine
+as a whole is checked for rules, unused devices and **buffer loops**: subsystems that take parts from each other
+in a loop where no buffer starts with parts can never start (for pallets or carriers going round, give a buffer its
+starting parts).
+
+Devices driven by "IN when" / "reset when" change by themselves, so these checks skip conditions about them;
+the simulation still runs them exactly.
 
 ## How it works
 

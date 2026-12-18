@@ -16,9 +16,11 @@ import type { MenuCommand } from "../shared/api.js";
 import { StepChart, stepPos } from "./StepChart.js";
 import { DeviceDiagram, blockPos } from "./DeviceDiagram.js";
 import { Inspector } from "./Inspector.js";
-import { useStore } from "./store.js";
+import { MACHINE, useStore } from "./store.js";
+import { MachineChart, bufPos, subPos } from "./MachineChart.js";
+import { LiveView } from "./LiveView.js";
 
-type Tab = "steps" | "devices" | "results";
+type Tab = "steps" | "devices" | "results" | "live";
 
 interface ModalSpec {
   title: string;
@@ -40,13 +42,22 @@ const fileStem = (name: string) => name.replace(/[^A-Za-z0-9 _.-]/g, "").trim().
 
 export function App() {
   const store = useStore();
-  const { env, project, update, select, notify, load, markSaved, path, dirty } = store;
+  const { env, project, update, select, notify, load, markSaved, path, dirty, scope, setScope } = store;
   const [tab, setTab] = useState<Tab>("steps");
   const [modal, setModal] = useState<ModalSpec | undefined>();
   const [selectedSteps, setSelectedSteps] = useState<string[]>([]);
   const [run, setRun] = useState<RunResult | undefined>();
   const [running, setRunning] = useState(false);
   const [problemsOpen, setProblemsOpen] = useState(true);
+  // one time cursor for the Live view and the report's timing charts
+  const [liveTime, setLiveTime] = useState(0);
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (e.data && typeof e.data.atsTime === "number") setLiveTime(e.data.atsTime);
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, []);
 
   const ask = useCallback(
     (spec: Omit<ModalSpec, "resolve">) =>
@@ -185,11 +196,59 @@ export function App() {
   };
 
   const addStep = () => {
-    const bottom = project.steps.reduce((m, s, i) => Math.max(m, stepPos(s, i).y + 130), 30);
-    const s = newStep(project, { x: 40, y: bottom });
+    // with subsystems, the step goes into the subsystem shown (or selected, or the first)
+    const target = !project.subsystems.length
+      ? undefined
+      : scope && scope !== MACHINE
+        ? scope
+        : store.selection.kind === "subsystem"
+          ? store.selection.id
+          : project.subsystems[0]!.id;
+    const peers = target ? project.steps.filter((x) => x.subsystem === target) : project.steps;
+    const bottom = peers.reduce((m, s, i) => Math.max(m, stepPos(s, i).y + 130), 30);
+    const s = { ...newStep(project, { x: 40, y: bottom }), ...(target ? { subsystem: target } : {}) };
     update((p) => void p.steps.push(s));
+    if (target) setScope(target);
     setTab("steps");
     select({ kind: "step", id: s.id });
+  };
+
+  // ------------------------------------------------------------ subsystems and buffers
+  const addSubsystem = () => {
+    const taken = project.subsystems.map((x) => x.id);
+    const id = uniqueId("Station", taken.length ? taken : ["Station"]);
+    const n = project.subsystems.length + (project.subsystems.length ? 1 : 2);
+    const step = { ...newStep(project, { x: 40, y: 30 }), subsystem: id, partLoaded: undefined };
+    update((p) => {
+      if (!p.subsystems.length) {
+        // the steps so far become the first subsystem
+        p.subsystems.push({ id: "Main", name: "Main", layout: subPos(0) });
+        for (const st of p.steps) st.subsystem = "Main";
+        if (p.simulation.cycleCompleteStep) {
+          p.subsystems[0]!.cycleCompleteStep = p.simulation.cycleCompleteStep;
+          delete p.simulation.cycleCompleteStep;
+        }
+      }
+      p.subsystems.push({ id, name: `Station ${n}`, layout: subPos(p.subsystems.length) });
+      p.steps.push({ id: step.id, name: step.name, actions: [], layout: step.layout, subsystem: id });
+    });
+    setTab("steps");
+    setScope(MACHINE);
+    select({ kind: "subsystem", id });
+    notify(
+      project.subsystems.length
+        ? `Added subsystem "Station ${n}" with one step. Double-click it to open its steps.`
+        : `The steps so far are now subsystem "Main". Added "Station ${n}", which runs at the same time. Hand parts over with a buffer.`,
+    );
+  };
+
+  const addBuffer = () => {
+    const id = uniqueId("Buffer", project.buffers.map((b) => b.id));
+    update((p) => void p.buffers.push({ id, name: id.replace("_", " "), capacity: 2, initial: 0, layout: bufPos(p.buffers.length) }));
+    setTab("steps");
+    setScope(MACHINE);
+    select({ kind: "buffer", id });
+    notify(`Added ${id}. In a step, set "Puts part into" on the subsystem before it and "Takes part from" on the one after.`);
   };
 
   const addSignal = () => {
@@ -251,6 +310,13 @@ export function App() {
     const bottom = project.steps.reduce((m, s, i) => Math.max(m, stepPos(s, i).y + 130), 0);
     const top = Math.min(...tpl.steps.map((s, i) => stepPos(s, i).y));
     const result = insertTemplate(project, tpl, { x: 0, y: bottom - top });
+    // with subsystems, the new steps go into the subsystem shown (or the first)
+    const target = project.subsystems.length ? (scope && scope !== MACHINE ? scope : project.subsystems[0]!.id) : undefined;
+    if (target) {
+      const before = new Set(project.steps.map((x) => x.id));
+      for (const st of result.project.steps) if (!before.has(st.id)) st.subsystem = target;
+      setScope(target);
+    }
     update(() => result.project);
     notify(result.renamed.length ? `Inserted ${tpl.name}. Renamed to avoid clashes: ${result.renamed.join(", ")}` : `Inserted ${tpl.name}.`);
   };
@@ -271,6 +337,7 @@ export function App() {
         const analysis = analyze(snapshot, env.library, { samples: 200 });
         const html = renderHtml(snapshot, env.library, report, findings, analysis, env.appVersion);
         setRun({ html, forProject: snapshot, report, findings });
+        setLiveTime(0);
       } catch (e) {
         notify(`Simulation failed: ${(e as Error).message}`, "error");
       } finally {
@@ -327,7 +394,10 @@ export function App() {
   const stale = run && run.forProject !== project;
   const categories = useMemo(() => {
     const m = new Map<string, BlockDefinition[]>();
-    for (const d of env.library.blocks.values()) m.set(d.category, [...(m.get(d.category) ?? []), d]);
+    // only the newest version of each block is offered; machines keep the version they were built with
+    const newest = new Map<string, BlockDefinition>();
+    for (const d of env.library.blocks.values()) if ((newest.get(d.type)?.version ?? 0) < d.version) newest.set(d.type, d);
+    for (const d of newest.values()) m.set(d.category, [...(m.get(d.category) ?? []), d]);
     return [...m.entries()];
   }, [env.library]);
 
@@ -390,23 +460,70 @@ export function App() {
 
       <main className="center">
         <nav className="tabs">
-          {(["steps", "devices", "results"] as Tab[]).map((t) => (
+          {(["steps", "devices", "results", "live"] as Tab[]).map((t) => (
             <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)} data-testid={`tab-${t}`}>
-              {t === "steps" ? "Step chart" : t === "devices" ? "Devices & interlocks" : `Results${stale ? " (out of date)" : ""}`}
+              {t === "steps" ? "Step chart" : t === "devices" ? "Devices & interlocks" : t === "live" ? "▶ Live" : `Results${stale ? " (out of date)" : ""}`}
             </button>
           ))}
         </nav>
         <div className="canvas">
-          {tab === "steps" && (
-            <ReactFlowProvider key={`s${store.docId}`}>
-              <StepChart onSelectionIds={setSelectedSteps} />
+          {(tab === "steps" || tab === "devices") && (
+            <div className="scopebar" data-testid="scopebar">
+              {project.subsystems.length ? (
+                <>
+                  <button className={scope === MACHINE ? "on" : ""} onClick={() => setScope(MACHINE)} data-testid="scope-machine">
+                    ⊞ Machine
+                  </button>
+                  {project.subsystems.map((x) => (
+                    <button key={x.id} className={scope === x.id ? "on" : ""} onClick={() => setScope(x.id)} data-testid={`scope-${x.id}`}>
+                      {x.name ?? x.id}
+                    </button>
+                  ))}
+                  <span className="grow" />
+                  <button onClick={addSubsystem} data-testid="add-subsystem">
+                    + Subsystem
+                  </button>
+                  <button onClick={addBuffer} data-testid="add-buffer">
+                    + Buffer
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="muted small">One sequence of steps.</span>
+                  <span className="grow" />
+                  <button onClick={addSubsystem} data-testid="add-subsystem" title="Split the machine into subsystems that run at the same time (stations, cells), handing parts over through buffers">
+                    + Subsystem
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          {tab === "steps" && scope === MACHINE && (
+            <ReactFlowProvider key={`m${store.docId}`}>
+              <MachineChart />
             </ReactFlowProvider>
           )}
+          {tab === "steps" && scope !== MACHINE && (project.steps.some((x) => !scope || x.subsystem === scope) ? (
+            <ReactFlowProvider key={`s${store.docId}:${scope}`}>
+              <StepChart onSelectionIds={setSelectedSteps} />
+            </ReactFlowProvider>
+          ) : (
+            <div className="banner">This subsystem has no steps yet. Press + Step.</div>
+          ))}
           {tab === "devices" && (
-            <ReactFlowProvider key={`d${store.docId}`}>
+            <ReactFlowProvider key={`d${store.docId}:${scope}`}>
               <DeviceDiagram />
             </ReactFlowProvider>
           )}
+          {tab === "live" &&
+            (run && !running ? (
+              <>
+                {stale && <div className="banner warn">The machine has changed since this run. Press Run again to see it live.</div>}
+                <LiveView key={run.html.length + run.forProject.name} project={run.forProject} report={run.report} time={liveTime} setTime={setLiveTime} />
+              </>
+            ) : (
+              <div className="banner">{running ? "Simulating…" : "Press Run (F5), then watch the machine here: active steps, devices moving, buffers filling."}</div>
+            ))}
           {tab === "results" && (
             <div className="results">
               {running && <div className="banner">Simulating min, typical and max, then the speed-up and spread analysis…</div>}
@@ -418,7 +535,13 @@ export function App() {
                     <span className="grow" />
                     <button onClick={() => env.api.saveReport(run.html, fileStem(run.forProject.name))}>Save report as web page…</button>
                   </div>
-                  <iframe title="report" srcDoc={run.html} sandbox="allow-scripts" data-testid="report" />
+                  <iframe
+                    title="report"
+                    srcDoc={run.html}
+                    sandbox="allow-scripts"
+                    data-testid="report"
+                    onLoad={(e) => liveTime > 0 && e.currentTarget.contentWindow?.postMessage({ atsSetTime: liveTime }, "*")}
+                  />
                 </>
               )}
             </div>

@@ -78,7 +78,29 @@ blocks:
     type: pneumatic_cylinder@1
     initialState: retracted  # optional; default is the block's own initial state
     params: { ... }
+
+  - id: DwellTimer
+    type: timer@1
+    params: { preset: 2000, retentive: false }   # retentive false = TON, true = RTO
+    inWhen: { step: weld, is: running }          # optional: driven like a ladder rung
+    resetWhen: { step: unload, is: started }     # optional
 ```
+
+### Timers and rung-style drive
+
+The **Timer** block (`timer@1`) has states `idle`, `timing` and `done`, PLC bits `en`, `tt` and `dn`, and
+actions `start`, `stop` and `reset`. The timed process (`timed_process@2`) and manual operation
+(`manual_operation@2`) have the same stop, reset and retentive setting. Two ways to drive them:
+
+- **From steps**, like set and reset coils: a step does `DwellTimer.start`; another step (or a later action in
+  the same step, with its own start condition) does `DwellTimer.stop` or `DwellTimer.reset`. Wait for done with
+  `{ block: DwellTimer, is: done }` or `{ after: DwellTimer.start.done }`.
+- **Like a rung**: `inWhen` on the device. While it is true the device runs; when it turns false it is stopped.
+  `resetWhen` resets it whenever it becomes true. Conditions about steps refer to the newest cycle that has
+  started. Use one way or the other for the run action; the check warns when a device has both.
+
+A stop never makes the step hang: the step that started the stopped action finishes. Its `done` does not happen,
+so anything waiting for DN keeps waiting (the STUCK report says which device was stopped).
 
 ## Signals, interlocks and rules
 
@@ -210,6 +232,42 @@ If the block has an interlock on the action, the action is also held until the i
 
 Left out: the step is complete when all its actions are done. Or give a condition, e.g. the step is complete
 as soon as a moment has happened, while its actions carry on.
+
+Careful with a device state that is already true when the step starts (`{ block: Load, is: idle }` before Load
+has started): the step then completes at once. The run reports this as a warning; use a moment such as
+`{ after: Load.perform.done }` or leave `completesWhen` out.
+
+## Subsystems and buffers
+
+A machine can be split into **subsystems** (stations, cells, robots) that run **at the same time**, each with its
+own steps and its own cycles. Parts move between them through **buffers**. Without `subsystems:` a machine is one
+sequence, as before.
+
+```yaml
+subsystems:
+  - { id: Load, name: Load station }
+  - { id: Weld, name: Weld cell, nextCycleStarts: afterCycle, cycleCompleteStep: release }   # both optional
+buffers:
+  - { id: BufA, name: Buffer A, capacity: 3 }            # initial: parts in it at the start (default 0)
+steps:
+  - { id: push_in, subsystem: Load, putsInto: BufA, actions: [Pusher.extend] }
+  - { id: take_part, subsystem: Weld, takesFrom: BufA, actions: [WeldClamp.extend] }
+```
+
+- **Every step names its subsystem.** "The step above" and Start / Repeat work within the subsystem. Each
+  subsystem's first step and cycle-complete step are its own; `nextCycleStarts` defaults to the machine's.
+- **`takesFrom`**: the step waits until the buffer holds the part, and takes it as the step starts (*starved*
+  while it waits). **`putsInto`**: the step waits until the buffer has room, and the part goes in when the step is
+  done (*blocked* while it waits). Several parts at once: `{ buffer: BufA, count: 2 }`.
+- **Devices belong to one subsystem**: the one whose steps command it (or `subsystem:` on the device). A step of
+  another subsystem may not command it, but any condition may read it. That is how subsystems hand-shake: a
+  condition on another subsystem's device, step or a signal. Conditions about another subsystem's steps refer to
+  that subsystem's newest cycle ("previous cycle": the one before it).
+- **Parts and run length**: Part loaded / Part complete are marked on steps as before. The machine's cycle is the
+  cycle of the subsystem with the Part complete step. Each subsystem runs enough cycles for the parts asked for.
+- Results add, per subsystem, its own cycle time without waiting at buffers (the longest per part is the
+  bottleneck) and its share of time working, starved and blocked; and per buffer its average and highest level.
+- One file holds all subsystems.
 
 ## Editor layout (optional)
 

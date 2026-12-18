@@ -2,6 +2,70 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.14.00
+
+- **▶ Live tab**: the last run replayed (play, pause, speed, slider), generated from the machine.
+  - **Machine level** (with subsystems): subsystem tiles (running / starved / blocked / waiting, current step and
+    cycle), buffers filling, parts in / out, bottleneck, a states strip of the whole run (click to jump).
+  - **Subsystem level**: active steps with their cycle, and a card per device chosen by block type: axis track with
+    actual and commanded position, cylinder stroke, timer EN / TT / DN with elapsed time, generic state card. I/O
+    bits, interlock holds and broken rules shown as they happen.
+  - **Test bench**: one subsystem on its own, with parts supplied and taken away as chosen and its tests on other
+    subsystems forced ON / OFF. Shows its cycle, starved / blocked share, or why it got stuck.
+- The Live view and the report's timing charts share one time cursor.
+- The engine records each axis move's motion profile, so positions animate exactly.
+- No change to files or results.
+
+## 00.13.00
+
+- **Subsystems** that run at the same time, each with its own steps, Start / Repeat and cycles (in one file).
+  Step chart: a bar to switch between the **Machine** overview and each subsystem's steps; **+ Subsystem** turns
+  the steps so far into the first subsystem.
+- **Buffers** and **part handoff**: a step can take a part from a buffer (waits while it is empty: starved) or
+  put one into a buffer (waits while it is full: blocked). Buffers have a capacity and starting parts.
+- **Machine overview**: subsystems, buffers, the parts flowing between them, and which subsystem reads which
+  (handshakes). Double-click a subsystem to open its steps.
+- Devices belong to one subsystem (the one whose steps command it); the device diagram shows a subsystem's own
+  devices and, faded, the devices of others that its interlocks read.
+- Results: per subsystem its own cycle time without waiting (★ bottleneck) and its working / starved / blocked
+  share; per buffer its average and highest level. Timing chart: steps grouped by subsystem, starved and blocked
+  bars, buffer level lines.
+- Checks: each subsystem checked as its own sequence; a device commanded by two subsystems; buffers nobody fills
+  or empties; a loop of buffers that start empty (deadlock between subsystems).
+- New sample: weld-line (load station, weld cell, unload, two buffers).
+- File format: `subsystems`, `buffers`, step `subsystem` / `takesFrom` / `putsInto`, device `subsystem`.
+  Files using them do not open in 00.12.
+
+## 00.12.00
+
+- **Timer block** (Process): PLC timer with preset (min / typ / max), TON or RTO, states idle / timing / done and
+  bits EN / TT / DN in the bit chart. Actions start, stop and reset.
+- **Stop and reset** on the timed process and manual operation (new block versions `timed_process@2` and
+  `manual_operation@2`; machines using version 1 are unchanged). A stop ends the action part-way: its step
+  finishes, its done does not come on. RTO keeps the elapsed time until a reset.
+- **Drive like a rung**: "IN when" and "reset when" conditions on a timer, timed process or manual operation.
+- Timing chart: stopped actions end with a "stop" / "reset" mark.
+- New run warning: a step whose "Complete when" is already true when it starts. Hint under "Complete when".
+- STUCK report: notes a timer (or process) that was stopped before its done came on.
+- Logic check fix: a rule with "any of" is checked branch by branch for missing interlocks.
+- The palette offers only the newest version of each block.
+- File format: devices may have `inWhen` and `resetWhen`. Files using them do not open in 00.11.
+
+## 00.11.02
+
+- Report colours: cycles alternate blue and green only; orange is kept for interlock holds and red for problems.
+  The production-time bars in "Time to make all parts" are purple.
+- The steady-state cycles are marked with a bracket under the time axis instead of a shaded background.
+- Report appearance only: no change to files or results.
+
+## 00.11.01
+
+- Fix: changing an id in the editor. Ids the file format does not allow (capitals or spaces in a step id, spaces or
+  dashes in a device id) used to be refused with only a short message in the status bar, while the box kept showing
+  what was typed. The id box now turns what you type into a valid id ("Move home" becomes `move_home`), shows
+  "will be saved as …" while you type, and shows a clash with an existing name right under the box.
+- Editor only: no change to files or results.
+
 ## 00.11.00
 
 - **Part loaded** step attribute (tick it, with a count): where a workpiece first enters the machine, when the

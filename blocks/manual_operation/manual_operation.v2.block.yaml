@@ -1,0 +1,37 @@
+# Manual operation: anything a person does by hand that takes time.
+# Version 2 adds stop and reset (like a PLC timer) and the retentive setting.
+schema: ats-block/2
+type: manual_operation
+version: 2
+name: Manual operation
+category: Operator
+description: A person does a task that takes a set time (min / typ / max). Can be stopped part-way and reset, like a PLC timer.
+
+states: [idle, working, done]
+initialState: idle
+
+params:
+  - { id: operation_time, kind: time, description: How long the person takes }
+  - { id: retentive, kind: bool, default: false, description: "A stop keeps the time already worked until a reset (RTO). Off: a stop starts over (TON)" }
+
+drive: { run: perform, stop: stop, reset: reset }
+
+actions:
+  - id: perform
+    during: working
+    endState: done
+    retainWhen: retentive
+    phases:
+      - { id: task, duration: operation_time }
+  - id: stop
+    description: Stop part-way. The step that started it finishes; the done moment does not happen.
+    stops: perform
+    endState: idle
+  - id: reset
+    description: Clear the time kept by a stop (retentive).
+    resets: perform
+    endState: idle
+
+migrateFrom:
+  version: 1
+  notes: Same perform action and timing. Adds stop, reset and retentive (off = the same behaviour as version 1). After perform the state is now "done" instead of "idle".

@@ -18,9 +18,10 @@ import type { BlockDefinition } from "../../src/schema/block.js";
 import { andWith, leaves } from "./conditionOps.js";
 import { interlockShort } from "./interlockText.js";
 import { rangeText } from "./fields.js";
-import { useStore } from "./store.js";
+import { MACHINE, useStore } from "./store.js";
+import { deviceOwners } from "../../src/engine/cycle.js";
 
-type BlockData = { block: BlockInstance; def?: BlockDefinition };
+type BlockData = { block: BlockInstance; def?: BlockDefinition; foreign?: string };
 type SignalData = { name: string; text: string };
 type RuleData = { name: string; text: string };
 type DNode = Node<BlockData, "block"> | Node<SignalData, "signal"> | Node<RuleData, "rule">;
@@ -28,10 +29,11 @@ type DNode = Node<BlockData, "block"> | Node<SignalData, "signal"> | Node<RuleDa
 export const blockPos = (b: BlockInstance, i: number) => b.layout ?? { x: 40 + (i % 2) * 320, y: 40 + Math.floor(i / 2) * 230 };
 
 function BlockBox({ data, selected }: NodeProps<Node<BlockData, "block">>) {
-  const { block, def } = data;
+  const { block, def, foreign } = data;
   const firstParams = (def?.params ?? []).filter((p) => p.kind !== "bool").slice(0, 3);
   return (
-    <div className={`node block cat-${def?.category ?? "Other"} ${selected ? "sel" : ""}`} data-testid={`block-${block.id}`}>
+    <div className={`node block cat-${def?.category ?? "Other"} ${selected ? "sel" : ""} ${foreign ? "foreign" : ""}`} data-testid={`block-${block.id}`}>
+      {foreign && <div className="foreign-banner">belongs to {foreign} (read only here)</div>}
       <Handle type="target" position={Position.Left} />
       <div className="node-head">
         <b>{block.id}</b>
@@ -98,16 +100,35 @@ function sources(c: Condition): { id: string; kind: "block" | "signal"; text: st
 }
 
 export function DeviceDiagram() {
-  const { project, update, select, selection, notify, def } = useStore();
-  const signalNames = Object.keys(project.signals);
-  const rightX = Math.max(720, ...project.blocks.map((b, i) => blockPos(b, i).x + 380));
+  const { project, update, select, selection, notify, def, scope } = useStore();
+  // a subsystem shows its own devices, devices no subsystem owns, and the devices of others its interlocks read
+  const shown = useMemo(() => {
+    if (!scope || scope === MACHINE) return undefined;
+    const owners = deviceOwners(project);
+    const own = new Set(project.blocks.filter((b) => (owners.get(b.id) ?? scope) === scope).map((b) => b.id));
+    const foreign = new Map<string, string>();
+    for (const b of project.blocks) {
+      if (!own.has(b.id)) continue;
+      for (const il of b.interlocks) {
+        for (const src of sources(il.requires)) {
+          const id = src.id.slice(4);
+          if (src.id.startsWith("blk:") && !own.has(id)) foreign.set(id, project.subsystems.find((x) => x.id === owners.get(id))?.name ?? owners.get(id) ?? "");
+        }
+      }
+    }
+    return { own, foreign };
+  }, [project, scope]);
+  const blocksShown = shown ? project.blocks.filter((b) => shown.own.has(b.id) || shown.foreign.has(b.id)) : project.blocks;
+  const relevant = (c: Condition) => !shown || sources(c).some((src) => !src.id.startsWith("blk:") || shown.own.has(src.id.slice(4)));
+  const signalNames = Object.keys(project.signals).filter((n) => relevant(project.signals[n]!));
+  const rightX = Math.max(720, ...blocksShown.map((b) => blockPos(b, project.blocks.indexOf(b)).x + 380));
 
   const derived: DNode[] = useMemo(() => {
-    const ns: DNode[] = project.blocks.map((b, i) => ({
+    const ns: DNode[] = blocksShown.map((b) => ({
       id: `blk:${b.id}`,
       type: "block" as const,
-      position: blockPos(b, i),
-      data: { block: b, def: def(b.type) },
+      position: blockPos(b, project.blocks.indexOf(b)),
+      data: { block: b, def: def(b.type), ...(shown?.foreign.has(b.id) ? { foreign: shown.foreign.get(b.id) } : {}) },
       selected: selection.kind === "block" && selection.id === b.id,
     }));
     signalNames.forEach((name, i) =>
@@ -120,6 +141,7 @@ export function DeviceDiagram() {
       }),
     );
     project.rules.forEach((r, i) =>
+      relevant(r.never) &&
       ns.push({
         id: `rule:${i}`,
         type: "rule" as const,
@@ -129,7 +151,7 @@ export function DeviceDiagram() {
       }),
     );
     return ns;
-  }, [project, selection, def]);
+  }, [project, selection, def, shown]);
   const [nodes, setNodes] = useState<DNode[]>(derived);
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
   useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as DNode[]), [derived]);

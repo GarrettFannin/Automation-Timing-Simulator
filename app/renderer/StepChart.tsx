@@ -14,13 +14,13 @@ import {
   type Connection,
 } from "@xyflow/react";
 import { describeCondition } from "../../src/schema/condition.js";
-import type { Step } from "../../src/schema/project.js";
+import { type Step, handoff } from "../../src/schema/project.js";
 import { cycleInfo } from "../../src/engine/cycle.js";
 import { callTarget } from "../../src/validateProject.js";
 import { andWith, leaves, same } from "./conditionOps.js";
 import { useStore } from "./store.js";
 
-type StepNodeData = { step: Step; index: number; parts: number; partsDefault: boolean; loads: number; loadsDefault: boolean; cycleComplete: boolean; waits: string[] };
+type StepNodeData = { bufName: (id: string) => string; step: Step; index: number; parts: number; partsDefault: boolean; loads: number; loadsDefault: boolean; cycleComplete: boolean; waits: string[]; others: string[] };
 type StepNode = Node<StepNodeData, "step">;
 type EndData = { kind: "start" | "repeat"; text: string };
 type EndNode = Node<EndData, "end">;
@@ -29,7 +29,9 @@ type ChartNode = StepNode | EndNode;
 export const stepPos = (s: Step, i: number) => s.layout ?? { x: 40, y: 30 + i * 130 };
 
 function StepBox({ data, selected }: NodeProps<StepNode>) {
-  const { step, index, parts, partsDefault, loads, loadsDefault, cycleComplete, waits } = data;
+  const { step, index, parts, partsDefault, loads, loadsDefault, cycleComplete, waits, others, bufName } = data;
+  const take = step.takesFrom && handoff(step.takesFrom);
+  const put = step.putsInto && handoff(step.putsInto);
   return (
     <div
       className={`node step ${parts ? "part-complete" : ""} ${partsDefault ? "default" : ""} ${loads ? "part-loaded" : ""} ${loadsDefault ? "load-default" : ""} ${selected ? "sel" : ""}`}
@@ -48,6 +50,12 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
         <div className="part-banner" title={partsDefault ? "No step is marked Part complete, so the last step counts. Tick Part complete in the step panel." : "A finished part leaves the machine when this step is done"}>
           ✔ PART COMPLETE{parts > 1 ? ` × ${parts}` : ""}
           {partsDefault ? " (default)" : ""}
+        </div>
+      )}
+      {take && (
+        <div className="buf-banner take" title={`The step waits for ${take.count > 1 ? `${take.count} parts` : "a part"} in ${take.buffer} and takes ${take.count > 1 ? "them" : "it"} as it starts`}>
+          ⇥ TAKES FROM {bufName(take.buffer)}
+          {take.count > 1 ? ` × ${take.count}` : ""}
         </div>
       )}
       <div className="node-head">
@@ -73,7 +81,18 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
             ⧗ {w}
           </div>
         ))}
+        {others.map((w, i) => (
+          <div key={`o${i}`} className="wait handshake" title="Waits for a step of another subsystem (a handshake)">
+            ⇄ {w}
+          </div>
+        ))}
       </div>
+      {put && (
+        <div className="buf-banner put" title={`The step waits for room in ${put.buffer}; the part${put.count > 1 ? "s go" : " goes"} in when the step is done`}>
+          ⇤ PUTS INTO {bufName(put.buffer)}
+          {put.count > 1 ? ` × ${put.count}` : ""}
+        </div>
+      )}
       <Handle type="source" position={Position.Bottom} />
       <Handle type="source" position={Position.Right} id="prev-out" className="h-prev" style={{ top: "70%" }} isConnectable={false} />
       <Handle type="source" position={Position.Left} id="repeat-out" className="h-prev" style={{ top: "70%" }} isConnectable={false} />
@@ -107,16 +126,25 @@ function EndBox({ data, selected }: NodeProps<EndNode>) {
 const nodeTypes = { step: StepBox, end: EndBox };
 
 export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
-  const { project, update, select, selection, notify } = useStore();
+  const { project, update, select, selection, notify, scope } = useStore();
   const info = useMemo(() => cycleInfo(project), [project]);
   const marked = project.steps.some((s) => s.partComplete !== undefined);
   const loadMarked = project.steps.some((s) => s.partLoaded !== undefined);
+  // the steps shown: one subsystem's, or all of them
+  const seq = info.sequences.find((q) => q.id === scope) ?? info.sequences[0]!;
+  const list = useMemo(() => (scope ? project.steps.filter((s) => s.subsystem === scope) : project.steps), [project.steps, scope]);
+  const inList = useMemo(() => new Set(list.map((s) => s.id)), [list]);
+  const nameOfStep = (id: string) => project.steps.find((s) => s.id === id)?.name ?? id;
 
   const derived: ChartNode[] = useMemo(() => {
-    const ns: ChartNode[] = project.steps.map((s, i) => {
+    const ns: ChartNode[] = list.map((s, i) => {
       const waits = leaves(s.startWhen)
         .filter((l) => !("step" in l.leaf) && !("afterStep" in l.leaf))
         .map((l) => describeCondition(l.leaf));
+      // steps of other subsystems are not on this chart: list them in the box
+      const others = leaves(s.startWhen)
+        .filter((l) => ("step" in l.leaf && !inList.has(l.leaf.step)) || ("afterStep" in l.leaf && !inList.has(l.leaf.afterStep)))
+        .map((l) => describeCondition(l.leaf, nameOfStep));
       const parts = info.partSteps.find((p) => p.id === s.id)?.count ?? 0;
       const loads = info.loadSteps.find((p) => p.id === s.id)?.count ?? 0;
       return {
@@ -124,23 +152,25 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
         type: "step" as const,
         position: stepPos(s, i),
         data: {
+          bufName: (b: string) => project.buffers.find((x) => x.id === b)?.name ?? b,
           step: s,
           index: i,
           parts,
           partsDefault: parts > 0 && !marked,
           loads,
           loadsDefault: loads > 0 && !loadMarked,
-          cycleComplete: s.id === info.cycleCompleteStep,
+          cycleComplete: s.id === seq.cycleCompleteStep,
           waits,
+          others,
         },
         selected: selection.kind === "step" && selection.id === s.id,
       };
     });
-    const ps = project.steps.map((s, i) => stepPos(s, i));
+    const ps = list.map((s, i) => stepPos(s, i));
     const first = ps[0]!;
-    const ci = project.steps.findIndex((s) => s.id === info.cycleCompleteStep);
+    const ci = list.findIndex((s) => s.id === seq.cycleCompleteStep);
     const bottom = Math.max(...ps.map((p) => p.y));
-    const one = info.nextCycleStarts === "afterCycle";
+    const one = seq.nextCycleStarts === "afterCycle";
     ns.push({
       id: "__start",
       type: "end" as const,
@@ -153,30 +183,30 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       id: "__repeat",
       type: "end" as const,
       position: { x: (ps[ci] ?? first).x + 20, y: bottom + 150 },
-      data: { kind: "repeat", text: `after "${project.steps[ci]?.name ?? info.cycleCompleteStep}"` },
+      data: { kind: "repeat", text: `after "${list[ci]?.name ?? seq.cycleCompleteStep}"` },
       draggable: false,
       selected: selection.kind === "start",
     });
     return ns;
-  }, [project.steps, info, marked, loadMarked, selection]);
+  }, [list, inList, info, seq, marked, loadMarked, selection, project.buffers]);
   const [nodes, setNodes] = useState<ChartNode[]>(derived);
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
   useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as ChartNode[]), [derived]);
 
   const loopOffset = useMemo(() => {
-    const ps = project.steps.map((s, i) => stepPos(s, i));
+    const ps = list.map((s, i) => stepPos(s, i));
     const minX = Math.min(...ps.map((p) => p.x));
-    const ci = Math.max(0, project.steps.findIndex((s) => s.id === info.cycleCompleteStep));
+    const ci = Math.max(0, list.findIndex((s) => s.id === seq.cycleCompleteStep));
     const loopX = Math.min((ps[ci] ?? ps[0]!).x, ps[0]!.x) + 20;
     return Math.max(40, loopX - minX + 50);
-  }, [project.steps, info]);
+  }, [list, seq]);
 
   const edges: (Edge | BuiltInEdge)[] = useMemo(() => {
     const out: (Edge | BuiltInEdge)[] = [
-      { id: "__start-edge", source: "__start", target: project.steps[0]!.id, className: "edge-cycle", markerEnd: { type: MarkerType.ArrowClosed } },
+      { id: "__start-edge", source: "__start", target: list[0]!.id, className: "edge-cycle", markerEnd: { type: MarkerType.ArrowClosed } },
       {
         id: "__repeat-in",
-        source: info.cycleCompleteStep,
+        source: seq.cycleCompleteStep,
         target: "__repeat",
         label: "cycle complete",
         className: "edge-cycle",
@@ -196,12 +226,12 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
         markerEnd: { type: MarkerType.ArrowClosed },
       },
     ];
-    project.steps.forEach((s, i) => {
+    list.forEach((s, i) => {
       if (!s.startWhen) {
         if (i > 0) {
           out.push({
             id: `default:${s.id}`,
-            source: project.steps[i - 1]!.id,
+            source: list[i - 1]!.id,
             target: s.id,
             label: "next in list",
             className: "edge-default",
@@ -226,7 +256,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
           const d = c.delay === undefined ? "" : typeof c.delay === "number" ? ` +${c.delay}ms` : ` +${c.delay.typ}ms`;
           label = `${c.event}${d}`;
         }
-        if (!from) continue;
+        if (!from || !inList.has(from)) continue;
         if (prev) label = `${label ? label + ", " : ""}previous cycle`;
         if (!l.direct) label = `${label ? label + " " : ""}(in OR/NOT)`;
         out.push({
@@ -244,30 +274,31 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       }
     });
     return out;
-  }, [project.steps, selection, info, loopOffset]);
+  }, [list, inList, selection, seq, loopOffset]);
 
   const onNodesChange: OnNodesChange<ChartNode> = (changes) => setNodes((ns) => changes.applyTo(ns));
 
   const onConnect = (c: Connection) => {
     if (!c.source || !c.target || c.source.startsWith("__") || c.target.startsWith("__")) return;
-    const si = project.steps.findIndex((s) => s.id === c.source);
-    const ti = project.steps.findIndex((s) => s.id === c.target);
+    const si = list.findIndex((s) => s.id === c.source);
+    const ti = list.findIndex((s) => s.id === c.target);
     if (si < 0 || ti < 0) return;
+    const above = ti > 0 ? list[ti - 1]!.id : undefined;
     // a line to a step listed above means "wait for the previous cycle": the same cycle would wait forever
     const previous = si >= ti;
     const leaf = { step: c.source, is: "done" as const, ...(previous ? { part: "previous" as const } : {}) };
     update((p) => {
-      const t = p.steps[ti]!;
+      const t = p.steps.find((x) => x.id === c.target)!;
       if (leaves(t.startWhen).some((l) => same(l.leaf, leaf))) return;
-      if (!t.startWhen && ti > 0 && !(project.steps[ti - 1]!.id === c.source && !previous)) {
+      if (!t.startWhen && above && !(above === c.source && !previous)) {
         // writing startWhen replaces "after the step above", so keep that as well
-        t.startWhen = { all: [{ step: p.steps[ti - 1]!.id, is: "done" }, leaf] };
+        t.startWhen = { all: [{ step: above, is: "done" }, leaf] };
       } else {
         t.startWhen = andWith(t.startWhen, leaf);
       }
     });
     select({ kind: "step", id: c.target });
-    const nm = (id: string) => `"${project.steps.find((s) => s.id === id)?.name ?? id}"`;
+    const nm = (id: string) => `"${nameOfStep(id)}"`;
     notify(
       previous
         ? `${nm(c.target)} now waits for ${nm(c.source)} to be done in the previous cycle (a line to a step above means the previous cycle). Click the line to change it.`

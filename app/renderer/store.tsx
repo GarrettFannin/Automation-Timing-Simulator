@@ -12,7 +12,12 @@ export type Selection =
   | { kind: "stepEdge"; step: string; path: (number | "n")[] | "default" }
   | { kind: "block"; id: string; interlock?: number }
   | { kind: "signal"; id: string }
-  | { kind: "rule"; index: number };
+  | { kind: "rule"; index: number }
+  | { kind: "subsystem"; id: string }
+  | { kind: "buffer"; id: string };
+
+/** What the step chart shows: the whole machine overview, one subsystem's steps, or (no subsystems) all steps. */
+export const MACHINE = "__machine";
 
 export interface Store {
   env: AppEnv;
@@ -35,6 +40,9 @@ export interface Store {
   message?: { text: string; tone: "info" | "warn" | "error" };
   notify: (text: string, tone?: "info" | "warn" | "error") => void;
   def: (typeAtVersion: string) => BlockDefinition | undefined;
+  /** Machines with subsystems: MACHINE (the overview) or the subsystem shown. "" when there are no subsystems. */
+  scope: string;
+  setScope: (s: string) => void;
 }
 
 const Ctx = createContext<Store | undefined>(undefined);
@@ -59,6 +67,7 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
   const [savedText, setSavedText] = useState<string>(() => projectToYaml(props.initial));
   const [selection, select] = useState<Selection>({ kind: "project" });
   const [message, setMessage] = useState<Store["message"]>();
+  const [scopeRaw, setScope] = useState<string>(MACHINE);
   const timer = useRef<number | undefined>(undefined);
 
   const notify = useCallback((text: string, tone: "info" | "warn" | "error" = "info") => {
@@ -81,6 +90,7 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
     setPath(p);
     setSavedText(text ?? "");
     select({ kind: "project" });
+    setScope(MACHINE);
     setDocId((n) => n + 1);
     setMessage(undefined);
   }, []);
@@ -96,6 +106,9 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
   const project = hist.present;
   const dirty = useMemo(() => projectToYaml(project) !== savedText, [project, savedText]);
   const def = useCallback((t: string) => definitionFor(env.library, t), [env.library]);
+  // the scope always names something that exists
+  const subs = project.subsystems ?? [];
+  const scope = !subs.length ? "" : scopeRaw === MACHINE || subs.some((x) => x.id === scopeRaw) ? scopeRaw : MACHINE;
 
   const store: Store = {
     env,
@@ -115,6 +128,8 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
     message,
     notify,
     def,
+    scope,
+    setScope,
   };
   return <Ctx.Provider value={store}>{props.children}</Ctx.Provider>;
 }

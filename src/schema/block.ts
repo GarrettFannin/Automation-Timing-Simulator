@@ -40,7 +40,8 @@ export const Param = z.strictObject({
 
 export const IoPoint = z.strictObject({
   id: Id,
-  direction: z.enum(["DI", "DO"]),
+  /** DI / DO: physical I/O. internal: a PLC bit with no wiring (a timer's EN / TT / DN), shown in the bit chart only. */
+  direction: z.enum(["DI", "DO", "internal"]),
   description: z.string(),
   device: z.string().optional(),
 });
@@ -92,12 +93,28 @@ export const Action = z.strictObject({
    * never      - always runs (default; e.g. a process or an operator action)
    */
   skipWhen: z.enum(["never", "inEndState", "atTarget"]).default("never"),
-  phases: z.array(Phase).min(1),
+  /** Timed phases. None for a stop or reset action, which acts at once. */
+  phases: z.array(Phase).default([]),
+  /**
+   * This action stops another action of the same device while it runs (like dropping a timer's IN).
+   * It acts at once, without waiting for the device. The stopped action's step finishes; its done moment does not happen.
+   */
+  stops: Id.optional(),
+  /** This action resets another action: clears its kept elapsed time (RTO) and goes to endState. Acts at once. */
+  resets: Id.optional(),
+  /**
+   * A bool param: when it is on, stopping this action keeps the time it has run (RTO), and the next start
+   * carries on from there until a reset. When off (TON), a stop clears it.
+   */
+  retainWhen: Id.optional(),
   /** Extra moments other steps can wait for, e.g. clear_for_motion. */
   events: z.array(z.strictObject({ id: Id, at: At, description: z.string().optional() })).default([]),
   io: z.array(z.strictObject({ io: Id, value: z.boolean(), at: At })).default([]),
 });
 export type Action = z.infer<typeof Action>;
+
+/** Which actions a rung-style "IN when / reset when" drives (timers, processes, manual operations). */
+export const Drive = z.strictObject({ run: Id, stop: Id, reset: Id.optional() });
 
 export const BlockDefinition = z.strictObject({
   schema: z.literal("ats-block/2"),
@@ -113,6 +130,8 @@ export const BlockDefinition = z.strictObject({
   params: z.array(Param).default([]),
   io: z.array(IoPoint).default([]),
   actions: z.array(Action).min(1),
+  /** The block can be driven like a ladder rung: its devices may have "IN when" and "reset when" conditions. */
+  drive: Drive.optional(),
   migrateFrom: z
     .strictObject({
       version: z.number().int().min(1),

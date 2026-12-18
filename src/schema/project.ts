@@ -60,6 +60,15 @@ export const BlockInstance = z.strictObject({
     .default([]),
   layout: XY.optional(),
   notes: z.string().optional(),
+  /**
+   * Rung-style drive, for blocks that offer it (timers): while this is true the run action runs (IN);
+   * when it turns false the device is stopped (TON clears, RTO keeps its time).
+   */
+  inWhen: Condition.optional(),
+  /** Rung-style reset: whenever this is true the device is reset. */
+  resetWhen: Condition.optional(),
+  /** The subsystem that owns this device (optional: by default, the one whose steps command it). */
+  subsystem: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "a subsystem id").optional(),
 });
 export type BlockInstance = z.infer<typeof BlockInstance>;
 
@@ -75,6 +84,12 @@ export const ActionCall = z.union([
   }),
 ]);
 export type ActionCall = z.infer<typeof ActionCall>;
+
+const SubsystemId = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "letters, digits and _ , starting with a letter");
+/** A buffer id, or { buffer, count } to hand over several parts at once. */
+export const Handoff = z.union([SubsystemId, z.strictObject({ buffer: SubsystemId, count: z.number().int().min(1).max(100) })]);
+export type Handoff = z.infer<typeof Handoff>;
+export const handoff = (h: Handoff) => (typeof h === "string" ? { buffer: h, count: 1 } : h);
 
 export const Step = z.strictObject({
   id: StepId,
@@ -96,8 +111,44 @@ export const Step = z.strictObject({
   partComplete: z.union([z.literal(true), z.number().int().min(1).max(100)]).optional(),
   /** A workpiece first enters the machine at this step (true = 1, or how many enter at once). */
   partLoaded: z.union([z.literal(true), z.number().int().min(1).max(100)]).optional(),
+  /** The subsystem this step belongs to (machines with subsystems: every step names one). */
+  subsystem: SubsystemId.optional(),
+  /** Part handoff in: the step cannot start until the buffer holds the part(s); it takes them as it starts. */
+  takesFrom: Handoff.optional(),
+  /** Part handoff out: the step cannot start until the buffer has room; the part(s) go in when the step is done. */
+  putsInto: Handoff.optional(),
 });
 export type Step = z.infer<typeof Step>;
+
+/**
+ * A subsystem: a sequence of steps that runs its own cycles at the same time as the others (a station, a robot
+ * cell...). It owns the devices its steps command; other subsystems may only read them.
+ */
+export const Subsystem = z.strictObject({
+  id: SubsystemId,
+  name: z.string().optional(),
+  /** When this subsystem's next cycle may start (default: the machine's simulation.nextCycleStarts). */
+  nextCycleStarts: z.enum(["afterCycle", "free"]).optional(),
+  /** The step that completes this subsystem's cycle (default: its last step). */
+  cycleCompleteStep: StepId.optional(),
+  notes: z.string().optional(),
+  /** Position on the machine overview. */
+  layout: XY.optional(),
+});
+export type Subsystem = z.infer<typeof Subsystem>;
+
+/** A place parts wait between subsystems: a conveyor, a nest, a turntable position. */
+export const Buffer = z.strictObject({
+  id: SubsystemId,
+  name: z.string().optional(),
+  /** How many parts it holds. */
+  capacity: z.number().int().min(1).max(1000),
+  /** Parts in it at the start of the simulation. */
+  initial: z.number().int().min(0).max(1000).default(0),
+  notes: z.string().optional(),
+  layout: XY.optional(),
+});
+export type Buffer = z.infer<typeof Buffer>;
 
 const ProjectFileShape = z.strictObject({
   format: z.literal("ats-project"),
@@ -127,6 +178,10 @@ const ProjectFileShape = z.strictObject({
   blocks: z.array(BlockInstance),
   /** Named logic (AND / OR / NOT of device states and positions), usable in steps, interlocks and rules. */
   signals: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "letters, digits and _"), Condition).default({}),
+  /** Subsystems that run at the same time, each with its own steps and cycles. Empty: one sequence. */
+  subsystems: z.array(Subsystem).default([]),
+  /** Buffers between subsystems (part handoff). */
+  buffers: z.array(Buffer).default([]),
   steps: z.array(Step).min(1),
   /** Things that must never happen (collisions). Checked continuously during the simulation. */
   rules: z

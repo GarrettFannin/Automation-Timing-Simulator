@@ -1,0 +1,54 @@
+# PLC timer: TON, or RTO when "retentive" is on.
+# Drive it from steps (start / stop / reset, like set and reset coils) or like a rung with
+# "IN when" and "reset when" conditions on the device. Test DN as the state "done" or the moment start.done.
+schema: ats-block/2
+type: timer
+version: 1
+name: Timer
+category: Process
+description: A PLC timer. TON, or RTO when retentive is on. Times while running; done when the preset is reached.
+
+states: [idle, timing, done]
+initialState: idle
+
+params:
+  - { id: preset, kind: time, description: Preset (PT) }
+  - { id: retentive, kind: bool, default: false, description: "RTO: a stop keeps the elapsed time until a reset. Off (TON): a stop clears it" }
+
+io:
+  - { id: en, direction: internal, description: Enable }
+  - { id: tt, direction: internal, description: Timer timing }
+  - { id: dn, direction: internal, description: Done }
+
+drive: { run: start, stop: stop, reset: reset }
+
+actions:
+  - id: start
+    description: Start timing (IN on). An RTO carries on from the time it kept.
+    during: timing
+    endState: done
+    retainWhen: retentive
+    phases:
+      - { id: timing, duration: preset }
+    io:
+      - { io: dn, value: false, at: start }
+      - { io: en, value: true,  at: start }
+      - { io: tt, value: true,  at: start }
+      - { io: tt, value: false, at: end }
+      - { io: dn, value: true,  at: end }
+  - id: stop
+    description: Stop timing (IN off). TON clears the time and DN; RTO keeps both.
+    stops: start
+    endState: idle
+    io:
+      - { io: en, value: false, at: start }
+      - { io: tt, value: false, at: start }
+      - { io: dn, value: false, at: start }
+  - id: reset
+    description: Reset (RES). Clears the elapsed time and DN.
+    resets: start
+    endState: idle
+    io:
+      - { io: en, value: false, at: start }
+      - { io: tt, value: false, at: start }
+      - { io: dn, value: false, at: start }

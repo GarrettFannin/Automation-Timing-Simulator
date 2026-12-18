@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RangeInput } from "../../src/schema/time.js";
+import { cleanId } from "../../src/edit/model.js";
 
 /** A text box that commits on Enter or when it loses focus. Escape puts the old value back. */
 export function TextField(props: {
@@ -113,4 +114,56 @@ export function rangeText(v: RangeInput | boolean | undefined, unit = ""): strin
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (typeof v === "number") return `${v}${unit ? " " + unit : ""}`;
   return v.min === v.max ? `${v.typ}${unit ? " " + unit : ""}` : `${v.min}/${v.typ}/${v.max}${unit ? " " + unit : ""}`;
+}
+
+/** An id box: cleans up what is typed, shows the result and any clash right under it, renames on Enter / leaving the box. */
+export function IdField(props: { value: string; kind: "step" | "block" | "signal" | "subsystem" | "buffer"; taken: string[]; onRename: (to: string) => void; testId?: string }) {
+  const [text, setText] = useState(props.value);
+  const [problem, setProblem] = useState<string | undefined>();
+  useEffect(() => {
+    setText(props.value);
+    setProblem(undefined);
+  }, [props.value]);
+  const cleaned = cleanId(text, props.kind === "subsystem" || props.kind === "buffer" ? "block" : props.kind);
+  const what = props.kind === "block" ? "device" : props.kind;
+  const clash = cleaned !== props.value && props.taken.includes(cleaned);
+  const commit = () => {
+    if (cleaned === props.value) {
+      setText(props.value);
+      return;
+    }
+    if (!cleaned) {
+      setProblem(`An id needs at least one letter. Kept "${props.value}".`);
+      setText(props.value);
+      return;
+    }
+    if (clash) {
+      setProblem(`There is already a ${what} "${cleaned}". Kept "${props.value}".`);
+      setText(props.value);
+      return;
+    }
+    setProblem(undefined);
+    props.onRename(cleaned);
+  };
+  return (
+    <span className="idfield">
+      <input
+        value={text}
+        data-testid={props.testId}
+        className={clash ? "bad" : ""}
+        onChange={(e) => {
+          setText(e.target.value);
+          setProblem(undefined);
+        }}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") setText(props.value);
+        }}
+      />
+      {text !== props.value && cleaned && cleaned !== text && !clash && <span className="idhint">will be saved as {cleaned}</span>}
+      {clash && <span className="idhint bad">there is already a {what} "{cleaned}"</span>}
+      {problem && <span className="idhint bad">{problem}</span>}
+    </span>
+  );
 }

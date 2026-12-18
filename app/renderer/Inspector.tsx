@@ -1,16 +1,16 @@
 import type { Condition } from "../../src/schema/condition.js";
-import type { ActionCall, ProjectFile } from "../../src/schema/project.js";
+import { type ActionCall, type Handoff, type ProjectFile, handoff } from "../../src/schema/project.js";
 import type { RangeInput } from "../../src/schema/time.js";
 import { PARAM_UNITS } from "../../src/schema/block.js";
 import { resolveParams } from "../../src/params.js";
 import { callTarget } from "../../src/validateProject.js";
 import { renameEverywhere, uniqueId } from "../../src/edit/model.js";
-import { cycleInfo } from "../../src/engine/cycle.js";
+import { cycleInfo, deviceOwners } from "../../src/engine/cycle.js";
 import { ConditionEditor } from "./ConditionEditor.js";
 import { interlockSentence } from "./interlockText.js";
-import { NumberField, RangeField, Select, TextField, rangeText } from "./fields.js";
+import { IdField, NumberField, RangeField, Select, TextField, rangeText } from "./fields.js";
 import { leaves, setAt } from "./conditionOps.js";
-import { useStore } from "./store.js";
+import { MACHINE, useStore } from "./store.js";
 
 const BLOCK_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
 const STEP_ID = /^[a-z][a-z0-9_]*$/;
@@ -24,6 +24,8 @@ export function Inspector() {
     : selection.kind === "block" ? project.blocks.some((b) => b.id === selection.id)
     : selection.kind === "signal" ? selection.id in project.signals
     : selection.kind === "rule" ? !!project.rules[selection.index]
+    : selection.kind === "subsystem" ? project.subsystems.some((x) => x.id === selection.id)
+    : selection.kind === "buffer" ? project.buffers.some((x) => x.id === selection.id)
     : true;
   if (!exists) return <ProjectPanel />;
   switch (selection.kind) {
@@ -41,6 +43,10 @@ export function Inspector() {
       return <SignalPanel name={selection.id} />;
     case "rule":
       return <RulePanel index={selection.index} />;
+    case "subsystem":
+      return <SubsystemPanel id={selection.id} />;
+    case "buffer":
+      return <BufferPanel id={selection.id} />;
   }
 }
 
@@ -125,7 +131,8 @@ function RunLength() {
 }
 
 function StartPanel() {
-  const { project, update } = useStore();
+  const { project, update, scope } = useStore();
+  if (scope && scope !== MACHINE) return <SubsystemPanel id={scope} />;
   const info = cycleInfo(project);
   return (
     <div className="panel" data-testid="panel-start">
@@ -165,6 +172,152 @@ function StartPanel() {
   );
 }
 
+// ---------------------------------------------------------------- subsystems and buffers
+
+function HandoffRow(props: { label: string; hint: string; value: Handoff | undefined; onChange: (h: Handoff | undefined) => void; testId: string }) {
+  const { project } = useStore();
+  const h = props.value ? handoff(props.value) : undefined;
+  return (
+    <Row label={props.label} hint={props.hint}>
+      <Select
+        testId={props.testId}
+        value={h?.buffer ?? ""}
+        options={[{ value: "", label: "no buffer" }, ...project.buffers.map((b) => ({ value: b.id, label: b.name ?? b.id }))]}
+        onChange={(v) => props.onChange(v ? (h && h.count > 1 ? { buffer: v, count: h.count } : v) : undefined)}
+      />
+      {h && (
+        <>
+          <span className="muted small">×</span>
+          <NumberField value={h.count} width={44} onCommit={(n) => n !== undefined && n >= 1 && props.onChange(Math.round(n) === 1 ? h.buffer : { buffer: h.buffer, count: Math.round(n) })} />
+        </>
+      )}
+    </Row>
+  );
+}
+
+function SubsystemPanel({ id }: { id: string }) {
+  const { project, update, select, notify, setScope, scope } = useStore();
+  const k = project.subsystems.findIndex((x) => x.id === id);
+  const sub = project.subsystems[k];
+  if (!sub) return <div className="panel muted">Subsystem not found.</div>;
+  const steps = project.steps.filter((s) => s.subsystem === id);
+  const owners = deviceOwners(project);
+  const devices = [...owners].filter(([, o]) => o === id).map(([b]) => b);
+  const setSub = (fn: (x: (typeof project.subsystems)[number]) => void) => update((p) => fn(p.subsystems[k]!));
+  const rename = (to: string) => {
+    if (project.subsystems.some((x) => x.id === to)) return;
+    update((p) => renameEverywhere(p, { subsystems: new Map([[id, to]]) }));
+    select({ kind: "subsystem", id: to });
+    if (scope === id) setScope(to);
+  };
+  const remove = () => {
+    if (steps.length) return notify(`Move or delete the ${steps.length} step(s) of "${sub.name ?? id}" first.`, "warn");
+    update((p) => {
+      p.subsystems.splice(k, 1);
+      for (const b of p.blocks) if (b.subsystem === id) delete b.subsystem;
+    });
+    select({ kind: "project" });
+  };
+  const last = steps[steps.length - 1];
+  return (
+    <div className="panel" data-testid="panel-subsystem">
+      <h3>Subsystem</h3>
+      <p className="muted small">
+        Runs its own steps and cycles at the same time as the other subsystems. It owns the devices its steps command; the others
+        may only read them. Parts move between subsystems through buffers.
+      </p>
+      <Row label="Id">
+        <IdField value={sub.id} kind="subsystem" taken={project.subsystems.map((x) => x.id)} onRename={rename} testId="subsystem-id" />
+      </Row>
+      <Row label="Name">
+        <TextField value={sub.name ?? ""} onCommit={(v) => setSub((x) => void (v ? (x.name = v) : delete x.name))} testId="subsystem-name" />
+      </Row>
+      <Row label="Next cycle starts">
+        <Select
+          value={sub.nextCycleStarts ?? project.simulation.nextCycleStarts}
+          options={[
+            { value: "afterCycle", label: "when this cycle is complete" },
+            { value: "free", label: "as soon as its first step may (overlap)" },
+          ]}
+          onChange={(v) => setSub((x) => void (x.nextCycleStarts = v))}
+        />
+      </Row>
+      <Row label="Cycle complete after">
+        <Select
+          value={sub.cycleCompleteStep ?? ""}
+          options={[{ value: "", label: last ? `its last step ("${last.name ?? last.id}")` : "its last step" }, ...steps.map((s) => ({ value: s.id, label: s.name ?? s.id }))]}
+          onChange={(v) => setSub((x) => void (v ? (x.cycleCompleteStep = v) : delete x.cycleCompleteStep))}
+        />
+      </Row>
+      <p className="muted small">
+        {steps.length} step{steps.length === 1 ? "" : "s"}. Devices: {devices.length ? devices.join(", ") : "none yet"}.
+      </p>
+      <div className="btnrow">
+        {scope !== id && (
+          <button onClick={() => setScope(id)} data-testid="subsystem-open">
+            Open its steps ▸
+          </button>
+        )}
+        <button className="danger" onClick={remove}>
+          Delete subsystem
+        </button>
+      </div>
+      <h4>Notes</h4>
+      <TextField multiline value={sub.notes ?? ""} onCommit={(v) => setSub((x) => void (v ? (x.notes = v) : delete x.notes))} />
+    </div>
+  );
+}
+
+function BufferPanel({ id }: { id: string }) {
+  const { project, update, select } = useStore();
+  const k = project.buffers.findIndex((x) => x.id === id);
+  const bf = project.buffers[k];
+  if (!bf) return <div className="panel muted">Buffer not found.</div>;
+  const setBuf = (fn: (x: (typeof project.buffers)[number]) => void) => update((p) => fn(p.buffers[k]!));
+  const rename = (to: string) => {
+    if (project.buffers.some((x) => x.id === to)) return;
+    update((p) => renameEverywhere(p, { buffers: new Map([[id, to]]) }));
+    select({ kind: "buffer", id: to });
+  };
+  const uses = (key: "takesFrom" | "putsInto") => project.steps.filter((s) => s[key] && handoff(s[key]!).buffer === id).map((s) => `"${s.name ?? s.id}"`);
+  const remove = () => {
+    update((p) => {
+      p.buffers.splice(k, 1);
+      for (const s of p.steps) {
+        if (s.takesFrom && handoff(s.takesFrom).buffer === id) delete s.takesFrom;
+        if (s.putsInto && handoff(s.putsInto).buffer === id) delete s.putsInto;
+      }
+    });
+    select({ kind: "project" });
+  };
+  return (
+    <div className="panel" data-testid="panel-buffer">
+      <h3>Buffer</h3>
+      <p className="muted small">A place parts wait between subsystems: a conveyor, a nest, a turntable position. A step that puts a part in waits for room; a step that takes one waits for a part.</p>
+      <Row label="Id">
+        <IdField value={bf.id} kind="buffer" taken={project.buffers.map((x) => x.id)} onRename={rename} testId="buffer-id" />
+      </Row>
+      <Row label="Name">
+        <TextField value={bf.name ?? ""} onCommit={(v) => setBuf((x) => void (v ? (x.name = v) : delete x.name))} />
+      </Row>
+      <Row label="Holds (parts)">
+        <NumberField value={bf.capacity} testId="buffer-capacity" onCommit={(n) => n !== undefined && n >= 1 && setBuf((x) => void (x.capacity = Math.min(1000, Math.round(n))))} />
+      </Row>
+      <Row label="Parts at start" hint="For carriers or pallets that go round, or a buffer that starts full">
+        <NumberField value={bf.initial} onCommit={(n) => n !== undefined && n >= 0 && setBuf((x) => void (x.initial = Math.min(1000, Math.round(n))))} />
+      </Row>
+      <p className="muted small">Put in by: {uses("putsInto").join(", ") || "no step yet"}. Taken by: {uses("takesFrom").join(", ") || "no step yet"}.</p>
+      <div className="btnrow">
+        <button className="danger" onClick={remove}>
+          Delete buffer
+        </button>
+      </div>
+      <h4>Notes</h4>
+      <TextField multiline value={bf.notes ?? ""} onCommit={(v) => setBuf((x) => void (v ? (x.notes = v) : delete x.notes))} />
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- steps
 
 function StepPanel({ id }: { id: string }) {
@@ -175,19 +328,23 @@ function StepPanel({ id }: { id: string }) {
   const setStep = (fn: (s: ProjectFile["steps"][number]) => void) => update((p) => fn(p.steps[index]!));
 
   const rename = (to: string) => {
-    if (!STEP_ID.test(to)) return notify("Step ids use lower_snake_case, starting with a letter.", "warn");
-    if (project.steps.some((s) => s.id === to)) return notify(`There is already a step ${to}.`, "warn");
+    if (!STEP_ID.test(to) || project.steps.some((s) => s.id === to)) return;
     update((p) => renameEverywhere(p, { steps: new Map([[id, to]]) }));
     select({ kind: "step", id: to });
   };
 
+  // earlier / later among the steps of its own subsystem
+  const peers = project.steps.flatMap((x, i) => (x.subsystem === step.subsystem ? [i] : []));
+  const at = peers.indexOf(index);
   const move = (d: -1 | 1) =>
     update((p) => {
-      const j = index + d;
-      if (j < 0 || j >= p.steps.length) return;
+      const j = peers[at + d];
+      if (j === undefined) return;
       const [s] = p.steps.splice(index, 1);
       p.steps.splice(j, 0, s!);
     });
+  const prevStep = at > 0 ? project.steps[peers[at - 1]!] : undefined;
+  const seq = cycleInfo(project).sequences.find((q) => q.id === (step.subsystem ?? ""));
 
   const remove = () => {
     if (project.steps.length === 1) return notify("A machine needs at least one step.", "warn");
@@ -204,18 +361,18 @@ function StepPanel({ id }: { id: string }) {
 
   return (
     <div className="panel" data-testid="panel-step">
-      <h3>Step {index + 1}</h3>
+      <h3>Step {at + 1}{step.subsystem ? ` of ${project.subsystems.find((x) => x.id === step.subsystem)?.name ?? step.subsystem}` : ""}</h3>
       <Row label="Id">
-        <TextField value={step.id} onCommit={rename} testId="step-id" />
+        <IdField value={step.id} kind="step" taken={project.steps.map((s) => s.id)} onRename={rename} testId="step-id" />
       </Row>
       <Row label="Name">
         <TextField value={step.name ?? ""} onCommit={(v) => setStep((s) => void (v ? (s.name = v) : delete s.name))} testId="step-name" />
       </Row>
       <div className="btnrow">
-        <button onClick={() => move(-1)} disabled={index === 0}>
+        <button onClick={() => move(-1)} disabled={at === 0}>
           ↑ Earlier in list
         </button>
-        <button onClick={() => move(1)} disabled={index === project.steps.length - 1}>
+        <button onClick={() => move(1)} disabled={at === peers.length - 1}>
           ↓ Later in list
         </button>
         <button className="danger" onClick={remove}>
@@ -268,16 +425,45 @@ function StepPanel({ id }: { id: string }) {
         )}
       </div>
 
+      {project.subsystems.length > 0 && (
+        <>
+          <h4>Subsystem and part handoff</h4>
+          <Row label="Subsystem">
+            <Select
+              testId="step-subsystem"
+              value={step.subsystem ?? ""}
+              options={project.subsystems.map((x) => ({ value: x.id, label: x.name ?? x.id }))}
+              placeholder="choose…"
+              onChange={(v) => setStep((x) => void (x.subsystem = v))}
+            />
+          </Row>
+          <HandoffRow
+            label="Takes part from"
+            hint="The step waits until the buffer holds the part, and takes it as the step starts"
+            value={step.takesFrom}
+            onChange={(h) => setStep((x) => void (h ? (x.takesFrom = h) : delete x.takesFrom))}
+            testId="takes-from"
+          />
+          <HandoffRow
+            label="Puts part into"
+            hint="The step waits until the buffer has room; the part goes in when the step is done"
+            value={step.putsInto}
+            onChange={(h) => setStep((x) => void (h ? (x.putsInto = h) : delete x.putsInto))}
+            testId="puts-into"
+          />
+        </>
+      )}
+
       <h4>Starts when</h4>
       <ConditionEditor
         value={step.startWhen}
         onChange={(c) => setStep((s) => void (c ? (s.startWhen = c) : delete s.startWhen))}
         emptyText={
-          index === 0
-            ? project.simulation.nextCycleStarts === "afterCycle"
+          !prevStep
+            ? seq?.nextCycleStarts === "afterCycle"
               ? "Default: when the previous cycle is complete (see Start)"
               : "Default: right away, once this step is done for the previous cycle (cycles overlap, see Start)"
-            : `Default: when "${project.steps[index - 1]!.name ?? project.steps[index - 1]!.id}" is done`
+            : `Default: when "${prevStep.name ?? prevStep.id}" is done`
         }
         testId="step-start"
       />
@@ -313,6 +499,13 @@ function StepPanel({ id }: { id: string }) {
 
       <h4>Complete when</h4>
       <ConditionEditor value={step.completesWhen} onChange={(c) => setStep((s) => void (c ? (s.completesWhen = c) : delete s.completesWhen))} emptyText="Default: when all its actions are done" />
+      {step.completesWhen && step.actions.length > 0 && (
+        <p className="muted small" data-testid="complete-hint">
+          Careful: if this is already true when the step starts (for example a device that is still idle), the step ends at once without
+          waiting for its actions. To wait for an action, leave this empty, or use a moment such as{" "}
+          <code>{`${callTarget(step.actions[0]!).block}.${callTarget(step.actions[0]!).action}.done`}</code>.
+        </p>
+      )}
 
       <h4>Notes</h4>
       <TextField multiline value={step.notes ?? ""} onCommit={(v) => setStep((s) => void (v ? (s.notes = v) : delete s.notes))} />
@@ -424,8 +617,7 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
   const setBlock = (fn: (b: ProjectFile["blocks"][number]) => void) => update((p) => fn(p.blocks[index]!));
 
   const rename = (to: string) => {
-    if (!BLOCK_ID.test(to)) return notify("Device ids use letters, digits and _, starting with a letter.", "warn");
-    if (project.blocks.some((b) => b.id === to)) return notify(`There is already a device ${to}.`, "warn");
+    if (!BLOCK_ID.test(to) || project.blocks.some((b) => b.id === to)) return;
     update((p) => renameEverywhere(p, { blocks: new Map([[id, to]]) }));
     select({ kind: "block", id: to });
   };
@@ -438,7 +630,7 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
       <h3>{d?.name ?? block.type}</h3>
       {d && <p className="muted small">{d.description}</p>}
       <Row label="Id">
-        <TextField value={block.id} onCommit={rename} testId="block-id" />
+        <IdField value={block.id} kind="block" taken={project.blocks.map((b) => b.id)} onRename={rename} testId="block-id" />
       </Row>
       <Row label="Label">
         <TextField value={block.label ?? ""} onCommit={(v) => setBlock((b) => void (v ? (b.label = v) : delete b.label))} />
@@ -452,6 +644,23 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
         </Row>
       )}
 
+      {project.subsystems.length > 0 && (
+        <Row label="Subsystem" hint="The subsystem whose steps command this device. Other subsystems may only read it.">
+          <Select
+            testId="block-subsystem"
+            value={block.subsystem ?? ""}
+            options={[
+              { value: "", label: (() => {
+                const o = deviceOwners({ ...project, blocks: project.blocks.map((x) => (x.id === id ? { ...x, subsystem: undefined } : x)) }).get(id);
+                return o ? `${project.subsystems.find((x) => x.id === o)?.name ?? o} (from its steps)` : "none yet";
+              })() },
+              ...project.subsystems.map((x) => ({ value: x.id, label: x.name ?? x.id })),
+            ]}
+            onChange={(v) => setBlock((b) => void (v ? (b.subsystem = v) : delete b.subsystem))}
+          />
+        </Row>
+      )}
+
       <h4>Values (min / typ / max)</h4>
       <table className="params">
         <tbody>
@@ -462,7 +671,17 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
               <tr key={r.id} className={r.differsFromDefault ? "differs" : ""}>
                 <td title={p.description}>{r.id}</td>
                 <td>
-                  {p.kind === "bool" ? (
+                  {p.id === "retentive" && d?.drive ? (
+                    <Select
+                      value={block.params[r.id] === true ? "rto" : "ton"}
+                      options={[
+                        { value: "ton", label: "TON: a stop clears the time" },
+                        { value: "rto", label: "RTO: a stop keeps the time until a reset" },
+                      ]}
+                      onChange={(v) => setBlock((b) => void (b.params[r.id] = v === "rto"))}
+                      testId="timer-mode"
+                    />
+                  ) : p.kind === "bool" ? (
                     <input type="checkbox" checked={block.params[r.id] === true} onChange={(e) => setBlock((b) => void (b.params[r.id] = e.target.checked))} />
                   ) : (
                     <RangeField value={block.params[r.id] as RangeInput | undefined} unit={unit} onCommit={(v) => setBlock((b) => void (b.params[r.id] = v))} testId={`param-${r.id}`} />
@@ -518,6 +737,35 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
           <Row label="Start position">
             <Select value={String(block.startPosition ?? "")} options={Object.keys(block.positions)} onChange={(v) => setBlock((b) => void (b.startPosition = v))} />
           </Row>
+        </>
+      )}
+
+      {d?.drive && (
+        <>
+          <h4>Drive like a rung (optional)</h4>
+          <p className="muted small">
+            Instead of starting {block.id} from steps, let a condition drive it, like a timer on a ladder rung. While <b>IN when</b> is
+            true it runs; when it turns false it stops ({block.params["retentive"] === true ? "RTO: keeps its time" : "TON: clears its time and done"}).{" "}
+            <b>Reset when</b> clears it whenever true. Steps can still use {d.drive.stop}
+            {d.drive.reset ? ` and ${d.drive.reset}` : ""} on it.
+          </p>
+          <div className="sentence">
+            <span className="kw-strong">IN when</span>
+          </div>
+          <ConditionEditor
+            value={block.inWhen}
+            onChange={(c) => setBlock((b) => void (c ? (b.inWhen = c) : delete b.inWhen))}
+            emptyText="Not driven: started by steps"
+            testId="in-when"
+          />
+          {d.drive.reset && (
+            <>
+              <div className="sentence">
+                <span className="kw-strong">Reset when</span>
+              </div>
+              <ConditionEditor value={block.resetWhen} onChange={(c) => setBlock((b) => void (c ? (b.resetWhen = c) : delete b.resetWhen))} emptyText="No reset condition" testId="reset-when" />
+            </>
+          )}
         </>
       )}
 
@@ -618,8 +866,7 @@ function SignalPanel({ name }: { name: string }) {
   const cond = project.signals[name];
   if (!cond) return <div className="panel muted">Signal not found.</div>;
   const rename = (to: string) => {
-    if (!BLOCK_ID.test(to)) return notify("Signal names use letters, digits and _, starting with a letter.", "warn");
-    if (project.signals[to]) return notify(`There is already a signal ${to}.`, "warn");
+    if (!BLOCK_ID.test(to) || project.signals[to]) return;
     update((p) => renameEverywhere(p, { signals: new Map([[name, to]]) }));
     select({ kind: "signal", id: to });
   };
@@ -628,7 +875,7 @@ function SignalPanel({ name }: { name: string }) {
       <h3>Signal</h3>
       <p className="muted small">Named logic (AND / OR / NOT of device states and positions). Use it in steps, interlocks and rules.</p>
       <Row label="Name">
-        <TextField value={name} onCommit={rename} />
+        <IdField value={name} kind="signal" taken={Object.keys(project.signals)} onRename={rename} testId="signal-id" />
       </Row>
       <h4>True when</h4>
       <ConditionEditor physicalOnly value={cond} onChange={(c) => c && update((p) => void (p.signals[name] = c))} />

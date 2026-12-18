@@ -1,7 +1,7 @@
 import { type BlockDefinition, blockKey } from "./schema/block.js";
 import type { DefaultsFile } from "./schema/config.js";
 import { type Condition, forEachLeaf, isPhysical } from "./schema/condition.js";
-import type { ActionCall, ProjectFile } from "./schema/project.js";
+import { type ActionCall, type ProjectFile, handoff } from "./schema/project.js";
 import { rangeProblem, toRange } from "./schema/time.js";
 import type { BlockLibrary } from "./load.js";
 import type { Issue } from "./issues.js";
@@ -179,6 +179,32 @@ export function validateProject(
     });
   });
 
+  // ---- rung-style drive (IN when / reset when)
+  project.blocks.forEach((inst, bi) => {
+    const def = defs.get(inst.id);
+    const w = `blocks[${bi}] ${inst.id}`;
+    for (const key of ["inWhen", "resetWhen"] as const) {
+      const c = inst[key];
+      if (!c) continue;
+      checkCondition(c, `${w} > ${key}`);
+      if (def && !def.drive) add("error", `${w} > ${key}`, `${def.name} cannot be driven by a condition (only timers, timed processes and manual operations can)`);
+    }
+    if (def?.drive && inst.inWhen) {
+      const stepCalls = project.steps.filter((st) => st.actions.some((c) => {
+        const t = callTarget(c);
+        return t.block === inst.id && t.action === def.drive!.run;
+      }));
+      if (stepCalls.length) {
+        add(
+          "warning",
+          `${w} > inWhen`,
+          `${inst.id} is driven by "IN when" and also started by step "${stepCalls[0]!.name ?? stepCalls[0]!.id}". ` +
+            `Use one or the other: a step start runs until the time is up, but "IN when" stops it whenever its condition turns false.`,
+        );
+      }
+    }
+  });
+
   // ---- rules
   project.rules.forEach((rule, ri) => {
     const w = `rules[${ri}] ${rule.name}`;
@@ -225,7 +251,8 @@ export function validateProject(
   }
   const loadedPerCycle = project.steps.reduce((n, s) => n + (s.partLoaded === undefined ? 0 : s.partLoaded === true ? 1 : s.partLoaded), 0);
   const completedPerCycle = project.steps.reduce((n, s) => n + (s.partComplete === undefined ? 0 : s.partComplete === true ? 1 : s.partComplete), 0) || 1;
-  if (loadedPerCycle && loadedPerCycle !== completedPerCycle) {
+  const subs = project.subsystems ?? [];
+  if (loadedPerCycle && loadedPerCycle !== completedPerCycle && !subs.length) {
     add(
       "warning",
       "steps",
@@ -235,6 +262,97 @@ export function validateProject(
   if (!project.steps.some((s) => s.partComplete !== undefined)) {
     add("warning", "steps", `no step is marked Part complete, so the last step counts as one part. Tick "Part complete" on the step (or steps) that finish a part`);
   }
+  // ---- subsystems and buffers
+  const subIds = new Set<string>();
+  subs.forEach((sub, k) => {
+    const w = `subsystems[${k}] ${sub.id}`;
+    if (subIds.has(sub.id)) add("error", w, `subsystem id "${sub.id}" is used twice`);
+    subIds.add(sub.id);
+    const own = project.steps.filter((st) => st.subsystem === sub.id);
+    if (!own.length) add("error", w, `subsystem "${sub.name ?? sub.id}" has no steps`);
+    if (sub.cycleCompleteStep && !own.some((st) => st.id === sub.cycleCompleteStep)) {
+      add("error", `${w} > cycleCompleteStep`, `"${sub.cycleCompleteStep}" is not a step of this subsystem`);
+    }
+  });
+  const subName = (id: string | undefined) => (id ? (subs.find((x) => x.id === id)?.name ?? id) : "");
+  project.steps.forEach((st, i) => {
+    const w = `steps[${i}] ${st.id}`;
+    if (subs.length && !st.subsystem) add("error", w, `this machine has subsystems: choose which one step "${st.name ?? st.id}" belongs to`);
+    if (st.subsystem && !subIds.has(st.subsystem)) add("error", `${w} > subsystem`, `no subsystem named "${st.subsystem}"`);
+  });
+  if (subs.length && project.simulation.cycleCompleteStep) {
+    add("warning", "simulation.cycleCompleteStep", "with subsystems, each subsystem has its own cycle-complete step; this one is not used");
+  }
+  // each device is commanded by one subsystem only
+  if (subs.length) {
+    const commandedBy = new Map<string, Map<string, string>>();
+    for (const st of project.steps) {
+      if (!st.subsystem) continue;
+      for (const c of st.actions) {
+        const b = callTarget(c).block;
+        const m = commandedBy.get(b) ?? new Map<string, string>();
+        if (!m.has(st.subsystem)) m.set(st.subsystem, st.name ?? st.id);
+        commandedBy.set(b, m);
+      }
+    }
+    project.blocks.forEach((b, bi) => {
+      const m = commandedBy.get(b.id);
+      const w = `blocks[${bi}] ${b.id}`;
+      if (b.subsystem && !subIds.has(b.subsystem)) add("error", `${w} > subsystem`, `no subsystem named "${b.subsystem}"`);
+      if (!m) return;
+      const owners = [...m.keys()];
+      if (b.subsystem && owners.some((o) => o !== b.subsystem)) {
+        const other = owners.find((o) => o !== b.subsystem)!;
+        add("error", w, `${b.id} belongs to ${subName(b.subsystem)}, but step "${m.get(other)}" in ${subName(other)} commands it. Other subsystems may only read its state`);
+      } else if (owners.length > 1) {
+        add(
+          "error",
+          w,
+          `${b.id} is commanded by more than one subsystem (${owners.map((o) => `${subName(o)}: "${m.get(o)}"`).join(", ")}). ` +
+            `A device belongs to one subsystem; the others may only read it, or hand the part over through a buffer`,
+        );
+      }
+    });
+  }
+  const bufIds = new Set<string>();
+  const bufUse = new Map<string, { puts: string[]; takes: string[] }>();
+  (project.buffers ?? []).forEach((bf, k) => {
+    if (bufIds.has(bf.id)) add("error", `buffers[${k}] ${bf.id}`, `buffer id "${bf.id}" is used twice`);
+    bufIds.add(bf.id);
+    bufUse.set(bf.id, { puts: [], takes: [] });
+    if (bf.initial > bf.capacity) add("error", `buffers[${k}] ${bf.id}`, `starts with ${bf.initial} parts but holds only ${bf.capacity}`);
+  });
+  project.steps.forEach((st, i) => {
+    for (const [key, list] of [["takesFrom", "takes"], ["putsInto", "puts"]] as const) {
+      const h = st[key];
+      if (!h) continue;
+      const { buffer, count } = handoff(h);
+      const w = `steps[${i}] ${st.id} > ${key}`;
+      const use = bufUse.get(buffer);
+      if (!use) {
+        add("error", w, `no buffer named "${buffer}"`);
+        continue;
+      }
+      use[list].push(st.subsystem ?? "");
+      const cap = project.buffers.find((x) => x.id === buffer)!.capacity;
+      if (count > cap) add("error", w, `${count} parts at once, but ${buffer} holds only ${cap}`);
+    }
+    if (st.takesFrom && st.putsInto && handoff(st.takesFrom).buffer === handoff(st.putsInto).buffer) {
+      add("error", `steps[${i}] ${st.id}`, `takes from and puts into the same buffer`);
+    }
+  });
+  for (const [bid, use] of bufUse) {
+    const id = project.buffers.find((x) => x.id === bid)?.name ?? bid;
+    if (use.puts.length && !use.takes.length) add("warning", `buffers ${id}`, `parts are put into ${id} but no step takes them out, so it fills up and the subsystem putting them in stops`);
+    if (use.takes.length && !use.puts.length) {
+      const initial = project.buffers.find((x) => x.id === bid)!.initial;
+      add("warning", `buffers ${id}`, `parts are taken from ${id} but no step puts any in${initial ? ` (it starts with ${initial})` : ""}, so the subsystem taking them runs out`);
+    }
+    if (!use.takes.length && !use.puts.length) add("warning", `buffers ${id}`, `no step puts parts into ${id} or takes them out`);
+    const same = use.puts.find((x) => use.takes.includes(x) && x);
+    if (same) add("warning", `buffers ${id}`, `${subName(same)} both puts parts into ${id} and takes them out`);
+  }
+
   if (open.fileIsNewerRevision) {
     add("warning", "savedWith", `saved with newer revision v${project.savedWith}; it opens because only the revision differs`);
   }

@@ -4,6 +4,8 @@ export type StepStatus = "pending" | "armed" | "running" | "done";
 
 /** What the condition evaluator can ask the running simulation. */
 export interface ConditionWorld {
+  /** Test bench: a test about something outside the subsystem under test, forced on or off (undefined: not forced). */
+  forced?: (leaf: Condition) => boolean | undefined;
   now: number;
   /** Part the condition is evaluated for. */
   part: number;
@@ -35,6 +37,8 @@ export function evaluate(c: Condition, w: ConditionWorld, mode: "full" | "sequen
   if ("any" in c) return c.any.some((x) => evaluate(x, w, mode));
   if ("not" in c) return mode === "sequence" && mentionsDevice(c.not) ? true : !evaluate(c.not, w, mode);
   if ("signal" in c) return mode === "sequence" ? true : evaluate(w.signal(c.signal), w, mode);
+  const f = w.forced?.(c);
+  if (f !== undefined) return mode === "sequence" ? true : f;
   if ("block" in c) {
     if (mode === "sequence") return true;
     const range = positionRange(c);
@@ -77,6 +81,7 @@ export function unmet(c: Condition, w: ConditionWorld): string[] {
   if ("any" in c) return [`none of: ${c.any.map(d).join(" / ")}`];
   if ("not" in c) return [`NOT (${d(c.not)}) is false`];
   if ("signal" in c) return [`${c.signal} (${unmet(w.signal(c.signal), w).join("; ")})`];
+  if (w.forced?.(c) === false) return [`${d(c)} (forced off)`];
   if ("block" in c && "position" in c) {
     return [`${d(c)} (it is at ${round(w.blockPosition(c.block))} mm)`];
   }
