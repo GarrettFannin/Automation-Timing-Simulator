@@ -93,7 +93,11 @@ function sources(c: Condition): { id: string; kind: "block" | "signal"; text: st
   for (const l of leaves(c)) {
     const x = l.leaf;
     if ("signal" in x) out.push({ id: `sig:${x.signal}`, kind: "signal", text: l.direct ? "" : "(in OR/NOT)" });
-    else if ("block" in x) out.push({ id: `blk:${x.block}`, kind: "block", text: describeCondition(x).replace(`${x.block} `, "") + (l.direct ? "" : " (in OR/NOT)") });
+    else if ("distance" in x) {
+      const t = describeCondition(x) + (l.direct ? "" : " (in OR/NOT)");
+      out.push({ id: `blk:${x.block}`, kind: "block", text: t.replace(`${x.block} `, "") });
+      out.push({ id: `blk:${x.distance.to}`, kind: "block", text: t });
+    } else if ("block" in x) out.push({ id: `blk:${x.block}`, kind: "block", text: describeCondition(x).replace(`${x.block} `, "") + (l.direct ? "" : " (in OR/NOT)") });
     else if ("after" in x) out.push({ id: `blk:${x.after.split(".")[0]}`, kind: "block", text: describeCondition(x) });
   }
   return out;

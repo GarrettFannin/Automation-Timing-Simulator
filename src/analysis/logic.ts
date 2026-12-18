@@ -1,5 +1,5 @@
 import type { Action, BlockDefinition } from "../schema/block.js";
-import { type Condition, describeCondition, forEachLeaf, inRange, positionRange, stepNamer } from "../schema/condition.js";
+import { type Condition, blocksOfLeaf, describeCondition, forEachLeaf, inRange, positionRange, stepNamer } from "../schema/condition.js";
 import { type ProjectFile, handoff } from "../schema/project.js";
 import type { BlockLibrary } from "../load.js";
 import { callTarget, definitionFor } from "../validateProject.js";
@@ -161,6 +161,8 @@ function checkPart(project: ProjectFile, library: BlockLibrary, mode: "all" | "s
     }
     // devices driven by "IN when" change by themselves; this check cannot follow them
     if ("block" in c && rungDriven.has(c.block)) return [];
+    // the distance between two moving axes is left to the simulation
+    if ("distance" in c) return [];
     return [c];
   };
 
@@ -484,7 +486,7 @@ function checkPart(project: ProjectFile, library: BlockLibrary, mode: "all" | "s
       }
     }
     const everTrue = (leaf: Leaf) => {
-      if (!("block" in leaf) || !reachableStates.has(leaf.block) || rungDriven.has(leaf.block)) return true;
+      if (!("block" in leaf) || "distance" in leaf || !reachableStates.has(leaf.block) || rungDriven.has(leaf.block)) return true;
       const range = positionRange(leaf);
       if (range) {
         const ps = reachablePos.get(leaf.block)!;
@@ -538,9 +540,11 @@ function checkPart(project: ProjectFile, library: BlockLibrary, mode: "all" | "s
       }
       return [{ leaf: c, negated }];
     };
-    const blocksMentioned = (c: Condition) => new Set(literals(c).flatMap((l) => ("block" in l.leaf ? [l.leaf.block] : [])));
+    const blocksMentioned = (c: Condition) => new Set(literals(c).flatMap((l) => blocksOfLeaf(l.leaf)));
     const canMakeTrue = (lit: Literal, block: string, action: Action, targets: number[]) => {
       const leaf = lit.leaf;
+      // either axis moving can bring two axes closer together or further apart
+      if ("distance" in leaf) return (leaf.block === block || leaf.distance.to === block) && action.needsTarget;
       if (!("block" in leaf) || leaf.block !== block) return false;
       const range = positionRange(leaf);
       if (range) {

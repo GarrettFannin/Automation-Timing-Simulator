@@ -30,6 +30,7 @@ const blocksIn = (c: Condition | undefined, out = new Set<string>()) => {
   if (c)
     forEachLeaf(c, (l) => {
       if ("block" in l) out.add(l.block);
+      if ("distance" in l) out.add(l.distance.to);
       if ("after" in l) out.add(l.after.split(".")[0]!);
     });
   return out;

@@ -151,6 +151,24 @@ the move before and only changes when this move starts, so the move would wait f
 
 Hold time is reported ("Held by interlocks"), so an interlock that costs cycle time shows up.
 
+### Distance between two axes
+
+```yaml
+{ block: Axis2, distance: { to: Axis1, above: 300 } }        # more than 300 mm apart
+{ block: Axis2, distance: { to: Axis1, below: 300 } }        # within ±300 mm of each other
+{ block: Axis2, distance: { to: Axis1, above: 300, offset: -2000, commanded: true } }
+```
+
+The distance is |Axis2 − (Axis1 + offset)|. `offset` is for axes whose zero points differ (default 0).
+`commanded: true` compares the commanded positions (move targets) instead of the actual ones. To hold a move
+while two axes are within ±N mm, give the interlock `requires: { block: A, distance: { to: B, above: N } }`.
+
+- **Actual positions** (default): the interlock is checked when the move is commanded and holds it until the
+  axes are far enough apart; a move that has started is not stopped if the other axis comes close afterwards. Use
+  a rule to catch that: rules are checked continuously, also in the middle of moves.
+- **Commanded positions**: in an interlock on a move, this axis's commanded position is the target of the move
+  being checked, so the interlock asks "is my target far enough from where the other axis is going?".
+
 ### Rules: what must never happen
 
 ```yaml

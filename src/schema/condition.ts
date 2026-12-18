@@ -11,6 +11,11 @@ import { RangeInput } from "./time.js";
  *   { block: Carriage3, position: { below: 2500 } }     axis position (below / above, mm)
  *   { block: Carriage3, commanded: { below: 2500 } }    axis commanded position: the target of the move the PLC
  *                                                       last started (the start position before any move)
+ *   { block: Carriage1, distance: { to: Carriage2, below: 300 } }
+ *                                                       two axes: |Carriage1 - Carriage2| < 300 mm (above: more
+ *                                                       than); offset: Carriage2's position + offset is compared
+ *                                                       (axes with different zero points); commanded: true
+ *                                                       compares the commanded positions instead
  *   { step: load, is: done }                            a step's state: started | running | done | not_started
  *   { step: unload, is: done, part: previous }          ... for the part ahead
  *   { after: Clamp.extend.clear_for_motion }            a moment has happened (for this part)
@@ -30,10 +35,20 @@ export type Condition =
   | { block: string; is: string }
   | { block: string; position: { below?: number; above?: number } }
   | { block: string; commanded: { below?: number; above?: number } }
+  | { block: string; distance: AxisDistance }
   | { step: string; is: "started" | "running" | "done" | "not_started"; part?: "this" | "previous" }
   | { after: string; part?: "this" | "previous"; delay?: RangeInput }
   | { afterStep: string; event: "started" | "done"; part?: "this" | "previous"; delay?: RangeInput }
   | { signal: string };
+
+/** Distance between two axes: |block - (to + offset)| compared with below / above, mm. */
+export interface AxisDistance {
+  to: string;
+  below?: number;
+  above?: number;
+  offset?: number;
+  commanded?: boolean;
+}
 
 export const Condition: z.ZodType<Condition> = z.lazy(() =>
   z.union([
@@ -51,6 +66,18 @@ export const Condition: z.ZodType<Condition> = z.lazy(() =>
       block: BlockRef,
       commanded: z
         .strictObject({ below: z.number().optional(), above: z.number().optional() })
+        .refine((p) => p.below !== undefined || p.above !== undefined, "give below and/or above"),
+    }),
+    z.strictObject({
+      block: BlockRef,
+      distance: z
+        .strictObject({
+          to: BlockRef,
+          below: z.number().min(0).optional(),
+          above: z.number().min(0).optional(),
+          offset: z.number().optional(),
+          commanded: z.boolean().optional(),
+        })
         .refine((p) => p.below !== undefined || p.above !== undefined, "give below and/or above"),
     }),
     z.strictObject({
@@ -107,11 +134,30 @@ export function describeCondition(c: Condition, names?: StepNamer): string {
     return `${range.block} ${range.commanded ? "commanded position" : "position"} ${bits.join(" and ")} mm`;
   }
   if ("block" in c && "is" in c) return `${c.block} is ${c.is}`;
+  if ("distance" in c) return describeDistance(c.block, c.distance);
   if ("signal" in c) return c.signal;
   if ("step" in c) return `step ${sn(c.step)} ${c.is.replace("_", " ")}${part(c.part)}`;
   if ("afterStep" in c) return `step ${sn(c.afterStep)} ${c.event}${delay(c.delay)}${part(c.part)}`;
   if (!("after" in c)) return "";
   return `${c.after}${delay(c.delay)}${part(c.part)}`;
+}
+
+/** "Carriage1 is within 300 mm of Carriage2" (or "more than", with the offset and which positions). */
+export function describeDistance(block: string, d: AxisDistance): string {
+  const of = `${d.to}${d.offset ? ` ${d.offset > 0 ? "+" : "-"} ${Math.abs(d.offset)} mm` : ""}`;
+  const pos = d.commanded ? " (commanded positions)" : "";
+  const bits = [];
+  if (d.below !== undefined) bits.push(`within ${d.below} mm of ${of}`);
+  if (d.above !== undefined) bits.push(`more than ${d.above} mm from ${of}`);
+  return `${block} is ${bits.join(" and ")}${pos}`;
+}
+
+/** The two axes a condition leaf mentions (a distance test mentions both). */
+export function blocksOfLeaf(c: Condition): string[] {
+  if ("distance" in c) return [c.block, c.distance.to];
+  if ("block" in c) return [c.block];
+  if ("after" in c) return [c.after.split(".")[0]!];
+  return [];
 }
 
 /** For an axis position test (actual or commanded): the block, the limits and which position. */

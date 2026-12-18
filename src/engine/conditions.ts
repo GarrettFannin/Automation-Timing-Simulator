@@ -1,4 +1,4 @@
-import { type Condition, describeCondition, inRange, positionRange } from "../schema/condition.js";
+import { type AxisDistance, type Condition, describeCondition, inRange, positionRange } from "../schema/condition.js";
 
 export type StepStatus = "pending" | "armed" | "running" | "done";
 
@@ -6,6 +6,8 @@ export type StepStatus = "pending" | "armed" | "running" | "done";
 export interface ConditionWorld {
   /** Test bench: a test about something outside the subsystem under test, forced on or off (undefined: not forced). */
   forced?: (leaf: Condition) => boolean | undefined;
+  /** Interlock check of a move: its target, used as the axis's commanded position by distance tests. */
+  pendingTarget?: { block: string; target: number };
   now: number;
   /** Part the condition is evaluated for. */
   part: number;
@@ -41,6 +43,7 @@ export function evaluate(c: Condition, w: ConditionWorld, mode: "full" | "sequen
   if (f !== undefined) return mode === "sequence" ? true : f;
   if ("block" in c) {
     if (mode === "sequence") return true;
+    if ("distance" in c) return inRange(axisGap(c.block, c.distance, w), c.distance, EPS);
     const range = positionRange(c);
     if (range) return inRange(range.commanded ? w.blockCommanded(c.block) : w.blockPosition(c.block), range, EPS);
     return "is" in c && w.blockState(c.block) === c.is;
@@ -82,6 +85,7 @@ export function unmet(c: Condition, w: ConditionWorld): string[] {
   if ("not" in c) return [`NOT (${d(c.not)}) is false`];
   if ("signal" in c) return [`${c.signal} (${unmet(w.signal(c.signal), w).join("; ")})`];
   if (w.forced?.(c) === false) return [`${d(c)} (forced off)`];
+  if ("distance" in c) return [`${d(c)} (they are ${round(axisGap(c.block, c.distance, w))} mm apart)`];
   if ("block" in c && "position" in c) {
     return [`${d(c)} (it is at ${round(w.blockPosition(c.block))} mm)`];
   }
@@ -93,3 +97,10 @@ export function unmet(c: Condition, w: ConditionWorld): string[] {
 }
 
 const round = (x: number) => Math.round(x * 10) / 10;
+
+/** |a - (b + offset)|: actual positions, or commanded ones. */
+export function axisGap(a: string, d: AxisDistance, w: Pick<ConditionWorld, "blockPosition" | "blockCommanded" | "pendingTarget">): number {
+  const cmd = (id: string) => (w.pendingTarget?.block === id ? w.pendingTarget.target : w.blockCommanded(id));
+  const pos = d.commanded ? cmd : w.blockPosition;
+  return Math.abs(pos(a) - (pos(d.to) + (d.offset ?? 0)));
+}

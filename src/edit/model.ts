@@ -102,6 +102,7 @@ export function renameInCondition(c: Condition, r: Renames): Condition {
   if ("any" in c) return { any: c.any.map((x) => renameInCondition(x, r)) };
   if ("not" in c) return { not: renameInCondition(c.not, r) };
   if ("signal" in c) return { signal: r.signals?.get(c.signal) ?? c.signal };
+  if ("distance" in c) return { ...c, block: b(c.block), distance: { ...c.distance, to: b(c.distance.to) } };
   if ("block" in c) return { ...c, block: b(c.block) };
   if ("step" in c) return { ...c, step: s(c.step) };
   if ("afterStep" in c) return { ...c, afterStep: s(c.afterStep) };

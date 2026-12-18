@@ -59,7 +59,10 @@ export function handshakesOf(project: ProjectFile, sub: string): Handshake[] {
 
 function foreignOwner(leaf: Condition, sub: string, owners: Map<string, string>, subOfStep: Map<string, string>): string | undefined {
   let other: string | undefined;
-  if ("block" in leaf) other = owners.get(leaf.block);
+  if ("distance" in leaf) {
+    const a = owners.get(leaf.block);
+    other = a && a !== sub ? a : owners.get(leaf.distance.to);
+  } else if ("block" in leaf) other = owners.get(leaf.block);
   else if ("step" in leaf) other = subOfStep.get(leaf.step);
   else if ("afterStep" in leaf) other = subOfStep.get(leaf.afterStep);
   else if ("after" in leaf) other = owners.get(leaf.after.split(".")[0]!);

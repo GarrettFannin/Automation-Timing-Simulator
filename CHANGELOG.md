@@ -2,6 +2,20 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.16.00
+
+- **Distance between two axes** as a condition, for interlocks, rules, signals and steps:
+  "Axis2 is more than 300 mm from Axis1" or "is within 300 mm of". Optional offset (for axes whose zero points
+  differ) and a choice of actual or commanded positions.
+  - Interlock example: *Hold Axis2 move until Axis2 is more than 300 mm from Axis1* holds the move while the two
+    are within ±300 mm, and releases it the moment they are not.
+  - On commanded positions, an interlock on a move compares **that move's target** with the other axis's
+    commanded position, so a move toward the other axis is held before it starts.
+  - A rule `never: Axis1 is within 50 mm of Axis2` is caught in the middle of a move, at the exact time.
+- The logic check counts such an interlock as protecting a rule about the two axes.
+- File format: condition `{ block: A, distance: { to: B, below | above, offset?, commanded? } }`. Files using it
+  do not open in 00.15.
+
 ## 00.15.00
 
 - **Copy, cut and paste** of steps and devices: Ctrl+C / Ctrl+X / Ctrl+V (or the Edit menu) when not typing in a

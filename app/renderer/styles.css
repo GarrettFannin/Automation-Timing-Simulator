@@ -283,3 +283,4 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .canvas > .live { flex: 1; }
 .confirm { border: 1px solid #f0a0a0; background: #fff6f6; border-radius: 6px; padding: 8px 10px; margin: 6px 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .confirm .btnrow { margin: 0; align-items: center; }
+.distance-leaf { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }

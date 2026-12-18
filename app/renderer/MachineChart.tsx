@@ -74,7 +74,12 @@ function handshakes(project: ProjectFile): { from: string; to: string; what: str
         }
         return;
       }
-      if ("block" in leaf) {
+      if ("distance" in leaf) {
+        // the axis that is not the reader's own
+        const pick = owners.get(leaf.block) !== reader ? leaf.block : leaf.distance.to;
+        other = owners.get(pick);
+        what = pick;
+      } else if ("block" in leaf) {
         other = owners.get(leaf.block);
         what = leaf.block;
       } else if ("step" in leaf || "afterStep" in leaf) {

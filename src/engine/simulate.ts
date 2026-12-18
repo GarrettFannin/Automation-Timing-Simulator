@@ -1,5 +1,5 @@
 import type { Action, At } from "../schema/block.js";
-import { type Condition, describeCondition, forEachLeaf, inRange, stepNamer } from "../schema/condition.js";
+import { type AxisDistance, type Condition, describeCondition, forEachLeaf, inRange, stepNamer } from "../schema/condition.js";
 import type { Step } from "../schema/project.js";
 import type { RangeInput } from "../schema/time.js";
 import { callTarget } from "../validateProject.js";
@@ -338,6 +338,8 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   // ---- which delays and position thresholds the conditions use (for wake-ups)
   const delaysByMoment = new Map<string, Set<number>>();
   const thresholdsByBlock = new Map<string, Set<number>>();
+  /** Distance tests between two axes (actual positions): their limits are crossed while either moves. */
+  const distanceTests: { a: string; d: AxisDistance }[] = [];
   const delayMs = (c: { delay?: unknown }) => (c.delay === undefined ? 0 : pick(c.delay as RangeInput, "time", model.mode));
   const noteCondition = (c: Condition | undefined, seen = new Set<string>()) => {
     if (!c) return;
@@ -347,6 +349,8 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
           seen.add(leaf.signal);
           noteCondition(project.signals[leaf.signal], seen);
         }
+      } else if ("distance" in leaf) {
+        if (!leaf.distance.commanded) distanceTests.push({ a: leaf.block, d: leaf.distance });
       } else if ("position" in leaf) {
         const set = thresholdsByBlock.get(leaf.block) ?? new Set<number>();
         if (leaf.position.below !== undefined) set.add(leaf.position.below);
@@ -373,6 +377,47 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   }
 
   const wake = (t: number) => q.push(t, () => {});
+
+  /**
+   * When an axis starts to move, find when the distance to each axis it is compared with crosses a limit
+   * (sampled over both moves, then narrowed down by bisection) and wake the simulation just after.
+   */
+  const posOf = (id: string, t: number) => {
+    const x = blocks.get(id)!;
+    return x.motion ? positionAt(x.motion, Math.min(t, x.motion.t0 + x.motion.durationMs)) : x.pos;
+  };
+  const wakeOnDistance = (moved: string) => {
+    for (const { a, d } of distanceTests) {
+      if (a !== moved && d.to !== moved) continue;
+      const ends = [a, d.to].map((id) => blocks.get(id)!.motion).filter((m) => m !== undefined).map((m) => m!.t0 + m!.durationMs);
+      const tEnd = Math.max(now, ...ends);
+      if (tEnd <= now) continue;
+      const gap = (t: number) => Math.abs(posOf(a, t) - (posOf(d.to, t) + (d.offset ?? 0)));
+      for (const limit of [d.below, d.above]) {
+        if (limit === undefined) continue;
+        const f = (t: number) => gap(t) - limit;
+        const N = 64;
+        let t0 = now;
+        let f0 = f(t0);
+        for (let k = 1; k <= N; k++) {
+          const t1 = now + ((tEnd - now) * k) / N;
+          const f1 = f(t1);
+          if (f0 === 0 || f0 * f1 < 0) {
+            let lo = t0;
+            let hi = t1;
+            for (let i = 0; i < 40; i++) {
+              const mid = (lo + hi) / 2;
+              if (f(lo) * f(mid) <= 0) hi = mid;
+              else lo = mid;
+            }
+            wake(hi + 1e-6);
+          }
+          t0 = t1;
+          f0 = f1;
+        }
+      }
+    }
+  };
 
   // ---- which sequence owns each device (the one whose steps command it, or its subsystem setting)
   const blockSeq = new Map<string, number>();
@@ -562,6 +607,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
           const tc = timeAtPosition(profile, x);
           if (tc !== undefined) wake(tc + 1e-6);
         }
+        wakeOnDistance(b.m.id);
       });
       at(phaseStart + profile.durationMs, () => {
         b.motion = undefined;
@@ -594,7 +640,9 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
         const target = call.to === undefined ? undefined : typeof call.to === "number" ? call.to : b.m.positions[call.to]!;
         if (target === undefined || !inRange(target, il.whenTarget)) continue;
       }
-      const w = world(0);
+      // a distance test on commanded positions compares this move's own target, not the one before
+      const target = call.to === undefined ? undefined : typeof call.to === "number" ? call.to : b.m.positions[call.to]!;
+      const w = { ...world(0), ...(target !== undefined ? { pendingTarget: { block: b.m.id, target } } : {}) };
       if (!evaluate(il.requires, w)) return { il, why: unmet(il.requires, w).join("; ") };
     }
     return undefined;
@@ -924,7 +972,10 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       if ("signal" in leaf && !seen.has(leaf.signal)) {
         seen.add(leaf.signal);
         blocksIn(project.signals[leaf.signal]!, seen, out);
-      } else if ("block" in leaf) out.add(leaf.block);
+      } else if ("block" in leaf) {
+        out.add(leaf.block);
+        if ("distance" in leaf) out.add(leaf.distance.to);
+      }
     });
     return out;
   };

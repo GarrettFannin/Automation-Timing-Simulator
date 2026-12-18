@@ -3,13 +3,14 @@ import type { RangeInput } from "../../src/schema/time.js";
 import { useStore } from "./store.js";
 import { NumberField, RangeField, Select } from "./fields.js";
 
-type LeafKind = "block" | "position" | "commanded" | "step" | "signal" | "after" | "afterStep";
+type LeafKind = "block" | "position" | "commanded" | "distance" | "step" | "signal" | "after" | "afterStep";
 type AddKind = LeafKind | "all" | "any" | "not";
 
 const KIND_LABEL: Record<AddKind, string> = {
   block: "Device is in a state",
   position: "Axis position above / below",
   commanded: "Axis commanded position (move target)",
+  distance: "Distance between two axes",
   signal: "Signal is true",
   step: "Step state",
   after: "After a device moment (+ delay)",
@@ -31,7 +32,7 @@ export function ConditionEditor(props: {
   testId?: string;
 }) {
   const { project, def } = useStore();
-  const leafKinds: LeafKind[] = props.physicalOnly ? ["block", "position", "commanded", "signal"] : ["block", "position", "commanded", "signal", "step", "after", "afterStep"];
+  const leafKinds: LeafKind[] = props.physicalOnly ? ["block", "position", "commanded", "distance", "signal"] : ["block", "position", "commanded", "distance", "signal", "step", "after", "afterStep"];
   const addKinds: AddKind[] = [...leafKinds, "all", "any", "not"];
 
   const firstAxis = project.blocks.find((b) => def(b.type)?.axis);
@@ -43,6 +44,10 @@ export function ConditionEditor(props: {
         return { block: b?.id ?? "Block", is: bd?.initialState ?? "state" };
       case "position":
         return { block: firstAxis?.id ?? b?.id ?? "Axis", position: { below: 0 } };
+      case "distance": {
+        const axes = project.blocks.filter((x) => def(x.type)?.axis);
+        return { block: axes[0]?.id ?? b?.id ?? "Axis", distance: { to: axes[1]?.id ?? axes[0]?.id ?? "Axis2", above: 100 } };
+      }
       case "commanded":
         return { block: firstAxis?.id ?? b?.id ?? "Axis", commanded: { below: 0 } };
       case "signal":
@@ -158,6 +163,49 @@ export function ConditionEditor(props: {
           <span className="kw">is</span>
           <Select value={c.is} options={d?.states ?? [c.is]} onChange={(v) => set({ block: c.block, is: v })} />
         </>
+      );
+    }
+    if ("distance" in c) {
+      const dd = c.distance;
+      const axes = project.blocks.filter((b) => def(b.type)?.axis).map((b) => b.id);
+      const side = dd.below !== undefined ? "within" : "apart";
+      const mm = dd.below ?? dd.above ?? 0;
+      const make = (p: Partial<{ block: string; to: string; side: string; mm: number; offset: number; commanded: boolean }>): Condition => {
+        const sd = p.side ?? side;
+        const n = p.mm ?? mm;
+        const off = p.offset ?? dd.offset ?? 0;
+        const cmd = p.commanded ?? dd.commanded ?? false;
+        return {
+          block: p.block ?? c.block,
+          distance: { to: p.to ?? dd.to, ...(sd === "within" ? { below: n } : { above: n }), ...(off ? { offset: off } : {}), ...(cmd ? { commanded: true } : {}) },
+        };
+      };
+      return (
+        <span className="distance-leaf" data-testid="distance-leaf">
+          <Select value={c.block} options={axes.length ? axes : blockIds} onChange={(v) => set(make({ block: v }))} />
+          <Select
+            value={side}
+            options={[
+              { value: "apart", label: "is more than" },
+              { value: "within", label: "is within" },
+            ]}
+            onChange={(v) => set(make({ side: v }))}
+          />
+          <NumberField value={mm} width={60} onCommit={(n) => set(make({ mm: Math.max(0, n ?? 0) }))} />
+          <span className="unit">mm {side === "within" ? "of" : "from"}</span>
+          <Select value={dd.to} options={axes.length ? axes : blockIds} onChange={(v) => set(make({ to: v }))} />
+          <span className="kw" title="Added to the second axis's position, for axes whose zero points differ">offset</span>
+          <NumberField value={dd.offset ?? 0} width={56} onCommit={(n) => set(make({ offset: n ?? 0 }))} />
+          <span className="unit">mm</span>
+          <Select
+            value={dd.commanded ? "commanded" : "actual"}
+            options={[
+              { value: "actual", label: "actual positions" },
+              { value: "commanded", label: "commanded positions" },
+            ]}
+            onChange={(v) => set(make({ commanded: v === "commanded" }))}
+          />
+        </span>
       );
     }
     if ("block" in c && ("position" in c || "commanded" in c)) {
