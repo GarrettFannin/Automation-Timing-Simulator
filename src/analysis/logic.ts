@@ -106,6 +106,8 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
   const seenLoops = new Set<string>();
   const walk = (start: number, at: number, path: { sub: number; buf: string }[]) => {
     for (const e of edges(at)) {
+      // a subsystem that fills a buffer and empties it itself is not waiting for anyone
+      if (e.to === at) continue;
       const next = [...path, { sub: at, buf: e.buf }];
       if (e.to === start) {
         const key = [...next.map((x) => x.buf)].sort().join(",");

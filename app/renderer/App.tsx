@@ -19,6 +19,7 @@ import { Inspector } from "./Inspector.js";
 import { MACHINE, useStore } from "./store.js";
 import { MachineChart, bufPos, subPos } from "./MachineChart.js";
 import { LiveView } from "./LiveView.js";
+import { useClipOps } from "./clipOps.js";
 
 type Tab = "steps" | "devices" | "results" | "live";
 
@@ -46,6 +47,8 @@ export function App() {
   const [tab, setTab] = useState<Tab>("steps");
   const [modal, setModal] = useState<ModalSpec | undefined>();
   const [selectedSteps, setSelectedSteps] = useState<string[]>([]);
+  const [selectedBlocks, setSelectedBlocks] = useState<string[]>([]);
+  const clipOps = useClipOps();
   const [run, setRun] = useState<RunResult | undefined>();
   const [running, setRunning] = useState(false);
   const [problemsOpen, setProblemsOpen] = useState(true);
@@ -386,6 +389,52 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [env]);
+  // ---- copy, cut and paste of steps and devices (Edit menu and Ctrl+C / X / V, when not typing in a box)
+  const picked = (): { kind: "steps" | "blocks"; ids: string[] } | undefined => {
+    const sel = store.selection;
+    if (tab === "devices") {
+      const ids = selectedBlocks.length ? selectedBlocks : sel.kind === "block" ? [sel.id] : [];
+      return ids.length ? { kind: "blocks", ids } : undefined;
+    }
+    if (tab === "steps") {
+      const ids = selectedSteps.filter((id) => project.steps.some((x) => x.id === id));
+      const list = ids.length ? ids : sel.kind === "step" ? [sel.id] : [];
+      if (list.length) return { kind: "steps", ids: list };
+    }
+    if (sel.kind === "block") return { kind: "blocks", ids: [sel.id] };
+    if (sel.kind === "step") return { kind: "steps", ids: [sel.id] };
+    return undefined;
+  };
+  const clipRef = useRef({ picked, clipOps, setTab });
+  clipRef.current = { picked, clipOps, setTab };
+  useEffect(() => {
+    const onClip = (verb: "copy" | "cut" | "paste") => (e: ClipboardEvent) => {
+      if (isTyping() || document.querySelector(".modal")) return;
+      const { picked: pk, clipOps: ops, setTab: st } = clipRef.current;
+      if (verb === "paste") {
+        const kind = ops.paste();
+        if (!kind) return;
+        st(kind === "steps" ? "steps" : "devices");
+      } else {
+        const what = pk();
+        if (!what) return;
+        if (verb === "copy") ops.copy(what.kind, what.ids);
+        else ops.cut(what.kind, what.ids);
+      }
+      e.preventDefault();
+    };
+    const c = onClip("copy");
+    const x = onClip("cut");
+    const v = onClip("paste");
+    document.addEventListener("copy", c);
+    document.addEventListener("cut", x);
+    document.addEventListener("paste", v);
+    return () => {
+      document.removeEventListener("copy", c);
+      document.removeEventListener("cut", x);
+      document.removeEventListener("paste", v);
+    };
+  }, []);
   useEffect(() => env.api.setDirty(dirty), [dirty, env]);
   useEffect(() => {
     document.title = `${dirty ? "● " : ""}${project.name} – Automation Timing Simulator ${env.appVersion}`;
@@ -480,6 +529,7 @@ export function App() {
                     </button>
                   ))}
                   <span className="grow" />
+                  <PasteButton onPasted={(k) => setTab(k === "steps" ? "steps" : "devices")} />
                   <button onClick={addSubsystem} data-testid="add-subsystem">
                     + Subsystem
                   </button>
@@ -491,6 +541,7 @@ export function App() {
                 <>
                   <span className="muted small">One sequence of steps.</span>
                   <span className="grow" />
+                  <PasteButton onPasted={(k) => setTab(k === "steps" ? "steps" : "devices")} />
                   <button onClick={addSubsystem} data-testid="add-subsystem" title="Split the machine into subsystems that run at the same time (stations, cells), handing parts over through buffers">
                     + Subsystem
                   </button>
@@ -512,7 +563,7 @@ export function App() {
           ))}
           {tab === "devices" && (
             <ReactFlowProvider key={`d${store.docId}:${scope}`}>
-              <DeviceDiagram />
+              <DeviceDiagram onSelectionIds={setSelectedBlocks} />
             </ReactFlowProvider>
           )}
           {tab === "live" &&
@@ -609,6 +660,31 @@ export function App() {
       select({ kind: "signal", id: sig[1]! });
     }
   }
+}
+
+/** Shown while something is on the clipboard: pastes into the subsystem shown (or selected). */
+function PasteButton(props: { onPasted: (kind: "steps" | "blocks") => void }) {
+  const ops = useClipOps();
+  const { project } = useStore();
+  if (!ops.clip) return null;
+  const n = ops.clip.items.length;
+  const what = ops.clip.kind === "steps" ? `step${n > 1 ? "s" : ""}` : `device${n > 1 ? "s" : ""}`;
+  const to = ops.target();
+  const where = project.subsystems.length ? (to ? ` into ${project.subsystems.find((x) => x.id === to)?.name ?? to}` : " (open or select a subsystem to choose where)") : "";
+  return (
+    <button
+      onClick={() => {
+        const k = ops.paste();
+        if (k) props.onPasted(k);
+      }}
+      data-testid="paste"
+      title={`${ops.clip.cut ? "Move" : "Paste a copy of"} the ${what}${where} (Ctrl+V)`}
+    >
+      📋 Paste {n} {what}
+      {ops.clip.cut ? " (cut)" : ""}
+      {to ? ` → ${project.subsystems.find((x) => x.id === to)?.name ?? to}` : ""}
+    </button>
+  );
 }
 
 function isTyping() {

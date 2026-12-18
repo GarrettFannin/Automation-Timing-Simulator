@@ -67,6 +67,14 @@ step boxes show ⇥ TAKES FROM and ⇤ PUTS INTO.
 
 Working on one subsystem at a time keeps each chart small, however big the machine.
 
+**Moving steps and devices between subsystems**: select them (Shift or Ctrl for several), **Ctrl+X**, open the
+other subsystem, **Ctrl+V**. They keep their ids, so nothing that refers to them breaks, and devices only those
+steps command move with them. **Ctrl+C** / **Ctrl+V** pastes copies with new ids instead. The same works with the
+Copy / Cut buttons in the step and device panels and the 📋 Paste button above the chart.
+
+**Deleting a subsystem**: Delete subsystem… asks whether to move its steps to another subsystem or delete them too.
+Deleting the last subsystem turns the machine back into one sequence and keeps its steps.
+
 ## Devices & interlocks
 
 - **Place a device**: click its type on the left. It gets every value **in full from today's company defaults**.

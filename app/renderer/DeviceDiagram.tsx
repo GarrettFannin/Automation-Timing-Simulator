@@ -99,7 +99,7 @@ function sources(c: Condition): { id: string; kind: "block" | "signal"; text: st
   return out;
 }
 
-export function DeviceDiagram() {
+export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void } = {}) {
   const { project, update, select, selection, notify, def, scope } = useStore();
   // a subsystem shows its own devices, devices no subsystem owns, and the devices of others its interlocks read
   const shown = useMemo(() => {
@@ -268,6 +268,8 @@ export function DeviceDiagram() {
         else select({ kind: "rule", index: Number(e.target.slice(5)) });
       }}
       onPaneClick={() => select({ kind: "project" })}
+      onSelectionChange={({ nodes: ns }) => props.onSelectionIds?.(ns.filter((n) => n.id.startsWith("blk:")).map((n) => n.id.slice(4)))}
+      multiSelectionKeyCode={["Shift", "Control"]}
       deleteKeyCode={null}
       fitView
       fitViewOptions={{ padding: 0.15, maxZoom: 1 }}

@@ -4,6 +4,7 @@ import type { BlockDefinition } from "../../src/schema/block.js";
 import { definitionFor } from "../../src/validateProject.js";
 import { projectToYaml } from "../../src/edit/model.js";
 import type { AppEnv } from "./env.js";
+import type { Clip } from "../../src/edit/clipboard.js";
 
 export type Selection =
   | { kind: "project" }
@@ -43,6 +44,9 @@ export interface Store {
   /** Machines with subsystems: MACHINE (the overview) or the subsystem shown. "" when there are no subsystems. */
   scope: string;
   setScope: (s: string) => void;
+  /** Steps or devices copied or cut (kept while the app is open). */
+  clip?: Clip;
+  setClip: (c: Clip | undefined) => void;
 }
 
 const Ctx = createContext<Store | undefined>(undefined);
@@ -68,6 +72,7 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
   const [selection, select] = useState<Selection>({ kind: "project" });
   const [message, setMessage] = useState<Store["message"]>();
   const [scopeRaw, setScope] = useState<string>(MACHINE);
+  const [clip, setClip] = useState<Clip | undefined>();
   const timer = useRef<number | undefined>(undefined);
 
   const notify = useCallback((text: string, tone: "info" | "warn" | "error" = "info") => {
@@ -130,6 +135,8 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
     def,
     scope,
     setScope,
+    clip,
+    setClip,
   };
   return <Ctx.Provider value={store}>{props.children}</Ctx.Provider>;
 }

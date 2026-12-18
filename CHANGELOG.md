@@ -2,6 +2,21 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.15.00
+
+- **Copy, cut and paste** of steps and devices: Ctrl+C / Ctrl+X / Ctrl+V (or the Edit menu) when not typing in a
+  box, or the Copy / Cut buttons in the step and device panels. Select several with Shift or Ctrl. A
+  📋 Paste button shows what is on the clipboard and where it will go.
+  - Paste goes into the subsystem shown (or the one selected on the machine overview).
+  - **Cut and paste moves**: the steps or devices keep their ids, so everything that refers to them still works.
+    Devices that only the moved steps command move with them.
+  - Copy pastes new copies (Clamp -> Clamp_2); references between the copied items follow the new ids.
+- **Delete subsystem** now always works: with steps, choose to move them to another subsystem or delete them
+  too; the last subsystem can be turned back into one sequence (its steps are kept). Before, a subsystem with
+  steps refused with only a status-bar message.
+- Fix: a subsystem that puts parts into a buffer and takes them out itself was reported as a deadlock.
+- No change to files or results.
+
 ## 00.14.00
 
 - **▶ Live tab**: the last run replayed (play, pause, speed, slider), generated from the machine.

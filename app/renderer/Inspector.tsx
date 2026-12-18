@@ -11,6 +11,9 @@ import { interlockSentence } from "./interlockText.js";
 import { IdField, NumberField, RangeField, Select, TextField, rangeText } from "./fields.js";
 import { leaves, setAt } from "./conditionOps.js";
 import { MACHINE, useStore } from "./store.js";
+import { useClipOps } from "./clipOps.js";
+import { deleteSubsystem } from "../../src/edit/clipboard.js";
+import { useState } from "react";
 
 const BLOCK_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
 const STEP_ID = /^[a-z][a-z0-9_]*$/;
@@ -44,7 +47,7 @@ export function Inspector() {
     case "rule":
       return <RulePanel index={selection.index} />;
     case "subsystem":
-      return <SubsystemPanel id={selection.id} />;
+      return <SubsystemPanel key={selection.id} id={selection.id} />;
     case "buffer":
       return <BufferPanel id={selection.id} />;
   }
@@ -197,6 +200,8 @@ function HandoffRow(props: { label: string; hint: string; value: Handoff | undef
 
 function SubsystemPanel({ id }: { id: string }) {
   const { project, update, select, notify, setScope, scope } = useStore();
+  const [deleting, setDeleting] = useState(false);
+  const [moveRaw, setMoveTo] = useState("");
   const k = project.subsystems.findIndex((x) => x.id === id);
   const sub = project.subsystems[k];
   if (!sub) return <div className="panel muted">Subsystem not found.</div>;
@@ -210,13 +215,22 @@ function SubsystemPanel({ id }: { id: string }) {
     select({ kind: "subsystem", id: to });
     if (scope === id) setScope(to);
   };
-  const remove = () => {
-    if (steps.length) return notify(`Move or delete the ${steps.length} step(s) of "${sub.name ?? id}" first.`, "warn");
-    update((p) => {
-      p.subsystems.splice(k, 1);
-      for (const b of p.blocks) if (b.subsystem === id) delete b.subsystem;
-    });
+  const others = project.subsystems.filter((x) => x.id !== id);
+  const moveTo = others.some((x) => x.id === moveRaw) ? moveRaw : (others[0]?.id ?? "");
+  const remove = (how: Parameters<typeof deleteSubsystem>[2]) => {
+    const r = deleteSubsystem(project, id, how);
+    if ("refused" in r) return notify(r.refused, "warn");
+    update(() => r.project);
+    if (scope === id) setScope(MACHINE);
     select({ kind: "project" });
+    setDeleting(false);
+    notify(
+      "oneSequence" in how
+        ? "The machine is one sequence again; its steps are kept."
+        : "moveTo" in how
+          ? `Deleted "${sub.name ?? id}"; its steps moved to ${others.find((x) => x.id === how.moveTo)?.name ?? how.moveTo}. Undo with Ctrl+Z.`
+          : `Deleted "${sub.name ?? id}"${steps.length ? ` and its ${steps.length} step(s)` : ""}. Undo with Ctrl+Z.`,
+    );
   };
   const last = steps[steps.length - 1];
   return (
@@ -258,10 +272,38 @@ function SubsystemPanel({ id }: { id: string }) {
             Open its steps ▸
           </button>
         )}
-        <button className="danger" onClick={remove}>
-          Delete subsystem
-        </button>
+        {!deleting && (
+          <button className="danger" onClick={() => (steps.length || !others.length ? setDeleting(true) : remove({ deleteSteps: true }))} data-testid="subsystem-delete">
+            Delete subsystem…
+          </button>
+        )}
       </div>
+      {deleting && (
+        <div className="confirm" data-testid="subsystem-delete-confirm">
+          {!others.length ? (
+            <>
+              <p className="small">This is the only subsystem. Turn the machine back into one sequence? Its {steps.length} steps are kept.</p>
+              <button className="danger" onClick={() => remove({ oneSequence: true })} data-testid="delete-one-sequence">
+                Back to one sequence
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="small">"{sub.name ?? id}" has {steps.length} step{steps.length === 1 ? "" : "s"}. What should happen to them?</p>
+              <div className="btnrow">
+                <button onClick={() => remove({ moveTo })} data-testid="delete-move">
+                  Move them to
+                </button>
+                <Select value={moveTo} options={others.map((x) => ({ value: x.id, label: x.name ?? x.id }))} onChange={setMoveTo} testId="delete-move-to" />
+              </div>
+              <button className="danger" onClick={() => remove({ deleteSteps: true })} data-testid="delete-with-steps">
+                Delete them too
+              </button>
+            </>
+          )}
+          <button onClick={() => setDeleting(false)}>Cancel</button>
+        </div>
+      )}
       <h4>Notes</h4>
       <TextField multiline value={sub.notes ?? ""} onCommit={(v) => setSub((x) => void (v ? (x.notes = v) : delete x.notes))} />
     </div>
@@ -322,6 +364,7 @@ function BufferPanel({ id }: { id: string }) {
 
 function StepPanel({ id }: { id: string }) {
   const { project, update, select, notify, def } = useStore();
+  const clipOps = useClipOps();
   const index = project.steps.findIndex((s) => s.id === id);
   const step = project.steps[index];
   if (!step) return <div className="panel muted">Step not found.</div>;
@@ -378,6 +421,19 @@ function StepPanel({ id }: { id: string }) {
         <button className="danger" onClick={remove}>
           Delete step
         </button>
+      </div>
+      <div className="btnrow">
+        <button onClick={() => clipOps.copy("steps", [id])} title="Ctrl+C (select several with Shift or Ctrl)" data-testid="step-copy">
+          Copy
+        </button>
+        <button onClick={() => clipOps.cut("steps", [id])} title="Ctrl+X: cut, then paste (Ctrl+V) in another subsystem to move it there" data-testid="step-cut">
+          Cut
+        </button>
+        {clipOps.clip && (
+          <span className="muted small">
+            Clipboard: {clipOps.clip.items.length} {clipOps.clip.kind === "steps" ? "step(s)" : "device(s)"}. Ctrl+V pastes.
+          </span>
+        )}
       </div>
 
       <div className={`part-ed load ${step.partLoaded !== undefined ? "on" : ""}`}>
@@ -610,6 +666,7 @@ function StepEdgePanel(props: { step: string; path: (number | "n")[] | "default"
 
 function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: number }) {
   const { project, update, select, notify, def, env } = useStore();
+  const clipOps = useClipOps();
   const index = project.blocks.findIndex((b) => b.id === id);
   const block = project.blocks[index];
   if (!block) return <div className="panel muted">Device not found.</div>;
@@ -845,16 +902,24 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
       <h4>Notes</h4>
       <TextField multiline value={block.notes ?? ""} onCommit={(v) => setBlock((b) => void (v ? (b.notes = v) : delete b.notes))} />
       <p className="muted small">Used by steps: {usedIn.length ? usedIn.join(", ") : "none"}</p>
-      <button
-        className="danger"
-        onClick={() => {
-          update((p) => void p.blocks.splice(index, 1));
-          select({ kind: "project" });
-          notify(`Deleted ${id}. Anything that used it is listed under Problems. Undo with Ctrl+Z.`);
-        }}
-      >
-        Delete device
-      </button>
+      <div className="btnrow">
+        <button onClick={() => clipOps.copy("blocks", [id])} title="Ctrl+C" data-testid="block-copy">
+          Copy
+        </button>
+        <button onClick={() => clipOps.cut("blocks", [id])} title="Ctrl+X: cut, then paste (Ctrl+V) in another subsystem to move it there" data-testid="block-cut">
+          Cut
+        </button>
+        <button
+          className="danger"
+          onClick={() => {
+            update((p) => void p.blocks.splice(index, 1));
+            select({ kind: "project" });
+            notify(`Deleted ${id}. Anything that used it is listed under Problems. Undo with Ctrl+Z.`);
+          }}
+        >
+          Delete device
+        </button>
+      </div>
     </div>
   );
 }
