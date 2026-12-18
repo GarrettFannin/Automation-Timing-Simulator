@@ -69,3 +69,17 @@ missing interlocks between zones) come in phase 2.
   sensitivity analysis and random sampling.
 - Times are exact for the numbers entered. The answer is only as good as those numbers; ranges show how much
   that uncertainty matters.
+
+## Actual and commanded position
+
+An axis has two positions that conditions can test:
+
+- **position**: where the axis is now. It moves continuously along the motion profile, so a test like
+  "below 2500" becomes true part-way through a move, at the exact moment the axis passes 2500.
+- **commanded position**: the target of the move last started on it (the start position before any move).
+  It jumps to the new target when the move starts and stays there. A move held by an interlock or queued behind
+  another action on the same axis has not started, so it has not changed the commanded position yet.
+
+The logic checks judge both the same way: at a step's turn, every earlier move has finished, so both equal the
+last target. Only "can this ever be true" differs: the actual position passes through every value between two
+targets; the commanded position only takes the targets.

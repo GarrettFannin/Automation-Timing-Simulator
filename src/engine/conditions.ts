@@ -1,4 +1,4 @@
-import { type Condition, describeCondition } from "../schema/condition.js";
+import { type Condition, describeCondition, inRange, positionRange } from "../schema/condition.js";
 
 export type StepStatus = "pending" | "armed" | "running" | "done";
 
@@ -9,6 +9,8 @@ export interface ConditionWorld {
   part: number;
   blockState(id: string): string;
   blockPosition(id: string): number;
+  /** Target of the move last started on an axis (its start position before any move). */
+  blockCommanded(id: string): number;
   /** Status of a step for a part, or "none" for a part before part 0. */
   stepStatus(stepId: string, part: number): StepStatus | "none";
   /** Time a moment happened for a part ("Block.action.moment" or "step:<id>.<started|done>"), undefined if not yet. */
@@ -33,13 +35,9 @@ export function evaluate(c: Condition, w: ConditionWorld, mode: "full" | "sequen
   if ("signal" in c) return mode === "sequence" ? true : evaluate(w.signal(c.signal), w, mode);
   if ("block" in c) {
     if (mode === "sequence") return true;
-    if ("position" in c) {
-      const x = w.blockPosition(c.block);
-      if (c.position.below !== undefined && !(x < c.position.below - EPS)) return false;
-      if (c.position.above !== undefined && !(x > c.position.above + EPS)) return false;
-      return true;
-    }
-    return w.blockState(c.block) === c.is;
+    const range = positionRange(c);
+    if (range) return inRange(range.commanded ? w.blockCommanded(c.block) : w.blockPosition(c.block), range, EPS);
+    return "is" in c && w.blockState(c.block) === c.is;
   }
   const part = "part" in c && c.part === "previous" ? w.part - 1 : w.part;
   if ("step" in c) {
@@ -79,7 +77,10 @@ export function unmet(c: Condition, w: ConditionWorld): string[] {
   if ("block" in c && "position" in c) {
     return [`${describeCondition(c)} (it is at ${round(w.blockPosition(c.block))} mm)`];
   }
-  if ("block" in c) return [`${describeCondition(c)} (it is ${w.blockState(c.block)})`];
+  if ("block" in c && "commanded" in c) {
+    return [`${describeCondition(c)} (it is commanded to ${round(w.blockCommanded(c.block))} mm)`];
+  }
+  if ("block" in c && "is" in c) return [`${describeCondition(c)} (it is ${w.blockState(c.block)})`];
   return [describeCondition(c)];
 }
 

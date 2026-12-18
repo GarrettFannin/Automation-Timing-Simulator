@@ -1,5 +1,5 @@
 import type { Action, BlockDefinition } from "../schema/block.js";
-import { type Condition, describeCondition, forEachLeaf } from "../schema/condition.js";
+import { type Condition, describeCondition, forEachLeaf, inRange, positionRange } from "../schema/condition.js";
 import type { ProjectFile } from "../schema/project.js";
 import type { BlockLibrary } from "../load.js";
 import { callTarget, definitionFor } from "../validateProject.js";
@@ -231,26 +231,22 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
     if (!("block" in leaf)) return undefined;
     const d = st.get(leaf.block);
     if (!d) return undefined;
-    if ("position" in leaf) {
-      if (leaf.position.below !== undefined && !(d.pos < leaf.position.below)) return false;
-      if (leaf.position.above !== undefined && !(d.pos > leaf.position.above)) return false;
-      return true;
-    }
-    return d.state === leaf.is;
+    // at a step's turn the earlier moves have finished, so actual and commanded position are both the last target
+    const range = positionRange(leaf);
+    if (range) return inRange(d.pos, range);
+    return "is" in leaf && d.state === leaf.is;
   };
   const describeDevice = (leaf: Leaf, st: Map<string, DeviceState>) => {
     if (!("block" in leaf)) return "";
     const d = st.get(leaf.block)!;
+    if ("commanded" in leaf) return `${leaf.block} is commanded to ${d.pos} mm`;
     return "position" in leaf ? `${leaf.block} is at ${d.pos} mm` : `${leaf.block} is ${d.state}`;
   };
   const produces = (c: CallInfo, leaf: Leaf) => {
     if (!("block" in leaf) || c.block !== leaf.block) return false;
-    if ("position" in leaf) {
-      if (c.target === undefined) return false;
-      if (leaf.position.below !== undefined && !(c.target < leaf.position.below)) return false;
-      if (leaf.position.above !== undefined && !(c.target > leaf.position.above)) return false;
-      return true;
-    }
+    const range = positionRange(leaf);
+    if (range) return c.target !== undefined && inRange(c.target, range);
+    if (!("is" in leaf)) return false;
     return c.action.endState === leaf.is || c.action.during === leaf.is;
   };
 
@@ -357,14 +353,18 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
   }
   const everTrue = (leaf: Leaf) => {
     if (!("block" in leaf) || !reachableStates.has(leaf.block)) return true;
-    if ("position" in leaf) {
+    const range = positionRange(leaf);
+    if (range) {
       const ps = reachablePos.get(leaf.block)!;
+      // the actual position passes through everything between targets; the commanded one only takes the targets
+      if (range.commanded) return ps.some((p) => inRange(p, range));
       const lo = Math.min(...ps);
       const hi = Math.max(...ps);
-      if (leaf.position.below !== undefined && !(lo < leaf.position.below)) return false;
-      if (leaf.position.above !== undefined && !(hi > leaf.position.above)) return false;
+      if (range.below !== undefined && !(lo < range.below)) return false;
+      if (range.above !== undefined && !(hi > range.above)) return false;
       return true;
     }
+    if (!("is" in leaf)) return true;
     return reachableStates.get(leaf.block)!.has(leaf.is);
   };
   project.steps.forEach((s, i) => {
@@ -409,13 +409,14 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
   const canMakeTrue = (lit: Literal, block: string, action: Action, targets: number[]) => {
     const leaf = lit.leaf;
     if (!("block" in leaf) || leaf.block !== block) return false;
-    if ("position" in leaf) {
+    const range = positionRange(leaf);
+    if (range) {
       return targets.some((t) => {
-        const inside =
-          (leaf.position.below === undefined || t < leaf.position.below) && (leaf.position.above === undefined || t > leaf.position.above);
+        const inside = inRange(t, range);
         return lit.negated ? !inside : inside;
       });
     }
+    if (!("is" in leaf)) return false;
     if (!lit.negated) return action.during === leaf.is || action.endState === leaf.is;
     // "not in state s" is only newly made true by an action that can start from s and leaves it
     const startsFromS = action.from === undefined || action.from.includes(leaf.is);

@@ -2,6 +2,15 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.08.00
+
+- **Commanded position** for axis blocks: `{ block: Carriage3, commanded: { below: 2500 } }` tests the target of the
+  move last started (the start position before any move), as the PLC sees it. Usable in step conditions,
+  interlocks, signals and rules; in the app it is a choice next to *position* in the condition editor. Stuck
+  reports say "it is commanded to … mm". See [docs/engine.md](docs/engine.md).
+- File format: new condition test, so files that use it need 00.08.00.
+- 90 tests.
+
 ## 00.07.00 (phase 4: the app)
 
 - **Windows app** (Electron + React Flow): build a machine with boxes and lines.

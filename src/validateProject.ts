@@ -98,9 +98,9 @@ export function validateProject(
         const b = blockOf(leaf.block);
         if (!b) return add("error", where, `no block named "${leaf.block}"`);
         if (!b.def) return;
-        if ("position" in leaf) {
+        if ("position" in leaf || "commanded" in leaf) {
           if (!b.def.axis) add("error", where, `${leaf.block} (${b.def.type}) has no position to test`);
-        } else if (!b.def.states.includes(leaf.is)) {
+        } else if ("is" in leaf && !b.def.states.includes(leaf.is)) {
           add("error", where, `"${leaf.is}" is not a state of ${leaf.block} (${b.def.states.join(", ")})`);
         }
       } else if ("step" in leaf) {

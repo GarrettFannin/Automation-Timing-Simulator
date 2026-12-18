@@ -9,6 +9,8 @@ import { RangeInput } from "./time.js";
  *   { not: ... }
  *   { block: SwingArmL, is: retracted }                 a device is in a state
  *   { block: Carriage3, position: { below: 2500 } }     axis position (below / above, mm)
+ *   { block: Carriage3, commanded: { below: 2500 } }    axis commanded position: the target of the move the PLC
+ *                                                       last started (the start position before any move)
  *   { step: load, is: done }                            a step's state: started | running | done | not_started
  *   { step: unload, is: done, part: previous }          ... for the part ahead
  *   { after: Clamp.extend.clear_for_motion }            a moment has happened (for this part)
@@ -27,6 +29,7 @@ export type Condition =
   | { not: Condition }
   | { block: string; is: string }
   | { block: string; position: { below?: number; above?: number } }
+  | { block: string; commanded: { below?: number; above?: number } }
   | { step: string; is: "started" | "running" | "done" | "not_started"; part?: "this" | "previous" }
   | { after: string; part?: "this" | "previous"; delay?: RangeInput }
   | { afterStep: string; event: "started" | "done"; part?: "this" | "previous"; delay?: RangeInput }
@@ -41,6 +44,12 @@ export const Condition: z.ZodType<Condition> = z.lazy(() =>
     z.strictObject({
       block: BlockRef,
       position: z
+        .strictObject({ below: z.number().optional(), above: z.number().optional() })
+        .refine((p) => p.below !== undefined || p.above !== undefined, "give below and/or above"),
+    }),
+    z.strictObject({
+      block: BlockRef,
+      commanded: z
         .strictObject({ below: z.number().optional(), above: z.number().optional() })
         .refine((p) => p.below !== undefined || p.above !== undefined, "give below and/or above"),
     }),
@@ -79,17 +88,33 @@ export function describeCondition(c: Condition): string {
   if ("not" in c) return `NOT (${describeCondition(c.not)})`;
   const part = (p?: string) => (p === "previous" ? " (previous part)" : "");
   const delay = (d?: RangeInput) => (d === undefined ? "" : ` + ${typeof d === "number" ? d : d.typ} ms`);
-  if ("position" in c) {
+  const range = positionRange(c);
+  if (range) {
     const bits = [];
-    if (c.position.above !== undefined) bits.push(`> ${c.position.above}`);
-    if (c.position.below !== undefined) bits.push(`< ${c.position.below}`);
-    return `${c.block} position ${bits.join(" and ")} mm`;
+    if (range.above !== undefined) bits.push(`> ${range.above}`);
+    if (range.below !== undefined) bits.push(`< ${range.below}`);
+    return `${range.block} ${range.commanded ? "commanded position" : "position"} ${bits.join(" and ")} mm`;
   }
-  if ("block" in c) return `${c.block} is ${c.is}`;
+  if ("block" in c && "is" in c) return `${c.block} is ${c.is}`;
   if ("signal" in c) return c.signal;
   if ("step" in c) return `step ${c.step} ${c.is.replace("_", " ")}${part(c.part)}`;
   if ("afterStep" in c) return `step ${c.afterStep} ${c.event}${delay(c.delay)}${part(c.part)}`;
+  if (!("after" in c)) return "";
   return `${c.after}${delay(c.delay)}${part(c.part)}`;
+}
+
+/** For an axis position test (actual or commanded): the block, the limits and which position. */
+export function positionRange(c: Condition): { block: string; below?: number; above?: number; commanded: boolean } | undefined {
+  if ("position" in c) return { block: c.block, ...c.position, commanded: false };
+  if ("commanded" in c) return { block: c.block, ...c.commanded, commanded: true };
+  return undefined;
+}
+
+/** True if a number is inside a below / above range. */
+export function inRange(x: number, r: { below?: number; above?: number }, eps = 0): boolean {
+  if (r.below !== undefined && !(x < r.below - eps)) return false;
+  if (r.above !== undefined && !(x > r.above + eps)) return false;
+  return true;
 }
 
 /** True if a condition only tests the machine itself (device states, positions, signals), not steps or moments. */

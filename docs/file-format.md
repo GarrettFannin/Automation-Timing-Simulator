@@ -146,6 +146,7 @@ steps:
 |---|---|
 | `{ block: SwingArmL, is: retracted }` | the block is in that state |
 | `{ block: Carriage3, position: { below: 2500 } }` | an axis is below (or `above`) a position, mm |
+| `{ block: Carriage3, commanded: { below: 2500 } }` | an axis's **commanded position** is below (or `above`), mm: the target of the move the PLC last started, or the start position before any move. It changes the moment a move starts, while the axis is still on its way, and keeps the target after it arrives. A move held by an interlock has not started, so it does not change the commanded position yet. Use it for logic written on the PLC's target value rather than on the encoder. |
 | `{ step: load, is: done }` | a step is `done`, `started`, `running` or `not_started` for this part |
 | `{ step: unload, is: done, part: previous }` | ... for the part ahead |
 | `{ after: Clamp.extend.clear_for_motion }` | a moment of an action has happened for this part |

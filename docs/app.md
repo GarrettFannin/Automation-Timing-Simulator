@@ -63,7 +63,8 @@ Every condition (step start, completion, interlocks, signals, rules) uses the sa
 | Test | Example |
 |---|---|
 | Device is in a state | `SwingArmL is retracted` |
-| Axis position above / below | `Carriage3 position below 2500 mm` |
+| Axis position above / below | `Carriage3 position below 2500 mm` (where it is now) |
+| Axis commanded position above / below | `Carriage3 commanded position below 2500 mm` (target of the move last started) |
 | Signal is true | `ArmsClear` |
 | Step state | `unload is done` for *this part* or *the part ahead* |
 | After a device moment (+ delay) | `after Clamp.extend.clear_for_motion + 100 ms` |

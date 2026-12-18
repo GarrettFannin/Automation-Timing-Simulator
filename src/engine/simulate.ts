@@ -122,6 +122,8 @@ interface BlockRT {
   /** Which part's action last changed the state, and in which step. */
   stateBy?: { part: number; step: string; action: string };
   pos: number;
+  /** Target of the move last started (start position before any move). */
+  commanded: number;
   motion?: MoveProfile;
   owner?: { step: StepRT; call: Call };
   queue: { step: StepRT; call: Call }[];
@@ -204,7 +206,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   const blocks = new Map<string, BlockRT>();
   for (const m of model.blocks.values()) {
     const inst = project.blocks.find((b) => b.id === m.id)!;
-    blocks.set(m.id, { m, state: m.initialState, pos: m.startPosition, queue: [], io: new Map(), interlocks: inst.interlocks });
+    blocks.set(m.id, { m, state: m.initialState, pos: m.startPosition, commanded: m.startPosition, queue: [], io: new Map(), interlocks: inst.interlocks });
   }
   const stepIndex = new Map(steps.map((s, i) => [s.id, i]));
   const rt: StepRT[][] = [];
@@ -275,6 +277,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       const b = blocks.get(id)!;
       return b.motion ? positionAt(b.motion, now) : b.pos;
     },
+    blockCommanded: (id) => blocks.get(id)!.commanded,
     stepStatus: (id, p) => (p < 0 ? "none" : rt[p]![stepIndex.get(id)!]!.status),
     momentTime: (key, p) => moments.get(`${key}#${p}`),
     delayMs,
@@ -343,6 +346,10 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     call.startedAt = now;
     record(part, "action-start", `${b.m.id}.${action.id}`, target);
     const key = `${b.m.id}.${action.id}`;
+    if (target !== undefined && b.m.def.axis && target !== b.commanded) {
+      b.commanded = target;
+      record(part, "state", `${b.m.id}.commanded`, target);
+    }
     moment(`${key}.started`, part);
 
     const alreadyThere =

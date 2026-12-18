@@ -3,12 +3,13 @@ import type { RangeInput } from "../../src/schema/time.js";
 import { useStore } from "./store.js";
 import { NumberField, RangeField, Select } from "./fields.js";
 
-type LeafKind = "block" | "position" | "step" | "signal" | "after" | "afterStep";
+type LeafKind = "block" | "position" | "commanded" | "step" | "signal" | "after" | "afterStep";
 type AddKind = LeafKind | "all" | "any" | "not";
 
 const KIND_LABEL: Record<AddKind, string> = {
   block: "Device is in a state",
   position: "Axis position above / below",
+  commanded: "Axis commanded position (move target)",
   signal: "Signal is true",
   step: "Step state",
   after: "After a device moment (+ delay)",
@@ -30,7 +31,7 @@ export function ConditionEditor(props: {
   testId?: string;
 }) {
   const { project, def } = useStore();
-  const leafKinds: LeafKind[] = props.physicalOnly ? ["block", "position", "signal"] : ["block", "position", "signal", "step", "after", "afterStep"];
+  const leafKinds: LeafKind[] = props.physicalOnly ? ["block", "position", "commanded", "signal"] : ["block", "position", "commanded", "signal", "step", "after", "afterStep"];
   const addKinds: AddKind[] = [...leafKinds, "all", "any", "not"];
 
   const firstAxis = project.blocks.find((b) => def(b.type)?.axis);
@@ -42,6 +43,8 @@ export function ConditionEditor(props: {
         return { block: b?.id ?? "Block", is: bd?.initialState ?? "state" };
       case "position":
         return { block: firstAxis?.id ?? b?.id ?? "Axis", position: { below: 0 } };
+      case "commanded":
+        return { block: firstAxis?.id ?? b?.id ?? "Axis", commanded: { below: 0 } };
       case "signal":
         return { signal: Object.keys(project.signals)[0] ?? "Signal" };
       case "step":
@@ -157,16 +160,28 @@ export function ConditionEditor(props: {
         </>
       );
     }
-    if ("block" in c && "position" in c) {
-      const side = c.position.above !== undefined ? "above" : "below";
-      const mm = c.position.above ?? c.position.below ?? 0;
+    if ("block" in c && ("position" in c || "commanded" in c)) {
+      const commanded = "commanded" in c;
+      const r = "commanded" in c ? c.commanded : c.position;
+      const side = r.above !== undefined ? "above" : "below";
+      const mm = r.above ?? r.below ?? 0;
       const axes = project.blocks.filter((b) => def(b.type)?.axis).map((b) => b.id);
+      const make = (block: string, which: string, s: string, n: number): Condition =>
+        which === "commanded" ? { block, commanded: { [s]: n } } : { block, position: { [s]: n } };
+      const which = commanded ? "commanded" : "position";
       return (
         <>
-          <Select value={c.block} options={axes.length ? axes : blockIds} onChange={(v) => set({ ...c, block: v })} />
-          <span className="kw">position</span>
-          <Select value={side} options={["above", "below"]} onChange={(v) => set({ block: c.block, position: { [v]: mm } })} />
-          <NumberField value={mm} onCommit={(n) => set({ block: c.block, position: { [side]: n ?? 0 } })} />
+          <Select value={c.block} options={axes.length ? axes : blockIds} onChange={(v) => set(make(v, which, side, mm))} />
+          <Select
+            value={which}
+            options={[
+              { value: "position", label: "position" },
+              { value: "commanded", label: "commanded position" },
+            ]}
+            onChange={(v) => set(make(c.block, v, side, mm))}
+          />
+          <Select value={side} options={["above", "below"]} onChange={(v) => set(make(c.block, which, v, mm))} />
+          <NumberField value={mm} onCommit={(n) => set(make(c.block, which, side, n ?? 0))} />
           <span className="unit">mm</span>
         </>
       );

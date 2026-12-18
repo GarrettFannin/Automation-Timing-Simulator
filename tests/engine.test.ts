@@ -3,6 +3,7 @@ import { buildModel } from "../src/engine/model.js";
 import { simulateAllModes, steadyState } from "../src/engine/results.js";
 import { simulate } from "../src/engine/simulate.js";
 import { validateProject } from "../src/validateProject.js";
+import { checkLogic } from "../src/analysis/logic.js";
 import { APP, CYL, config, library, projectFromYaml, sample } from "./helpers.js";
 
 /**
@@ -105,6 +106,65 @@ steps:
     expect(cyl.startedAt).toBeCloseTo(15030, 3);
     expect(cyl.waitMs).toBeCloseTo(5000, 3);
     expect(cyl.waitedFor).toEqual(["X position < 500 mm (it is at 1000 mm)"]);
+  });
+});
+
+describe("commanded position", () => {
+  const machine = (test: string) => `${header(2)}
+blocks:
+  - id: X
+    type: servo_axis@1
+    params: { speed: 100, accel: 0, settle: 0 }
+    positions: { a: 0, b: 1000 }
+  - { id: C, type: pneumatic_cylinder@1, params: ${CYL} }
+steps:
+  - id: go
+    startWhen: { step: cyl, is: done, part: previous }
+    actions: [{ do: X.move, to: b }]
+  - id: back
+    actions: [{ do: X.move, to: a }]
+  - id: cyl
+    startWhen:
+      all:
+        - { step: back, is: started }
+        - ${test}
+    actions: [C.extend]
+`;
+
+  it("is the target as soon as the move starts, while the axis is still on its way", () => {
+    const r = run(machine("{ block: X, commanded: { below: 500 } }"));
+    const back = r.actions.find((a) => a.block === "X" && a.step === "back" && a.part === 0)!;
+    const cyl = r.steps.find((s) => s.step === "cyl" && s.part === 0)!;
+    // the same machine with the actual position waits 5 s for the axis to pass 500 mm (test above)
+    expect(back.startedAt).toBeCloseTo(10020, 3);
+    expect(cyl.startedAt).toBeCloseTo(10030, 3);
+  });
+
+  it("starts as the start position and is reported as commanded when a step waits for it", () => {
+    const r = run(`${header(2)}
+blocks:
+  - id: X
+    type: servo_axis@1
+    params: { speed: 100, accel: 0, settle: 0 }
+    positions: { a: 0, b: 1000 }
+    startPosition: b
+  - { id: C, type: pneumatic_cylinder@1, params: ${CYL} }
+steps:
+  - id: cyl
+    startWhen: { block: X, commanded: { below: 500 } }
+    actions: [C.extend]
+`);
+    expect(r.status).toBe("stuck");
+    expect(JSON.stringify(r.stuck)).toContain("X commanded position < 500 mm (it is commanded to 1000 mm)");
+  });
+
+  it("interlocks can use it, and the logic checks treat it like the target of the last move", () => {
+    const p = projectFromYaml(machine("{ block: X, commanded: { below: 500 } }"));
+    expect(validateProject(p, library, config, APP)).toEqual([]);
+    expect(checkLogic(p, library)).toEqual([]);
+    p.steps[2]!.startWhen = { block: "X", commanded: { above: 2000 } } as never;
+    const f = checkLogic(p, library);
+    expect(f.map((x) => x.title)).toContain('Step "cyl" can never start');
   });
 });
 
