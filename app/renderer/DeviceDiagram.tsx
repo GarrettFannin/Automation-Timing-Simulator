@@ -16,6 +16,7 @@ import { describeCondition, type Condition } from "../../src/schema/condition.js
 import type { BlockInstance } from "../../src/schema/project.js";
 import type { BlockDefinition } from "../../src/schema/block.js";
 import { andWith, leaves } from "./conditionOps.js";
+import { interlockShort } from "./interlockText.js";
 import { rangeText } from "./fields.js";
 import { useStore } from "./store.js";
 
@@ -46,8 +47,7 @@ function BlockBox({ data, selected }: NodeProps<Node<BlockData, "block">>) {
         ))}
         {block.interlocks.map((il, i) => (
           <div key={i} className={`ilk ${il.onBlocked === "fault" ? "fault" : ""}`}>
-            🔒 {il.action}
-            {il.entering ? ` into ${il.entering.above !== undefined ? `>${il.entering.above}` : `<${il.entering.below}`}` : ""} needs {describeCondition(il.requires)}
+            🔒 {interlockShort(il)}
           </div>
         ))}
       </div>

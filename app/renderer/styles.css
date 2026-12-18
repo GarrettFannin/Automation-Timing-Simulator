@@ -150,3 +150,7 @@ table.params tr.differs td:first-child { color: var(--warn); font-weight: 600; }
 ul.issues { padding-left: 18px; }
 
 .h-prev { opacity: 0; }
+.sentence { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 3px 0; }
+.sentence .right { margin-left: auto; }
+.kw-strong { font-weight: 600; }
+.ilk-summary { background: #f8fafc; border-radius: 4px; padding: 4px 6px; margin: 6px 0 2px; color: var(--text); }

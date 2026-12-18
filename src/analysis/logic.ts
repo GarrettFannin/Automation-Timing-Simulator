@@ -274,7 +274,11 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
     if (loops.every((l) => l !== undefined)) {
       const lines = [`${subject} (when its turn comes, ${describeDevice(leaf, st)}).`];
       producers.forEach((p, k) => {
-        lines.push(p === i ? `Only its own actions make that true.` : `Only ${label(p)} makes that true, but:`);
+        const selfCommanded = typeof what === "object" && "commanded" in leaf && what.held.startsWith(`${leaf.block}.`);
+        if (p === i && selfCommanded) {
+          lines.push(`${leaf.block}'s commanded position only changes when one of its moves starts, so this move waits for itself.`);
+          lines.push(`To hold only some moves, set the interlock to "when its target is above / below" instead.`);
+        } else lines.push(p === i ? `Only its own actions make that true.` : `Only ${label(p)} makes that true, but:`);
         for (const reason of loops[k]!) lines.push(`  ${reason}`);
       });
       findings.push({
@@ -292,13 +296,7 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
     for (const c of s.calls) {
       for (const il of inst.get(c.block)?.interlocks ?? []) {
         if (il.action !== c.action.id) continue;
-        if (il.entering) {
-          const from = st.get(c.block)!.pos;
-          const t = c.target;
-          const intoAbove = t !== undefined && il.entering.above !== undefined && from <= il.entering.above && t > il.entering.above;
-          const intoBelow = t !== undefined && il.entering.below !== undefined && from >= il.entering.below && t < il.entering.below;
-          if (!intoAbove && !intoBelow) continue;
-        }
+        if (il.whenTarget && (c.target === undefined || !inRange(c.target, il.whenTarget))) continue;
         const name = il.name ?? `${c.block}.${c.action.id} interlock`;
         for (const leaf of allLeaves(il.requires)) {
           if ("block" in leaf) needs(s.index, leaf, { held: `${c.block}.${c.action.id}`, interlock: name });

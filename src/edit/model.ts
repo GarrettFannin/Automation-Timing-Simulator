@@ -167,7 +167,7 @@ export function projectToYaml(project: ProjectFile): string {
       const allScalar = node.items.every((i) => !isCollection(i.value));
       const smallNested = node.items.every((i) => !isSeq(i.value) && (!isMap(i.value) || (i.value.items.length <= 3 && i.value.items.every((j) => !isCollection(j.value)))));
       if (keys.length && keys.every((k) => SHORT_KEYS.has(k))) node.flow = true;
-      else if (["layout", "positions", "position", "entering"].includes(parentKey)) node.flow = true;
+      else if (["layout", "positions", "position", "whenTarget"].includes(parentKey)) node.flow = true;
       else if (allScalar && keys.length === 2 && keys.includes("x") && keys.includes("y")) node.flow = true;
       else if (parentKey === "params" && allScalar && keys.length <= 3) node.flow = true;
       else if (smallNested && keys.some((k) => ["block", "step", "after", "afterStep", "signal", "do"].includes(k))) node.flow = true;

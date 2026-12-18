@@ -34,18 +34,28 @@ export const BlockInstance = z.strictObject({
    */
   interlocks: z
     .array(
-      z.strictObject({
-        action: z.string().regex(/^[a-z][a-z0-9_]*$/),
-        requires: Condition,
-        /** Axis moves only: the interlock applies only to moves that go into this zone (mm). */
-        entering: z
-          .strictObject({ above: z.number().optional(), below: z.number().optional() })
-          .refine((p) => p.above !== undefined || p.below !== undefined, "give above and/or below")
-          .optional(),
-        /** wait (default): the action is held until the condition is true. fault: the simulation stops with a fault. */
-        onBlocked: z.enum(["wait", "fault"]).default("wait"),
-        name: z.string().optional(),
-      }),
+      z.preprocess(
+        // before 00.09.00 this was "entering" (moves crossing into the zone); read it as whenTarget
+        (v) => {
+          if (v && typeof v === "object" && "entering" in v && !("whenTarget" in v)) {
+            const { entering, ...rest } = v as Record<string, unknown>;
+            return { ...rest, whenTarget: entering };
+          }
+          return v;
+        },
+        z.strictObject({
+          action: z.string().regex(/^[a-z][a-z0-9_]*$/),
+          requires: Condition,
+          /** Axis moves only: the interlock applies only to moves whose target is in this range (mm). */
+          whenTarget: z
+            .strictObject({ above: z.number().optional(), below: z.number().optional() })
+            .refine((p) => p.above !== undefined || p.below !== undefined, "give above and/or below")
+            .optional(),
+          /** wait (default): the action is held until the condition is true. fault: the simulation stops with a fault. */
+          onBlocked: z.enum(["wait", "fault"]).default("wait"),
+          name: z.string().optional(),
+        }),
+      ),
     )
     .default([]),
   layout: XY.optional(),

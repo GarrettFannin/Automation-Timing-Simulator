@@ -6,6 +6,7 @@ import { resolveParams } from "../../src/params.js";
 import { callTarget } from "../../src/validateProject.js";
 import { renameEverywhere, uniqueId } from "../../src/edit/model.js";
 import { ConditionEditor } from "./ConditionEditor.js";
+import { interlockSentence } from "./interlockText.js";
 import { NumberField, RangeField, Select, TextField, rangeText } from "./fields.js";
 import { leaves, setAt } from "./conditionOps.js";
 import { useStore } from "./store.js";
@@ -387,46 +388,62 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
 
       <h4>Interlocks</h4>
       <p className="muted small">Device-level protection: the action is held (or faults) while the condition is false, whatever step commands it.</p>
-      {block.interlocks.map((il, k) => (
-        <div key={k} className={`ilk-ed ${focusInterlock === k ? "focus" : ""}`} data-testid={`interlock-${k}`}>
-          <div className="action-line">
-            <Select value={il.action} options={d?.actions.map((a) => a.id) ?? [il.action]} onChange={(v) => setBlock((b) => void (b.interlocks[k]!.action = v))} />
-            <span className="kw">needs</span>
-            <button className="icon" title="Delete interlock" onClick={() => setBlock((b) => void b.interlocks.splice(k, 1))}>
-              ×
-            </button>
-          </div>
-          <ConditionEditor physicalOnly value={il.requires} onChange={(c) => c && setBlock((b) => void (b.interlocks[k]!.requires = c))} />
-          {d?.axis && (
-            <Row label="Only moves into" hint="Leave empty for every move">
-              <Select
-                value={il.entering ? (il.entering.above !== undefined ? "above" : "below") : "any"}
-                options={["any", "above", "below"]}
-                onChange={(v) => setBlock((b) => void (v === "any" ? delete b.interlocks[k]!.entering : (b.interlocks[k]!.entering = { [v]: il.entering?.above ?? il.entering?.below ?? 0 })))}
-              />
-              {il.entering && (
-                <NumberField
-                  value={il.entering.above ?? il.entering.below}
-                  onCommit={(n) => n !== undefined && setBlock((b) => void (b.interlocks[k]!.entering = il.entering!.above !== undefined ? { above: n } : { below: n }))}
+      {block.interlocks.map((il, k) => {
+        const action = d?.actions.find((a) => a.id === il.action);
+        const scope = il.whenTarget ? (il.whenTarget.above !== undefined ? "above" : "below") : "every";
+        const limit = il.whenTarget?.above ?? il.whenTarget?.below ?? 0;
+        const setIl = (fn: (x: (typeof block.interlocks)[number]) => void) => setBlock((b) => fn(b.interlocks[k]!));
+        return (
+          <div key={k} className={`ilk-ed ${focusInterlock === k ? "focus" : ""}`} data-testid={`interlock-${k}`}>
+            <div className="sentence">
+              <span className="kw-strong">Hold</span>
+              <span>{block.id}</span>
+              <Select value={il.action} options={d?.actions.map((a) => a.id) ?? [il.action]} onChange={(v) => setIl((x) => void (x.action = v))} />
+              <button className="icon right" title="Delete interlock" onClick={() => setBlock((b) => void b.interlocks.splice(k, 1))}>
+                ×
+              </button>
+            </div>
+            {action?.needsTarget && (
+              <div className="sentence" data-testid={`interlock-${k}-scope`}>
+                <Select
+                  value={scope}
+                  options={[
+                    { value: "every", label: "for every target" },
+                    { value: "above", label: "when its target is above" },
+                    { value: "below", label: "when its target is below" },
+                  ]}
+                  onChange={(v) => setIl((x) => void (v === "every" ? delete x.whenTarget : (x.whenTarget = { [v]: limit })))}
                 />
-              )}
+                {il.whenTarget && (
+                  <>
+                    <NumberField value={limit} onCommit={(n) => n !== undefined && setIl((x) => void (x.whenTarget = scope === "above" ? { above: n } : { below: n }))} />
+                    <span className="unit">mm</span>
+                  </>
+                )}
+              </div>
+            )}
+            <div className="sentence">
+              <span className="kw-strong">until</span>
+            </div>
+            <ConditionEditor physicalOnly value={il.requires} onChange={(c) => c && setIl((x) => void (x.requires = c))} />
+            <div className="sentence">
+              <span className="kw-strong">If not met:</span>
+              <Select
+                value={il.onBlocked}
+                options={[
+                  { value: "wait", label: "wait until it is" },
+                  { value: "fault", label: "fault (stop the machine)" },
+                ]}
+                onChange={(v) => setIl((x) => void (x.onBlocked = v))}
+              />
+            </div>
+            <p className="muted small ilk-summary">{interlockSentence(block.id, il)}</p>
+            <Row label="Name">
+              <TextField value={il.name ?? ""} onCommit={(v) => setIl((x) => void (v ? (x.name = v) : delete x.name))} />
             </Row>
-          )}
-          <Row label="When not met">
-            <Select
-              value={il.onBlocked}
-              options={[
-                { value: "wait", label: "wait (hold the action)" },
-                { value: "fault", label: "fault (stop)" },
-              ]}
-              onChange={(v) => setBlock((b) => void (b.interlocks[k]!.onBlocked = v))}
-            />
-          </Row>
-          <Row label="Name">
-            <TextField value={il.name ?? ""} onCommit={(v) => setBlock((b) => void (v ? (b.interlocks[k]!.name = v) : delete b.interlocks[k]!.name))} />
-          </Row>
-        </div>
-      ))}
+          </div>
+        );
+      })}
       <button
         onClick={() =>
           setBlock(

@@ -49,7 +49,8 @@ Text boxes take effect when you press Enter or click elsewhere. **Escape** puts 
   Axis devices also have named positions and a start position.
 - **Draw a line** from a device's (or signal's) right-hand dot:
   - **to another device** → adds an **interlock** on it: its first action waits until the source device is in its
-    start state (or the signal is true). Pick the action, state, "only moves into" zone and wait / fault in the
+    start state (or the signal is true). Pick the action, which targets it applies to (axes: *for every target*, or *when its target is above / below* a
+    line), the state, and wait / fault in the
     panel. Interlocks default to **wait**.
   - **to a signal** → the signal also needs that device state (AND). Switch to OR in the panel.
   - **to a rule** → adds that device state to the rule.

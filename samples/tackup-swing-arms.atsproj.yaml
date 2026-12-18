@@ -48,7 +48,7 @@ blocks:
     startPosition: home
     interlocks:
       - action: move
-        entering: { above: 2500 }
+        whenTarget: { above: 2500 }
         requires: { signal: ArmsClear }
         name: Carriage into arm zone
 

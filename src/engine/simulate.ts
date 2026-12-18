@@ -1,5 +1,5 @@
 import type { Action, At } from "../schema/block.js";
-import { type Condition, forEachLeaf } from "../schema/condition.js";
+import { type Condition, forEachLeaf, inRange } from "../schema/condition.js";
 import type { Step } from "../schema/project.js";
 import type { RangeInput } from "../schema/time.js";
 import { callTarget } from "../validateProject.js";
@@ -436,12 +436,9 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   const blockingInterlock = (b: BlockRT, call: Call) => {
     for (const il of b.interlocks) {
       if (il.action !== call.action) continue;
-      if (il.entering) {
+      if (il.whenTarget) {
         const target = call.to === undefined ? undefined : typeof call.to === "number" ? call.to : b.m.positions[call.to]!;
-        if (target === undefined) continue;
-        const intoAbove = il.entering.above !== undefined && b.pos <= il.entering.above && target > il.entering.above;
-        const intoBelow = il.entering.below !== undefined && b.pos >= il.entering.below && target < il.entering.below;
-        if (!intoAbove && !intoBelow) continue;
+        if (target === undefined || !inRange(target, il.whenTarget)) continue;
       }
       const w = world(0);
       if (!evaluate(il.requires, w)) return { il, why: unmet(il.requires, w).join("; ") };

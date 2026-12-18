@@ -2,6 +2,18 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.09.00
+
+- Interlocks read as a sentence in the app: **Hold** *device action* · *for every target* / *when its target is
+  above / below N mm* · **until** *condition* · **If not met:** *wait until it is* / *fault*, with the whole
+  interlock written out in plain words underneath. Diagram boxes show "move (target > 2500) needs …".
+- File format: the axis-move limit is now `whenTarget: { above: 2500 }`, and it holds every move whose target is
+  on that side (before, `entering` only held moves crossing the line from the other side). Files with `entering`
+  still open and are saved with `whenTarget`; results of the example machines are unchanged.
+- An axis interlock that tests the axis's own commanded position gets a warning, and its deadlock is explained
+  ("this move waits for itself") with the fix.
+- 93 tests.
+
 ## 00.08.00
 
 - **Commanded position** for axis blocks: `{ block: Carriage3, commanded: { below: 2500 } }` tests the target of the

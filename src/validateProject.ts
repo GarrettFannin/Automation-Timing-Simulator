@@ -167,7 +167,15 @@ export function validateProject(
       if (!def) return;
       const action = def.actions.find((a) => a.id === il.action);
       if (!action) add("error", w, `${def.type} has no action "${il.action}" (${def.actions.map((a) => a.id).join(", ")})`);
-      else if (il.entering && !action.needsTarget) add("error", `${w} > entering`, `entering only applies to axis moves; ${il.action} is not one`);
+      else if (il.whenTarget && !action.needsTarget) add("error", `${w} > whenTarget`, `whenTarget only applies to axis moves; ${il.action} is not one`);
+      if (def?.axis && mentionsOwnCommanded(il.requires, inst.id, project.signals)) {
+        add(
+          "warning",
+          w,
+          `this interlock on ${inst.id}.${il.action} tests ${inst.id}'s own commanded position, which is the target of the move before ` +
+            `(it only changes when this move starts). To hold only moves going above or below a line, use "when its target is above / below".`,
+        );
+      }
     });
   });
 
@@ -219,4 +227,16 @@ export function validateProject(
     add("warning", "savedWith", `saved with newer revision v${project.savedWith}; it opens because only the revision differs`);
   }
   return issues;
+}
+
+function mentionsOwnCommanded(c: Condition, block: string, signals: Record<string, Condition>, seen = new Set<string>()): boolean {
+  let found = false;
+  forEachLeaf(c, (leaf) => {
+    if ("commanded" in leaf && leaf.block === block) found = true;
+    else if ("signal" in leaf && !seen.has(leaf.signal) && signals[leaf.signal]) {
+      seen.add(leaf.signal);
+      if (mentionsOwnCommanded(signals[leaf.signal]!, block, signals, seen)) found = true;
+    }
+  });
+  return found;
 }

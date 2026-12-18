@@ -50,7 +50,7 @@ blocks:
     startPosition: home                        # axis blocks: where it is at the start
     interlocks:                                # see "Signals, interlocks and rules" below
       - action: move
-        entering: { above: 2500 }
+        whenTarget: { above: 2500 }
         requires: { signal: ArmsClear }
 
   - id: SwingArmL
@@ -92,10 +92,19 @@ like a PLC output that will not energise.
     type: servo_axis@1
     interlocks:
       - action: move
-        entering: { above: 2500 }        # axis moves only: applies only to moves going into this zone
+        whenTarget: { above: 2500 }      # axis moves only: only moves whose target is above 2500 mm are held
         requires: { signal: ArmsClear }
         onBlocked: wait                  # wait (default) or fault (stop the simulation and report)
 ```
+
+Read it as a sentence: *hold Carriage3 move when its target is above 2500 mm until ArmsClear; if not met, wait.*
+`whenTarget` takes `above`, `below`, or both (a target between the two). Leave it out to hold every move.
+Files from before 00.09.00 wrote this as `entering`; they still open, and are saved with `whenTarget`.
+(`entering` only held moves that crossed the line from the other side. `whenTarget` holds every move that
+ends on that side, which is simpler and never less safe.)
+
+Don't use the axis's **own** commanded position in its move interlock: the commanded position is the target of
+the move before and only changes when this move starts, so the move would wait for itself. The checks warn about it.
 
 Hold time is reported ("Held by interlocks"), so an interlock that costs cycle time shows up.
 

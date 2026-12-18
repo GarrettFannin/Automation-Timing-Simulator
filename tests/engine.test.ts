@@ -292,13 +292,69 @@ steps:
     expect(ext.heldBy).toBe("XClear (X position < 500 mm (it is at 999 mm))");
   });
 
+  it("whenTarget also holds moves that start above the line (old entering did not)", () => {
+    const r = run(`${header(2)}
+blocks:
+  - id: X
+    type: servo_axis@1
+    params: { speed: 100, accel: 0, settle: 0 }
+    positions: { a: 900, b: 1000 }
+    startPosition: a
+    interlocks:
+      - { action: move, whenTarget: { above: 800 }, requires: { block: C, is: retracted } }
+  - { id: C, type: pneumatic_cylinder@1, params: ${CYL}, initialState: extended }
+steps:
+  - id: go
+    actions: [{ do: X.move, to: b }]
+`);
+    expect(r.status).toBe("stuck");
+    expect(JSON.stringify(r.stuck)).toContain("C is retracted (it is extended)");
+  });
+
+  it("reads entering from files before 00.09.00 as whenTarget", () => {
+    const p = projectFromYaml(`${header(2)}
+blocks:
+  - id: X
+    type: servo_axis@1
+    params: { speed: 100, accel: 0, settle: 0 }
+    positions: { a: 0, b: 1000 }
+    interlocks:
+      - { action: move, entering: { above: 800 }, requires: { block: C, is: retracted } }
+  - { id: C, type: pneumatic_cylinder@1, params: ${CYL} }
+steps:
+  - { id: go, actions: [{ do: X.move, to: b }] }
+`);
+    expect(p.blocks[0]!.interlocks[0]!.whenTarget).toEqual({ above: 800 });
+    expect("entering" in p.blocks[0]!.interlocks[0]!).toBe(false);
+  });
+
+  it("explains an axis interlock that waits for its own commanded position", () => {
+    const p = projectFromYaml(`${header(2)}
+blocks:
+  - id: X
+    type: servo_axis@1
+    params: { speed: 100, accel: 0, settle: 0 }
+    positions: { a: 0, b: 1000 }
+    interlocks:
+      - { action: move, requires: { block: X, commanded: { above: 500 } } }
+steps:
+  - { id: go, actions: [{ do: X.move, to: b }] }
+  - { id: back, actions: [{ do: X.move, to: a }] }
+`);
+    const warn = validateProject(p, library, config, APP).filter((i) => i.severity === "warning");
+    expect(warn[0]!.message).toContain("tests X's own commanded position");
+    const f = checkLogic(p, library).find((x) => x.kind === "deadlock")!;
+    expect(f.lines.join("\n")).toContain("so this move waits for itself");
+    expect(f.lines.join("\n")).toContain('"when its target is above / below"');
+  });
+
   it("can fault instead of waiting", () => {
     const r = run(twoDevices(`    interlocks:\n      - { action: extend, requires: { block: X, position: { below: 500 } }, onBlocked: fault, name: C vs X }`));
     expect(r.status).toBe("fault");
     expect(r.message).toContain("C vs X: C.extend was commanded (step cyl, part 1)");
   });
 
-  it("entering: only moves into the zone are interlocked", () => {
+  it("whenTarget: only moves to a target in the range are interlocked", () => {
     // X may only move above 800 while C is retracted. Part 2's move to b waits for part 1's C.retract.
     const yaml = `${header(3)}
 blocks:
@@ -307,7 +363,7 @@ blocks:
     params: { speed: 100, accel: 0, settle: 0 }
     positions: { a: 0, b: 1000 }
     interlocks:
-      - { action: move, entering: { above: 800 }, requires: { block: C, is: retracted } }
+      - { action: move, whenTarget: { above: 800 }, requires: { block: C, is: retracted } }
   - id: C
     type: pneumatic_cylinder@1
     params: ${CYL}
