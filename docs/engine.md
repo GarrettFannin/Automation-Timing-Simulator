@@ -40,7 +40,7 @@ where it already is) it completes at once.
 | **Cycle time** | Time between cycles once running steadily. Found by running until the pattern repeats (also handles alternating patterns of 2-4 cycles). |
 | **Time per part** | Cycle time / parts per cycle (shown when a cycle makes more than one part). |
 | **Parts per hour** | 3600 s / cycle time × parts per cycle. |
-| **Time in machine** | One steady-state cycle, from its first step starting to its last part out. |
+| **Time in machine** | How long a part is in the machine: from its Part loaded step starting to its Part complete step finishing, averaged over the parts of a steady-state cycle. |
 | **First part out** | Time until the first finished part, from an empty machine. |
 | **Time to make N parts** | When the N-th part came out, from an empty machine (N = the parts asked for, or cycles × parts per cycle). |
 | **Steps for one cycle** | Text chart of when each step runs in one steady-state cycle. Dots show waiting. |

@@ -223,6 +223,15 @@ export function validateProject(
   if (project.simulation.cycleCompleteStep && !stepIds.has(project.simulation.cycleCompleteStep)) {
     add("error", "simulation.cycleCompleteStep", `no step named "${project.simulation.cycleCompleteStep}"`);
   }
+  const loadedPerCycle = project.steps.reduce((n, s) => n + (s.partLoaded === undefined ? 0 : s.partLoaded === true ? 1 : s.partLoaded), 0);
+  const completedPerCycle = project.steps.reduce((n, s) => n + (s.partComplete === undefined ? 0 : s.partComplete === true ? 1 : s.partComplete), 0) || 1;
+  if (loadedPerCycle && loadedPerCycle !== completedPerCycle) {
+    add(
+      "warning",
+      "steps",
+      `each cycle loads ${loadedPerCycle} part${loadedPerCycle === 1 ? "" : "s"} but completes ${completedPerCycle}: check the Part loaded and Part complete counts (production times pair parts first in, first out)`,
+    );
+  }
   if (!project.steps.some((s) => s.partComplete !== undefined)) {
     add("warning", "steps", `no step is marked Part complete, so the last step counts as one part. Tick "Part complete" on the step (or steps) that finish a part`);
   }

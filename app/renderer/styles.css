@@ -173,3 +173,8 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .entered input { font-weight: 700; border-color: var(--accent); }
 .derived input { color: var(--muted); background: #f6f7f9; }
 .row-value select { max-width: 100%; }
+.node.step.part-loaded { border-top: 2px solid #1565c0; }
+.load-banner { background: #1565c0; color: #fff; font-weight: 700; font-size: 11px; letter-spacing: 0.04em; padding: 2px 8px; border-radius: 5px 5px 0 0; }
+.node.step.load-default .load-banner { background: #90caf9; color: #0d47a1; }
+.node.step.part-loaded.part-complete .part-banner { border-radius: 0; }
+.part-ed.load.on { border-color: #1565c0; background: #e3f2fd; }

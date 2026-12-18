@@ -16,7 +16,16 @@ const BLOCK_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
 const STEP_ID = /^[a-z][a-z0-9_]*$/;
 
 export function Inspector() {
-  const { selection } = useStore();
+  const { selection, project } = useStore();
+  // what was selected may be gone (deleted, or undone): show the machine instead
+  const exists =
+    selection.kind === "step" ? project.steps.some((s) => s.id === selection.id)
+    : selection.kind === "stepEdge" ? project.steps.some((s) => s.id === selection.step)
+    : selection.kind === "block" ? project.blocks.some((b) => b.id === selection.id)
+    : selection.kind === "signal" ? selection.id in project.signals
+    : selection.kind === "rule" ? !!project.rules[selection.index]
+    : true;
+  if (!exists) return <ProjectPanel />;
   switch (selection.kind) {
     case "project":
       return <ProjectPanel />;
@@ -214,6 +223,28 @@ function StepPanel({ id }: { id: string }) {
         </button>
       </div>
 
+      <div className={`part-ed load ${step.partLoaded !== undefined ? "on" : ""}`}>
+        <label className="check">
+          <input
+            type="checkbox"
+            data-testid="part-loaded"
+            checked={step.partLoaded !== undefined}
+            onChange={(e) => setStep((s) => void (e.target.checked ? (s.partLoaded = true) : delete s.partLoaded))}
+          />
+          <span>
+            <b>⬇ Part loaded</b>: a workpiece first enters the machine when this step starts
+          </span>
+        </label>
+        {step.partLoaded !== undefined && (
+          <Row label="Parts it loads" hint="More than 1 when several workpieces enter at once">
+            <NumberField
+              testId="load-count"
+              value={step.partLoaded === true ? 1 : step.partLoaded}
+              onCommit={(n) => n !== undefined && n >= 1 && setStep((s) => void (s.partLoaded = Math.round(n) === 1 ? true : Math.min(100, Math.round(n))))}
+            />
+          </Row>
+        )}
+      </div>
       <div className={`part-ed ${step.partComplete !== undefined ? "on" : ""}`}>
         <label className="check">
           <input
@@ -222,7 +253,9 @@ function StepPanel({ id }: { id: string }) {
             checked={step.partComplete !== undefined}
             onChange={(e) => setStep((s) => void (e.target.checked ? (s.partComplete = true) : delete s.partComplete))}
           />
-          <b>✔ Part complete</b>: a finished part leaves the machine when this step is done
+          <span>
+            <b>✔ Part complete</b>: a finished part leaves the machine when this step is done
+          </span>
         </label>
         {step.partComplete !== undefined && (
           <Row label="Parts it finishes" hint="More than 1 when this step finishes several parts at once (two nests, a tray)">

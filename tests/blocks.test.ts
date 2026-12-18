@@ -7,6 +7,7 @@ describe("installed block library", () => {
   it("loads every block definition without problems", () => {
     expect(library.issues).toEqual([]);
     expect([...library.blocks.keys()].sort()).toEqual([
+      "manual_operation@1",
       "pneumatic_cylinder@1",
       "servo_axis@1",
       "shuttle_transfer@1",

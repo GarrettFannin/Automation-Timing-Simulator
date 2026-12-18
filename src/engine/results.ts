@@ -17,7 +17,10 @@ export interface SteadyState {
   perPartMs: number;
   /** Parts per hour at that cycle time. */
   partsPerHour: number;
-  /** Time one cycle takes from its first step starting to its last part out, for a steady-state cycle, ms. */
+  /**
+   * Time a part spends in the machine, from its load step starting to its part-complete step finishing
+   * (average over the parts finished in the steady-state cycle), ms.
+   */
   partTimeMs: number;
   /** Time until the first part is finished, ms. */
   firstPartMs: number;
@@ -38,6 +41,8 @@ export interface ModeResult {
   steady?: SteadyState;
   /** Time until the last of the parts asked for is out, if the run got that far, ms. */
   allPartsMs?: number;
+  /** Per part (first in, first out): when it came out, and how long it took from loading to complete. */
+  perPart: { n: number; outMs: number; productionMs?: number }[];
 }
 
 export interface SimulationReport {
@@ -110,8 +115,14 @@ export function steadyState(run: SimRun, partsPerCycle = 1): SteadyState | undef
     .map((a) => ({ block: a.block, action: a.action, step: a.step, heldMs: a.heldMs, heldBy: a.heldBy ?? "" }))
     .sort((a, b) => b.heldMs - a.heldMs);
 
-  const lastStart = run.cycleStart[lastPart];
   const ppc = Math.max(1, partsPerCycle);
+  const production = productionTimes(run).filter((p) => p.cycle === lastPart && p.productionMs !== undefined);
+  const lastStart = run.cycleStart[lastPart];
+  const partTimeMs = production.length
+    ? production.reduce((a, p) => a + p.productionMs!, 0) / production.length
+    : lastStart !== undefined
+      ? done[endIndex]! - lastStart
+      : NaN;
   return {
     cycleMs,
     settled,
@@ -119,7 +130,7 @@ export function steadyState(run: SimRun, partsPerCycle = 1): SteadyState | undef
     partsPerCycle: ppc,
     perPartMs: cycleMs / ppc,
     partsPerHour: cycleMs > 0 ? (3_600_000 / cycleMs) * ppc : Infinity,
-    partTimeMs: lastStart !== undefined ? done[endIndex]! - lastStart : NaN,
+    partTimeMs,
     firstPartMs: run.partsOut[0]?.t ?? done[0]!,
     part: lastPart,
     window: { from, to },
@@ -141,9 +152,27 @@ export function simulateAllModes(project: ProjectFile, library: BlockLibrary, cy
       run,
       steady: run.status === "ok" ? steadyState(run, info.partsPerCycle) : undefined,
       allPartsMs: timeToMake(run, parts),
+      perPart: productionTimes(run)
+        .filter((p) => p.n <= parts)
+        .map(({ n, outMs, productionMs }) => ({ n, outMs, productionMs })),
     };
   }
   return { project: project.name, cycles: nCycles, parts, partsPerCycle: info.partsPerCycle, results };
+}
+
+/**
+ * Every part that came out, numbered in order, with how long it took from loading to complete.
+ * Parts are matched first in, first out: the n-th part out is the n-th part loaded.
+ */
+export function productionTimes(run: SimRun): { n: number; cycle: number; outMs: number; productionMs?: number }[] {
+  const out: { n: number; cycle: number; outMs: number; productionMs?: number }[] = [];
+  for (const ev of run.partsOut) {
+    for (let k = ev.total - ev.count + 1; k <= ev.total; k++) {
+      const loadedAt = run.partsIn.find((p) => p.total >= k)?.t;
+      out.push({ n: k, cycle: ev.cycle, outMs: ev.t, productionMs: loadedAt !== undefined && loadedAt <= ev.t ? ev.t - loadedAt : undefined });
+    }
+  }
+  return out;
 }
 
 /** When the n-th part came out, or undefined if the run did not get that far. */

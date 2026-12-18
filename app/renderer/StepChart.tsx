@@ -20,7 +20,7 @@ import { callTarget } from "../../src/validateProject.js";
 import { andWith, leaves, same } from "./conditionOps.js";
 import { useStore } from "./store.js";
 
-type StepNodeData = { step: Step; index: number; parts: number; partsDefault: boolean; cycleComplete: boolean; waits: string[] };
+type StepNodeData = { step: Step; index: number; parts: number; partsDefault: boolean; loads: number; loadsDefault: boolean; cycleComplete: boolean; waits: string[] };
 type StepNode = Node<StepNodeData, "step">;
 type EndData = { kind: "start" | "repeat"; text: string };
 type EndNode = Node<EndData, "end">;
@@ -29,12 +29,21 @@ type ChartNode = StepNode | EndNode;
 export const stepPos = (s: Step, i: number) => s.layout ?? { x: 40, y: 30 + i * 130 };
 
 function StepBox({ data, selected }: NodeProps<StepNode>) {
-  const { step, index, parts, partsDefault, cycleComplete, waits } = data;
+  const { step, index, parts, partsDefault, loads, loadsDefault, cycleComplete, waits } = data;
   return (
-    <div className={`node step ${parts ? "part-complete" : ""} ${partsDefault ? "default" : ""} ${selected ? "sel" : ""}`} data-testid={`step-${step.id}`}>
+    <div
+      className={`node step ${parts ? "part-complete" : ""} ${partsDefault ? "default" : ""} ${loads ? "part-loaded" : ""} ${loadsDefault ? "load-default" : ""} ${selected ? "sel" : ""}`}
+      data-testid={`step-${step.id}`}
+    >
       <Handle type="target" position={Position.Top} />
       <Handle type="target" position={Position.Right} id="prev-in" className="h-prev" isConnectable={false} />
       <Handle type="target" position={Position.Left} id="start-in" className="h-prev" isConnectable={false} />
+      {loads > 0 && (
+        <div className="load-banner" title={loadsDefault ? "No step is marked Part loaded, so parts count as entering at the first step. Tick Part loaded in the step panel." : "A workpiece first enters the machine when this step starts"}>
+          ⬇ PART LOADED{loads > 1 ? ` × ${loads}` : ""}
+          {loadsDefault ? " (default)" : ""}
+        </div>
+      )}
       {parts > 0 && (
         <div className="part-banner" title={partsDefault ? "No step is marked Part complete, so the last step counts. Tick Part complete in the step panel." : "A finished part leaves the machine when this step is done"}>
           ✔ PART COMPLETE{parts > 1 ? ` × ${parts}` : ""}
@@ -101,6 +110,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
   const { project, update, select, selection, notify } = useStore();
   const info = useMemo(() => cycleInfo(project), [project]);
   const marked = project.steps.some((s) => s.partComplete !== undefined);
+  const loadMarked = project.steps.some((s) => s.partLoaded !== undefined);
 
   const derived: ChartNode[] = useMemo(() => {
     const ns: ChartNode[] = project.steps.map((s, i) => {
@@ -108,11 +118,21 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
         .filter((l) => !("step" in l.leaf) && !("afterStep" in l.leaf))
         .map((l) => describeCondition(l.leaf));
       const parts = info.partSteps.find((p) => p.id === s.id)?.count ?? 0;
+      const loads = info.loadSteps.find((p) => p.id === s.id)?.count ?? 0;
       return {
         id: s.id,
         type: "step" as const,
         position: stepPos(s, i),
-        data: { step: s, index: i, parts, partsDefault: parts > 0 && !marked, cycleComplete: s.id === info.cycleCompleteStep, waits },
+        data: {
+          step: s,
+          index: i,
+          parts,
+          partsDefault: parts > 0 && !marked,
+          loads,
+          loadsDefault: loads > 0 && !loadMarked,
+          cycleComplete: s.id === info.cycleCompleteStep,
+          waits,
+        },
         selected: selection.kind === "step" && selection.id === s.id,
       };
     });
@@ -138,7 +158,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       selected: selection.kind === "start",
     });
     return ns;
-  }, [project.steps, info, marked, selection]);
+  }, [project.steps, info, marked, loadMarked, selection]);
   const [nodes, setNodes] = useState<ChartNode[]>(derived);
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
   useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as ChartNode[]), [derived]);

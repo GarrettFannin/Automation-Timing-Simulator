@@ -1,0 +1,22 @@
+# Manual operation: anything a person does by hand that takes time, e.g. load a part, fit a clip,
+# inspect, move a part between stations. Works like the timed process, without PLC I/O.
+# Give it a label in the project, e.g. "Load part" or "Fit clips", and a min / typ / max time:
+# manual times vary a lot, so the range matters for the spread.
+schema: ats-block/2
+type: manual_operation
+version: 1
+name: Manual operation
+category: Operator
+description: A person does a task that takes a set time (min / typ / max). One task at a time per operator.
+
+states: [idle, working]
+initialState: idle
+
+params:
+  - { id: operation_time, kind: time, description: How long the person takes }
+
+actions:
+  - id: perform
+    during: working
+    phases:
+      - { id: task, duration: operation_time }

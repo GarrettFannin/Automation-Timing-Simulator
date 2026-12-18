@@ -94,6 +94,8 @@ export const Step = z.strictObject({
   layout: XY.optional(),
   /** This step finishes a part (true = 1 part, or how many parts it finishes at once). A cycle may have several. */
   partComplete: z.union([z.literal(true), z.number().int().min(1).max(100)]).optional(),
+  /** A workpiece first enters the machine at this step (true = 1, or how many enter at once). */
+  partLoaded: z.union([z.literal(true), z.number().int().min(1).max(100)]).optional(),
 });
 export type Step = z.infer<typeof Step>;
 

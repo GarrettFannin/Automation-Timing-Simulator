@@ -32,6 +32,8 @@ Text boxes take effect when you press Enter or click elsewhere. **Escape** puts 
 - Each box is a step, numbered in list order, with its actions. A step that finishes a part has a green
   **✔ PART COMPLETE** banner and border (× 2 when it finishes two at once); tick *Part complete* in its panel. A
   cycle can have several. If none is ticked, the last step counts and its banner says *(default)*.
+  A step where a workpiece first enters has a blue **⬇ PART LOADED** banner (tick *Part loaded*, with a count);
+  if none is ticked, the first step counts and says *(default)*.
   ⧗ lines are things the step also waits for that are not steps (device states, signals).
 - **Grey dashed "next in list"**: the step has no start condition of its own, so it starts when the step above it
   in the list is done.
@@ -61,6 +63,10 @@ Text boxes take effect when you press Enter or click elsewhere. **Escape** puts 
   - **to a signal** → the signal also needs that device state (AND). Switch to OR in the panel.
   - **to a rule** → adds that device state to the rule.
 - Line colours: orange = interlock (wait), red = interlock (fault), teal = signal logic, red dashed = rule.
+
+**Manual operation** (under Operator) is for anything a person does by hand: give it a label ("Load part",
+"Fit clips") and a min / typ / max time, and call its *perform* action from a step. It works like the timed process,
+without PLC I/O, and one operator does one task at a time.
 
 ## Conditions
 

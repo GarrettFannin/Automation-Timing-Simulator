@@ -55,6 +55,7 @@ blocks:
 
 steps:
   - id: start
+    partLoaded: true                   # the workpiece enters the machine here
     name: Operator start
     # The next part can only be started once the previous part has been released.
     startWhen: { step: release, is: done, part: previous }

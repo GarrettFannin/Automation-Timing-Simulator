@@ -118,6 +118,7 @@ rules:
 
 steps:
   - id: load
+    partLoaded: true                   # the workpiece enters the machine here
     name: Operator loads part
     # The load nest is free once carriage 3 has taken the part ahead out.
     startWhen: { step: carriage_out, is: done, part: previous }

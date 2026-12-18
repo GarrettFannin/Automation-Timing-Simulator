@@ -20,7 +20,7 @@ export function newProject(name: string, config: DefaultsFile | undefined, appVe
     simulation: { parts: 12, nextCycleStarts: "afterCycle" },
     blocks: [],
     signals: {},
-    steps: [{ id: "step_1", name: "Step 1", actions: [], layout: { x: 0, y: 0 }, partComplete: true }],
+    steps: [{ id: "step_1", name: "Step 1", actions: [], layout: { x: 0, y: 0 }, partLoaded: true, partComplete: true }],
     rules: [],
   };
 }

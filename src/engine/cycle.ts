@@ -12,6 +12,9 @@ export interface CycleInfo {
   /** Steps that finish parts, with how many each finishes, in list order (the last step if none is marked). */
   partSteps: { id: string; index: number; count: number }[];
   partsPerCycle: number;
+  /** Steps where workpieces enter, with how many (the first step, with parts per cycle, if none is marked). */
+  loadSteps: { id: string; index: number; count: number }[];
+  partsLoadedPerCycle: number;
   cycleCompleteStep: string;
   nextCycleStarts: "afterCycle" | "free";
   /** Cycles the simulation runs: the cycles asked for, or enough to make the parts asked for (at least 2). */
@@ -28,6 +31,12 @@ export function cycleInfo(project: ProjectFile): CycleInfo {
   // none marked: the last step finishes one part (as in files before 00.10.00)
   if (!partSteps.length) partSteps = [{ id: steps[steps.length - 1]!.id, index: steps.length - 1, count: 1 }];
   const partsPerCycle = partSteps.reduce((n, s) => n + s.count, 0);
+  let loadSteps = steps.flatMap((s, index) =>
+    s.partLoaded === undefined ? [] : [{ id: s.id, index, count: s.partLoaded === true ? 1 : s.partLoaded }],
+  );
+  // none marked: every part of the cycle enters at the first step
+  if (!loadSteps.length) loadSteps = [{ id: steps[0]!.id, index: 0, count: partsPerCycle }];
+  const partsLoadedPerCycle = loadSteps.reduce((n, s) => n + s.count, 0);
   const sim = project.simulation;
   const perCycle = Math.max(1, partsPerCycle);
   const cycles = sim.cycles ?? Math.ceil((sim.parts ?? 12) / perCycle);
@@ -35,6 +44,8 @@ export function cycleInfo(project: ProjectFile): CycleInfo {
   return {
     partSteps,
     partsPerCycle,
+    loadSteps,
+    partsLoadedPerCycle,
     cycleCompleteStep: sim.cycleCompleteStep ?? steps[steps.length - 1]!.id,
     nextCycleStarts: sim.nextCycleStarts,
     cyclesToRun: Math.max(2, cycles),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { cycleInfo } from "../src/engine/cycle.js";
-import { simulateAllModes, timeToMake } from "../src/engine/results.js";
+import { productionTimes, simulateAllModes, timeToMake } from "../src/engine/results.js";
 import { ProjectFile } from "../src/schema/project.js";
 import { projectToYaml } from "../src/edit/model.js";
 import { validateProject } from "../src/validateProject.js";
@@ -79,5 +79,31 @@ describe("cycles and parts", () => {
     expect(p.steps.map((s) => s.partComplete)).toEqual([undefined, true, undefined, undefined]);
     expect(projectToYaml(p)).not.toContain("partDoneStep");
     expect(projectToYaml(p)).toContain("partComplete: true");
+  });
+});
+
+describe("parts loaded and production time", () => {
+  it("pairs parts first in, first out: production time is load step start to part complete", () => {
+    // s1 loads 3 parts at its start (10 ms into each cycle); they come out at 125 (1) and 375 (2) in the same cycle
+    const p = projectFromYaml(machine("cycles: 4, nextCycleStarts: afterCycle").replace("{ id: s1, name: Left part out,", "{ id: s1, name: Left part out, partLoaded: 3,"));
+    const report = simulateAllModes(p, library);
+    const run = report.results.typ.run;
+    expect(run.partsIn.slice(0, 2).map((x) => [x.t, x.total])).toEqual([[10, 3], [510, 6]]);
+    expect(productionTimes(run).slice(0, 4).map((x) => [x.n, x.productionMs])).toEqual([[1, 115], [2, 365], [3, 365], [4, 115]]);
+    expect(report.results.typ.perPart).toHaveLength(12);
+    // steady-state "time in machine": the average over the parts of one steady cycle = (115 + 365 + 365) / 3
+    expect(report.results.typ.steady!.partTimeMs).toBeCloseTo(845 / 3, 9);
+  });
+
+  it("with no step marked, all parts of a cycle enter at the first step", () => {
+    const info = cycleInfo(projectFromYaml(machine("cycles: 4")));
+    expect(info.loadSteps).toEqual([{ id: "s1", index: 0, count: 3 }]);
+  });
+
+  it("warns when a cycle loads a different number of parts than it completes", () => {
+    const p = projectFromYaml(machine("cycles: 4").replace("{ id: s1, name: Left part out,", "{ id: s1, name: Left part out, partLoaded: true,"));
+    expect(validateProject(p, library, config, APP).map((i) => i.message)).toContain(
+      "each cycle loads 1 part but completes 3: check the Part loaded and Part complete counts (production times pair parts first in, first out)",
+    );
   });
 });

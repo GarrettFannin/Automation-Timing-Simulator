@@ -41,6 +41,12 @@ when it is done (`partComplete: true`), or several at once (`partComplete: 2`); 
 Parts per cycle = the total, and running for N parts means running enough cycles to make them (the last cycle
 may make a few extra). If no step is marked, the last step counts as one part (with a warning).
 
+**Part loaded.** `partLoaded: true` (or a count) marks the step where a workpiece first enters the machine, at the
+moment the step *starts*. Each part's production time runs from there to its part-complete step finishing; parts
+are paired first in, first out (the 3rd part loaded is the 3rd part out). If no step is marked, every part of a
+cycle counts as entering at the first step. A cycle that loads a different number of parts than it completes gets
+a warning.
+
 **Next cycle.** With `afterCycle` (what the app uses for new machines), the first step of a cycle also waits for
 the cycle-complete step of the previous cycle to be done, so one cycle runs at a time. With `free` (the default
 for files from before 00.10.00), it starts as soon as its own condition allows, so cycles overlap: give it a

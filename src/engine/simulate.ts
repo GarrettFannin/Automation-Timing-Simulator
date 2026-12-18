@@ -22,7 +22,7 @@ import { cycleInfo, effectiveStart } from "./cycle.js";
 export interface TraceEvent {
   t: number;
   part: number;
-  kind: "step-start" | "step-done" | "action-start" | "action-done" | "state" | "io" | "moment" | "part-out";
+  kind: "step-start" | "step-done" | "action-start" | "action-done" | "state" | "io" | "moment" | "part-out" | "part-in";
   ref: string;
   value?: string | number | boolean;
 }
@@ -98,6 +98,8 @@ export interface SimRun {
   cycleStart: (number | undefined)[];
   /** Every finished part, in time order: when, which cycle and step, and the running total. */
   partsOut: PartOut[];
+  /** Every workpiece entering the machine (steps marked partLoaded), same form. */
+  partsIn: PartOut[];
   steps: StepRecord[];
   actions: ActionRecord[];
   trace: TraceEvent[];
@@ -209,7 +211,9 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   const maxTime = options.maxTimeMs ?? 24 * 3600 * 1000;
   const maxEvents = options.maxEvents ?? 2_000_000;
   const partCount = new Map(info.partSteps.map((p) => [p.id, p.count]));
+  const loadCount = new Map(info.loadSteps.map((p) => [p.id, p.count]));
   const partsOut: PartOut[] = [];
+  const partsIn: PartOut[] = [];
   /** Steps as the person named them, for every message. */
   const nameIndex = new Map(steps.map((x, i) => [x.id, i]));
   const nameOf = (id: string) => steps[nameIndex.get(id) ?? -1]?.name ?? id;
@@ -515,6 +519,12 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     s.status = "running";
     s.startedAt = now;
     record(s.part, "step-start", s.step.id);
+    // a workpiece enters the machine when its load step starts
+    const loaded = loadCount.get(s.step.id);
+    if (loaded) {
+      partsIn.push({ t: now, cycle: s.part, step: s.step.id, count: loaded, total: (partsIn[partsIn.length - 1]?.total ?? 0) + loaded });
+      record(s.part, "part-in", s.step.id, partsIn[partsIn.length - 1]!.total);
+    }
     moment(`step:${s.step.id}.started`, s.part);
     for (const call of s.calls) {
       if (call.cond) call.status = "wait";
@@ -652,6 +662,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     }),
     cycleStart: rt.map((p) => p[0]!.startedAt),
     partsOut,
+    partsIn,
     steps: rt.flatMap((p) =>
       p.map((s) => ({
         step: s.step.id,

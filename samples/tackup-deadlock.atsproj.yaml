@@ -94,6 +94,7 @@ blocks:
 
 steps:
   - id: load
+    partLoaded: true                   # the workpiece enters the machine here
     name: Operator loads part
     startWhen: { step: carriage_out, is: done, part: previous }
     actions: [Operator.start]

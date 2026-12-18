@@ -29,16 +29,41 @@ function niceStep(span: number, target = 10) {
   return 10 * mag;
 }
 
+/**
+ * A time chart over the whole run. The row labels sit in their own fixed column; the plot scrolls left / right.
+ * x(t) is measured from the plot's left edge.
+ */
 interface Chart {
   from: number;
   to: number;
   labelW: number;
   plotW: number;
   x: (t: number) => number;
+  /** Shaded span (the steady-state cycles) to help find your way along the run. */
+  steady?: { from: number; to: number };
+  /** Row labels, collected while drawing. */
+  lab: string[];
+}
+
+/** Left margin inside the scrolling plot, so the first time label is not cut off. */
+const PAD = 14;
+
+/** Labels column + scrolling plot, sharing rows. */
+function scrolling(c: Chart, plot: string, height: number): string {
+  const s = c.steady;
+  const shade = s
+    ? `<rect x="${c.x(s.from)}" y="0" width="${c.x(s.to) - c.x(s.from)}" height="${height}" class="steady"/><text x="${c.x(s.from) + 4}" y="${height + 26}" class="tick" text-anchor="start">steady state</text>`
+    : "";
+  const labels = c.lab.join("\n");
+  c.lab = [];
+  return `<div class="chartwrap"><svg class="labels" width="${c.labelW}" height="${height + 30}">${labels}</svg>
+<div class="scroller"><svg class="chart" width="${c.plotW + 40}" height="${height + 30}" data-from="${c.from}" data-to="${c.to}" data-left="${PAD}" data-width="${c.plotW}">
+${shade}${axis(c, 0, height)}${plot}
+<line class="cursor" x1="${PAD}" x2="${PAD}" y1="0" y2="${height}"/></svg></div></div>`;
 }
 
 function axis(c: Chart, y: number, height: number): string {
-  const step = niceStep(c.to - c.from);
+  const step = niceStep(c.to - c.from, Math.max(10, c.plotW / 110));
   const out: string[] = [];
   for (let t = Math.ceil(c.from / step) * step; t <= c.to + 1e-9; t += step) {
     const x = c.x(t);
@@ -50,8 +75,16 @@ function axis(c: Chart, y: number, height: number): string {
 
 /** A row of markers where parts came out, each with the running total. */
 function partsRow(run: SimulationReport["results"]["typ"]["run"], c: Chart, y: number, label: string): string {
-  const out: string[] = [`<text x="${c.labelW - 8}" y="${y + 15}" class="label partlabel" text-anchor="end">${esc(label)}</text>`];
+  c.lab.push(`<text x="${c.labelW - 8}" y="${y + 15}" class="label partlabel" text-anchor="end">${esc(label)}</text>`);
+  const out: string[] = [];
   let lastLabelX = -Infinity;
+  for (const p of run.partsIn) {
+    if (p.t < c.from || p.t > c.to) continue;
+    const x = c.x(p.t);
+    out.push(
+      `<path d="M${x - 4},${y + 21} L${x + 4},${y + 21} L${x},${y + 14} Z" class="loadmark"><title>Part${p.count > 1 ? "s" : ""} loaded at ${sec(p.t)}: ${p.count > 1 ? `${p.count} parts, ` : ""}${p.total} so far (cycle ${p.cycle + 1}, step "${esc(stepName(run, p.step))}")</title></path>`,
+    );
+  }
   for (const p of run.partsOut) {
     if (p.t < c.from || p.t > c.to) continue;
     const x = c.x(p.t);
@@ -78,13 +111,13 @@ function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): 
   let y = 0;
   out.push(partsRow(run, c, y, "✔ Parts complete"));
   y += rowH + 6;
-  out.push(`<text x="4" y="${y + 15}" class="section">Steps</text>`);
+  c.lab.push(`<text x="4" y="${y + 15}" class="section">Steps</text>`);
   y += rowH;
   const visible = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && b >= c.from && a <= c.to;
   const clip = (t: number) => Math.min(Math.max(t, c.from), c.to);
   for (const [id, name] of stepNames) {
     const isPart = partSteps.has(id);
-    out.push(`<text x="${c.labelW - 8}" y="${y + 15}" class="label${isPart ? " partlabel" : ""}" text-anchor="end">${isPart ? "✔ " : ""}${esc(name)}</text>`);
+    c.lab.push(`<text x="${c.labelW - 8}" y="${y + 15}" class="label${isPart ? " partlabel" : ""}" text-anchor="end">${isPart ? "✔ " : ""}${esc(name)}</text>`);
     for (const s of run.steps.filter((x) => x.step === id)) {
       if (s.readyAt !== undefined && s.startedAt === undefined && s.readyAt <= c.to) {
         const x1 = c.x(clip(s.readyAt));
@@ -107,11 +140,11 @@ function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): 
     }
     y += rowH;
   }
-  out.push(`<text x="4" y="${y + 15}" class="section">Devices</text>`);
+  c.lab.push(`<text x="4" y="${y + 15}" class="section">Devices</text>`);
   y += 0;
   for (const b of blocks) {
     y += rowH;
-    out.push(`<text x="${c.labelW - 8}" y="${y + 15}" class="label" text-anchor="end">${esc(b)}</text>`);
+    c.lab.push(`<text x="${c.labelW - 8}" y="${y + 15}" class="label" text-anchor="end">${esc(b)}</text>`);
     for (const a of run.actions.filter((x) => x.block === b)) {
       if (a.heldMs > 0 && visible(a.requestedAt, a.startedAt)) {
         const x1 = c.x(clip(a.requestedAt));
@@ -128,9 +161,7 @@ function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): 
     }
   }
   y += rowH;
-  return `<svg class="chart" width="${c.labelW + c.plotW + 20}" height="${y + 30}" data-from="${c.from}" data-to="${c.to}" data-left="${c.labelW}" data-width="${c.plotW}">
-${axis(c, 0, y)}${out.join("\n")}
-<line class="cursor" x1="${c.labelW}" x2="${c.labelW}" y1="0" y2="${y}"/></svg>`;
+  return scrolling(c, out.join("\n"), y);
 }
 
 function bitChart(report: SimulationReport, project: ProjectFile, library: BlockLibrary, c: Chart): string {
@@ -165,14 +196,12 @@ function bitChart(report: SimulationReport, project: ProjectFile, library: Block
       x = xt;
     }
     pts.push(`${c.x(c.to)},${value ? hi : lo}`);
-    out.push(`<text x="${c.labelW - 8}" y="${y + 14}" class="label small" text-anchor="end">${esc(sig)}</text>`);
+    c.lab.push(`<text x="${c.labelW - 8}" y="${y + 14}" class="label small" text-anchor="end">${esc(sig)}</text>`);
     out.push(`<polygon points="${c.x(c.from)},${lo} ${pts.join(" ")} ${c.x(c.to)},${lo}" class="high"/>`);
     out.push(`<polyline points="${pts.join(" ")}" class="wave"/>`);
   });
   const h = top + rows.length * rowH;
-  return `<svg class="chart" width="${c.labelW + c.plotW + 20}" height="${h + 30}" data-from="${c.from}" data-to="${c.to}" data-left="${c.labelW}" data-width="${c.plotW}">
-${axis(c, 0, h)}${out.join("\n")}
-<line class="cursor" x1="${c.labelW}" x2="${c.labelW}" y1="0" y2="${h}"/></svg>`;
+  return scrolling(c, out.join("\n"), h);
 }
 
 function barChart(items: { label: string; value: number; note: string }[], color: string): string {
@@ -239,22 +268,23 @@ function histogram(a: Analysis): string {
 <text x="40" y="${H + 30}" class="tick" text-anchor="start">${sec(lo)}</text><text x="${40 + W}" y="${H + 30}" class="tick" text-anchor="end">${sec(hi)}</text></svg>`;
 }
 
-/** Vertical bars: when each part came out (typical), with best / worst case as whiskers. */
+/**
+ * Vertical bars per part (typical case): blue = when it came out, from a standing start;
+ * orange = how long it took to produce, from loading to complete.
+ */
 function allPartsChart(report: SimulationReport): string {
   const r = report.results;
   const n = report.parts;
-  const at = (m: Mode, k: number) => r[m].run.partsOut.find((p) => p.total >= k)?.t;
-  const typ = Array.from({ length: n }, (_, k) => at("typ", k + 1));
-  const made = typ.filter((t) => t !== undefined).length;
-  if (!made) return "<p class='muted'>No part came out in the typical case.</p>";
-  const max = Math.max(...MODES.flatMap((m) => Array.from({ length: n }, (_, k) => at(m, k + 1) ?? 0)), 1);
+  const parts = r.typ.perPart;
+  if (!parts.length) return "<p class='muted'>No part came out in the typical case.</p>";
+  const max = Math.max(...parts.map((p) => p.outMs), 1);
   const yStep = niceStep(max, 5);
   const top = Math.ceil(max / yStep) * yStep;
   const left = 56;
   const H = 220;
-  const W = Math.min(900, Math.max(240, n * 28));
+  const W = Math.min(900, Math.max(260, n * 34));
   const slot = W / n;
-  const bw = Math.max(2, Math.min(22, slot * 0.7));
+  const bw = Math.max(1.5, Math.min(14, slot * 0.4));
   const y = (t: number) => 10 + H - (t / top) * H;
   const out: string[] = [];
   for (let t = 0; t <= top + 1e-9; t += yStep) {
@@ -263,26 +293,27 @@ function allPartsChart(report: SimulationReport): string {
   const labelEvery = Math.ceil(n / Math.max(1, Math.floor(W / 28)));
   for (let k = 0; k < n; k++) {
     const cx = left + slot * (k + 0.5);
-    const t = typ[k];
-    const lo = at("min", k + 1);
-    const hi = at("max", k + 1);
-    if (t !== undefined) {
-      out.push(`<rect x="${cx - bw / 2}" y="${y(t)}" width="${bw}" height="${10 + H - y(t)}" class="pbar"><title>Part ${k + 1}: ${sec(t)} typical${lo !== undefined ? `, ${sec(lo)} best` : ""}${hi !== undefined ? `, ${sec(hi)} worst` : ""}</title></rect>`);
+    const p = parts.find((x) => x.n === k + 1);
+    if (p) {
+      out.push(`<rect x="${cx - bw}" y="${y(p.outMs)}" width="${bw}" height="${10 + H - y(p.outMs)}" class="pbar"><title>Part ${k + 1} out at ${sec(p.outMs)}</title></rect>`);
+      if (p.productionMs !== undefined) {
+        out.push(`<rect x="${cx}" y="${y(p.productionMs)}" width="${bw}" height="${10 + H - y(p.productionMs)}" class="prodbar"><title>Part ${k + 1} took ${sec(p.productionMs)} from loading to complete</title></rect>`);
+      }
     } else {
       out.push(`<text x="${cx}" y="${10 + H - 4}" class="tick bad" text-anchor="middle">✕</text>`);
-    }
-    if (lo !== undefined && hi !== undefined) {
-      out.push(`<line x1="${cx}" x2="${cx}" y1="${y(hi)}" y2="${y(lo)}" class="whisker"/><line x1="${cx - 3}" x2="${cx + 3}" y1="${y(hi)}" y2="${y(hi)}" class="whisker"/><line x1="${cx - 3}" x2="${cx + 3}" y1="${y(lo)}" y2="${y(lo)}" class="whisker"/>`);
     }
     if ((k + 1) % labelEvery === 0 || k === 0) out.push(`<text x="${cx}" y="${10 + H + 14}" class="tick">${k + 1}</text>`);
   }
   out.push(`<text x="${left + W / 2}" y="${10 + H + 30}" class="tick">part number</text>`);
   const total = r.typ.allPartsMs;
+  const prod = parts.filter((p) => p.productionMs !== undefined).map((p) => p.productionMs!);
   const caption =
     total !== undefined
-      ? `Typical: <b>${sec(total)}</b> to make ${n} parts (best ${sec(r.min.allPartsMs)}, worst ${sec(r.max.allPartsMs)}), from a standing start.`
-      : `<span class="bad">The typical case made ${made} of ${n} parts before it stopped.</span>`;
-  return `<p class="muted">${caption} Each bar is when that part came out (typical); the line on it runs from best to worst case.</p>
+      ? `Typical: <b>${sec(total)}</b> to make ${n} parts from a standing start (best case ${sec(r.min.allPartsMs)}, worst case ${sec(r.max.allPartsMs)}).`
+      : `<span class="bad">The typical case made ${parts.length} of ${n} parts before it stopped.</span>`;
+  const prodText = prod.length ? ` Each part took ${sec(Math.min(...prod))} to ${sec(Math.max(...prod))} from loading to complete.` : "";
+  return `<p class="muted">${caption}${prodText}
+<span class="legend" style="background:#4E79A7"></span>part out at (time since start) <span class="legend" style="background:#F28E2B"></span>time to produce the part (loaded to complete)</p>
 <svg width="${left + W + 20}" height="${H + 50}">${out.join("")}</svg>`;
 }
 
@@ -345,18 +376,29 @@ ${row("Status", status)}</table>`;
   let charts = "<p class='muted'>No timing charts: nothing ran.</p>";
   const ranAnything = r.typ.run.steps.some((s) => s.startedAt !== undefined);
   if (st || ranAnything) {
-    const to = st ? st.window.to : Math.max(r.typ.run.endTime, 1);
-    const from = st ? Math.max(0, to - 2 * st.cycleMs) : 0;
+    // the whole run, scrolling; about two cycles fill the visible width
+    const from = 0;
+    const to = Math.max(r.typ.run.endTime, 1);
     const labelW = 200;
-    const plotW = 900;
-    const chart: Chart = { from, to, labelW, plotW, x: (t) => labelW + ((t - from) / (to - from)) * plotW };
+    const view = 880;
+    const perMs = st ? view / (2 * st.cycleMs) : view / to;
+    const plotW = Math.min(60_000, Math.max(view, to * perMs));
+    const chart: Chart = {
+      from,
+      to,
+      labelW,
+      plotW,
+      x: (t) => PAD + ((t - from) / (to - from)) * plotW,
+      steady: st ? { from: Math.max(0, st.window.to - 2 * st.cycleMs), to: st.window.to } : undefined,
+      lab: [],
+    };
     const what = st
-      ? `Typical case, two steady-state cycles (${sec(from)} to ${sec(to)}).`
+      ? `Typical case, the whole run (0 to ${sec(to)}). Scroll left / right; the shaded part is two steady-state cycles.`
       : `<span class="bad">Typical case from the start until it stopped (${r.typ.run.status}) at ${sec(to)}.</span>`;
-    charts = `<p class="muted">${what} Each colour is one cycle (C10 = cycle 10). <span class="partkey">▼ ✔</span> a part complete, with the running count.
+    charts = `<p class="muted">${what} Each colour is one cycle (C10 = cycle 10). <span class="partkey">▼ ✔</span> a part complete, with the running count; <span class="loadkey">▲</span> a part loaded.
 <span class="swatch wait"></span>step waiting for its condition <span class="swatch held"></span>action held by an interlock. Hover a bar for details.</p>
-<div class="player"><button id="play">Play</button>
-<label>Speed <select id="speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select></label>
+<div class="player"><button id="play">▶ Play from start</button><button id="pause" disabled>⏸ Pause</button>
+<label>Speed <select id="speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option><option value="20">20×</option><option value="50">50×</option></select></label>
 <input id="time" type="range" min="${from}" max="${to}" step="any" value="${from}"><span id="readout">${sec(from)}</span></div>
 <h3>Timing bars</h3>${timingChart(report, project, chart)}
 <h3>Bit chart (I/O signals)</h3>${bitChart(report, project, library, chart)}`;
@@ -386,7 +428,7 @@ ${sp ? `<h3>Spread over ${sp.runs} random runs</h3><p class="muted">Every uncert
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>${esc(project.name)}: simulation report</title>
 <style>
-body{font-family:Segoe UI,system-ui,sans-serif;margin:24px;color:#222;max-width:1200px}
+body{font-family:Segoe UI,system-ui,sans-serif;margin:24px;color:#222;max-width:1150px}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:28px 0 8px;border-bottom:1px solid #ddd;padding-bottom:4px}h3{font-size:15px;margin:18px 0 6px}
 .muted{color:#666;font-size:13px}.ok{color:#2e7d32;font-weight:600}.bad{color:#c62828;font-weight:600}
 table{border-collapse:collapse;font-size:14px}td,th{border:1px solid #ddd;padding:4px 10px;text-align:left}table.summary td{text-align:right;min-width:90px}
@@ -394,13 +436,14 @@ table{border-collapse:collapse;font-size:14px}td,th{border:1px solid #ddd;paddin
 svg text{font-size:12px;fill:#333}.label{font-size:12px}.small{font-size:11px}.tick{font-size:10px;fill:#777;text-anchor:middle}.section{font-weight:600;font-size:12px}.bar{fill:#fff;font-size:11px}
 .grid{stroke:#eee}.wave{fill:none;stroke:#1565c0;stroke-width:1.5}.high{fill:#1565c0;fill-opacity:0.15;stroke:none}.base{stroke:#333;stroke-dasharray:3 3}.cursor{stroke:#c62828;stroke-width:1.5}
 .partmark{fill:#2e7d32}.partcount{font-size:10px;fill:#2e7d32;font-weight:600}.partlabel{fill:#2e7d32;font-weight:600}.partbar{stroke:#2e7d32;stroke-width:2}.partkey{color:#2e7d32;font-weight:600}
-.pbar{fill:#4E79A7}.whisker{stroke:#333;stroke-width:1}.wait{fill:#bbb}.wait.stuck{fill:#ef9a9a}.stucktext{fill:#c62828;font-size:11px}.held{fill:#ef6c00}.swatch{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}.swatch.wait{background:#bbb}.swatch.held{background:#ef6c00}
+.pbar{fill:#4E79A7}.prodbar{fill:#F28E2B}.loadmark{fill:#1565c0}.loadkey{color:#1565c0;font-weight:600}.legend{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 12px;vertical-align:middle}
+.chartwrap{display:flex;align-items:flex-start}.chartwrap svg.labels{flex:none;background:#fff}.scroller{overflow-x:auto;flex:1;min-width:0;border-left:1px solid #ddd}.steady{fill:#fff8e1}.wait{fill:#bbb}.wait.stuck{fill:#ef9a9a}.stucktext{fill:#c62828;font-size:11px}.held{fill:#ef6c00}.swatch{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}.swatch.wait{background:#bbb}.swatch.held{background:#ef6c00}
 .player{display:flex;gap:12px;align-items:center;margin:8px 0;font-size:14px}.player input[type=range]{width:600px}#readout{font-variant-numeric:tabular-nums;min-width:70px}
 </style></head><body>
 <h1>${esc(project.name)}</h1>
 <p class="muted">Simulation report, app v${esc(appVersion)}, ${report.cycles} cycles simulated, ${report.partsPerCycle} part${report.partsPerCycle === 1 ? "" : "s"} per cycle. ${esc(project.description ?? "")}</p>
 <h2>Results</h2>${summary}
-<p class="muted">Cycle time = time between cycles once running steadily. Time in machine = one cycle, from its first step to its last part out.</p>
+<p class="muted">Cycle time = time between cycles once running steadily. Time in machine = how long a part is in the machine, from its Part loaded step starting to its Part complete step finishing (average over a steady-state cycle).</p>
 <h3>Time to make all parts</h3>${allPartsChart(report)}
 <h2>Problems</h2>${problems.length ? problems.join("\n") : "<p class='ok'>No logic problems, rule breaks or warnings.</p>"}
 <h2>Timing</h2>${charts}
@@ -410,30 +453,47 @@ svg text{font-size:12px;fill:#333}.label{font-size:12px}.small{font-size:11px}.t
 <script>
 (function(){
   var slider=document.getElementById('time'); if(!slider) return;
-  var readout=document.getElementById('readout'), play=document.getElementById('play'), speed=document.getElementById('speed');
+  var readout=document.getElementById('readout'), play=document.getElementById('play'), pause=document.getElementById('pause'), speed=document.getElementById('speed');
   var from=+slider.min, to=+slider.max, timer=null, last=0;
-  function show(t){
+  var scrollers=[].slice.call(document.querySelectorAll('.scroller'));
+  // scrolling one chart scrolls the other
+  var syncing=false;
+  scrollers.forEach(function(s){ s.addEventListener('scroll',function(){
+    if(syncing) return; syncing=true;
+    scrollers.forEach(function(o){ if(o!==s) o.scrollLeft=s.scrollLeft; });
+    syncing=false;
+  }); });
+  function show(t, follow){
+    var x=0;
     document.querySelectorAll('svg.chart').forEach(function(svg){
-      var x=+svg.dataset.left+(t-from)/(to-from)*(+svg.dataset.width);
+      x=+svg.dataset.left+(t-from)/(to-from)*(+svg.dataset.width);
       var c=svg.querySelector('.cursor'); c.setAttribute('x1',x); c.setAttribute('x2',x);
     });
     readout.textContent=(t/1000).toFixed(2)+' s';
+    if(follow && scrollers.length){
+      var s=scrollers[0];
+      if(x<s.scrollLeft+20 || x>s.scrollLeft+s.clientWidth-40) s.scrollLeft=Math.max(0,x-s.clientWidth*0.2);
+    }
   }
-  slider.addEventListener('input',function(){show(+slider.value);});
+  slider.addEventListener('input',function(){show(+slider.value,true);});
   function tick(now){
     if(!timer) return;
     var t=+slider.value+(now-last)*(+speed.value); last=now;
-    if(t>=to){t=to;stop();}
-    slider.value=t; show(t);
+    if(t>=to){t=to;stop(true);}
+    slider.value=t; show(t,true);
     if(timer) timer=requestAnimationFrame(tick);
   }
-  function stop(){ if(timer) cancelAnimationFrame(timer); timer=null; play.textContent='Play'; }
+  function stop(finished){
+    if(timer) cancelAnimationFrame(timer); timer=null;
+    pause.textContent='▶ Resume'; pause.disabled=!!finished;
+  }
+  function run(){ last=performance.now(); timer=requestAnimationFrame(tick); pause.textContent='⏸ Pause'; pause.disabled=false; }
   play.addEventListener('click',function(){
-    if(timer){stop();return;}
-    if(+slider.value>=to) slider.value=from;
-    play.textContent='Pause'; last=performance.now(); timer=requestAnimationFrame(tick);
+    if(timer) cancelAnimationFrame(timer);
+    slider.value=from; show(from,true); run();
   });
-  show(from);
+  pause.addEventListener('click',function(){ if(timer) stop(false); else run(); });
+  show(from,false);
 })();
 </script>
 </body></html>

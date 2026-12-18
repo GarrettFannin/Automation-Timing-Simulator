@@ -2,6 +2,23 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.11.00
+
+- **Part loaded** step attribute (tick it, with a count): where a workpiece first enters the machine, when the
+  step starts. Blue ⬇ PART LOADED banner on the step box. A warning when a cycle loads a different number of parts
+  than it completes.
+- **Production time per part**, from its load step starting to its part-complete step finishing (parts paired first
+  in, first out). *Time in machine* is now this, averaged over a steady-state cycle.
+- **Time to make all parts** chart: a second, orange bar per part for its production time; the best / worst lines
+  are gone (totals are in the text).
+- **Manual operation** block (Operator): a person's task with a min / typ / max time, like the timed process.
+- **Timing charts** cover the whole run and scroll left / right, with the row names fixed on the left and the
+  steady-state cycles shaded; the two charts scroll together. Parts loaded (▲) are marked next to parts complete.
+- **Play from start** always starts at 0 s and the charts follow the cursor; **Pause / Resume** button; speeds
+  up to 50×.
+- Fix: the panel shows the machine when the selected item no longer exists (after delete or undo).
+- 105 tests.
+
 ## 00.10.00
 
 - **Start and Repeat** on the step chart: every cycle runs the list from ▶ START; ↻ REPEAT follows the

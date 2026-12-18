@@ -27,7 +27,7 @@ export function formatReport(report: SimulationReport, options: { chartWidth?: n
       : { ok: "OK", stuck: "STUCK", fault: "FAULT", limit: "LIMIT" }[r[m].run.status],
   );
   out.push("");
-  out.push("Cycle time = time between cycles once running steadily. Time in machine = one cycle, first step to last part out.");
+  out.push("Cycle time = time between cycles once running steadily. Time in machine = a part's load to complete (average, steady state).");
   if (MODES.some((m) => r[m].steady && !r[m].steady!.settled)) {
     out.push("* did not settle into a repeating pattern; average of the last cycles shown. Try more (--cycles or --parts).");
   }

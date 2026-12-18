@@ -17,11 +17,11 @@ any web browser.
 | Section | What it tells you |
 |---|---|
 | **Results** | Cycle time, time per part (when a cycle makes more than one), parts per hour, time in machine, first part out and **time to make all the parts asked for**, for best case, typical and worst case. |
-| **Time to make all parts** | Vertical bars: when each part came out, from a standing start (typical), with a line from best to worst case. The last bar is the time to make all of them. |
+| **Time to make all parts** | Two bars per part (typical case). Blue: when it came out, from a standing start; the last one is the time to make all of them. Orange: how long that part took, from its Part loaded step starting to its Part complete step finishing. Best / worst case totals are in the text above. |
 | **Problems** | Logic check findings, broken rules, stuck runs (with what each step was waiting for) and warnings. |
-| **Timing bars** | Two steady-state cycles: one row per step and one per device, each bar coloured by cycle (C10 = cycle 10). The top row marks every part complete (▼) with the running count; part-complete steps are labelled ✔ in green, their bars outlined and marked where they end. Grey: a step waiting for its condition. Orange: an action held by an interlock. Red: a step that never started (stuck). Hover a bar for details. |
+| **Timing bars** | The whole run, scrolling left / right, with about two cycles on screen; the two steady-state cycles are shaded. One row per step and one per device, each bar coloured by cycle (C10 = cycle 10). The top row marks every part loaded (▲) and every part complete (▼) with the running count; part-complete steps are labelled ✔ in green, their bars outlined and marked where they end. Grey: a step waiting for its condition. Orange: an action held by an interlock. Red: a step that never started (stuck). Hover a bar for details. |
 | **Bit chart** | The same part-complete row, then every physical I/O signal high / low over the same time span (shaded = on). |
-| **Time cursor** | Drag the slider, or press Play with a speed from 0.1× to 10×, to move a cursor through the timing bars and the bit chart together. |
+| **Time cursor** | **Play from start** runs a cursor from 0 s through the timing bars and the bit chart together, scrolling them to follow it; **Pause / Resume**; speed from 0.1× to 50×. Or drag the slider. Scrolling one chart scrolls the other. |
 | **Waiting and holds** | Steps that waited in steady state and what for; actions held by interlocks and by what. |
 | **Busy share** | How much of the cycle each device is busy. |
 | **What to speed up** | Cycle time saved if one value is made 10% faster (times shorter, speeds higher), everything else typical. The top items are the bottleneck. Values that only help together (e.g. both clamps) are also listed as a group when the group gains more than any one of them. |
