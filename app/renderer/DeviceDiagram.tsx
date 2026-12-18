@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  useReactFlow,
   ReactFlow,
   Background,
   Controls,
@@ -18,7 +19,7 @@ import type { BlockDefinition } from "../../src/schema/block.js";
 import { andWith, leaves } from "./conditionOps.js";
 import { interlockShort } from "./interlockText.js";
 import { rangeText } from "./fields.js";
-import { MACHINE, useStore } from "./store.js";
+import { MACHINE, devicesView, useStore } from "./store.js";
 import { deviceOwners } from "../../src/engine/cycle.js";
 
 type BlockData = { block: BlockInstance; def?: BlockDefinition; foreign?: string };
@@ -104,6 +105,25 @@ function sources(c: Condition): { id: string; kind: "block" | "signal"; text: st
 }
 
 export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void } = {}) {
+  // tell the app where this pane is looking, for placing new devices
+  const rf = useReactFlow();
+  const { docId, scope: viewScope } = useStore();
+  // coming back to the diagram: the same view as when it was left (zoom and position), not a fresh fit
+  const [restore] = useState(() => {
+    if (devicesView.docId !== docId) devicesView.byScope.clear();
+    return devicesView.byScope.get(viewScope);
+  });
+  useEffect(() => {
+    devicesView.docId = docId;
+    devicesView.scope = viewScope;
+    devicesView.live = () => rf.getViewport();
+    return () => {
+      const v = rf.getViewport();
+      devicesView.last = v;
+      devicesView.byScope.set(viewScope, v);
+      devicesView.live = undefined;
+    };
+  }, [rf, docId, viewScope]);
   const { project, update, select, selection, notify, def, scope } = useStore();
   // a subsystem shows its own devices, devices no subsystem owns, and the devices of others its interlocks read
   const shown = useMemo(() => {
@@ -157,6 +177,11 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
     return ns;
   }, [project, selection, def, shown]);
   const [nodes, setNodes] = useState<DNode[]>(derived);
+  // Escape clears the diagram's own (multi-)selection as well
+  const { clearCount } = useStore();
+  useEffect(() => {
+    if (clearCount) setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)) as typeof ns);
+  }, [clearCount]);
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
   useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as DNode[]), [derived]);
 
@@ -275,7 +300,8 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
       onSelectionChange={({ nodes: ns }) => props.onSelectionIds?.(ns.filter((n) => n.id.startsWith("blk:")).map((n) => n.id.slice(4)))}
       multiSelectionKeyCode={["Shift", "Control"]}
       deleteKeyCode={null}
-      fitView
+      fitView={!restore}
+      {...(restore ? { defaultViewport: restore } : {})}
       fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
       minZoom={0.2}
     >

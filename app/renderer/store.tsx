@@ -17,8 +17,36 @@ export type Selection =
   | { kind: "subsystem"; id: string }
   | { kind: "buffer"; id: string };
 
+/**
+ * Where the device diagram is looking (React Flow viewport), so a new device can be placed in the top-left corner
+ * of the pane at its current zoom. live: read it now (diagram shown); last: as it was when the diagram was left.
+ */
+type View = { x: number; y: number; zoom: number };
+export type ViewMemory = { docId: number; scope: string; live?: () => View; last?: View; byScope: Map<string, View> };
+export const devicesView: ViewMemory = { docId: -1, scope: "", byScope: new Map() };
+/** The same for the step chart (per subsystem). */
+export const stepsView: ViewMemory = { docId: -1, scope: "", byScope: new Map() };
+
+/** The pane's top-left corner in diagram coordinates (a small margin in), for a view of that scope; undefined if never shown. */
+export function paneTopLeft(mem: ViewMemory, docId: number, scope: string): { x: number; y: number } | undefined {
+  if (mem.docId !== docId) return undefined;
+  const vp = (mem.scope === scope ? mem.live?.() : undefined) ?? mem.byScope.get(scope) ?? (mem.scope === scope ? mem.last : undefined);
+  if (!vp) return undefined;
+  const margin = 24;
+  return { x: Math.round((margin - vp.x) / vp.zoom), y: Math.round((margin - vp.y) / vp.zoom) };
+}
+
+/** First free spot from a corner: steps down and right while a box is already there. */
+export function freeSpot(at: { x: number; y: number }, taken: { x: number; y: number }[]) {
+  let p = at;
+  for (let n = 0; n < 50 && taken.some((q) => Math.abs(q.x - p.x) < 20 && Math.abs(q.y - p.y) < 20); n++) p = { x: p.x + 30, y: p.y + 30 };
+  return p;
+}
+
 /** What the step chart shows: the whole machine overview, one subsystem's steps, or (no subsystems) all steps. */
 export const MACHINE = "__machine";
+/** Asks for the machine overview even when there are no subsystems yet (from the + Subsystem button). */
+export const MACHINE_OPEN = "__machine_open";
 
 export interface Store {
   env: AppEnv;
@@ -47,6 +75,9 @@ export interface Store {
   /** Steps or devices copied or cut (kept while the app is open). */
   clip?: Clip;
   setClip: (c: Clip | undefined) => void;
+  /** Escape: nothing selected. clearCount changes each time, so the diagrams drop their own selections too. */
+  clearSelection: () => void;
+  clearCount: number;
 }
 
 const Ctx = createContext<Store | undefined>(undefined);
@@ -73,6 +104,11 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
   const [message, setMessage] = useState<Store["message"]>();
   const [scopeRaw, setScope] = useState<string>(MACHINE);
   const [clip, setClip] = useState<Clip | undefined>();
+  const [clearCount, setClearCount] = useState(0);
+  const clearSelection = useCallback(() => {
+    select({ kind: "project" });
+    setClearCount((n) => n + 1);
+  }, []);
   const timer = useRef<number | undefined>(undefined);
 
   const notify = useCallback((text: string, tone: "info" | "warn" | "error" = "info") => {
@@ -113,7 +149,13 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
   const def = useCallback((t: string) => definitionFor(env.library, t), [env.library]);
   // the scope always names something that exists
   const subs = project.subsystems ?? [];
-  const scope = !subs.length ? "" : scopeRaw === MACHINE || subs.some((x) => x.id === scopeRaw) ? scopeRaw : MACHINE;
+  const scope = !subs.length
+    ? scopeRaw === MACHINE_OPEN
+      ? MACHINE
+      : ""
+    : subs.some((x) => x.id === scopeRaw)
+      ? scopeRaw
+      : MACHINE;
 
   const store: Store = {
     env,
@@ -137,6 +179,8 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
     setScope,
     clip,
     setClip,
+    clearSelection,
+    clearCount,
   };
   return <Ctx.Provider value={store}>{props.children}</Ctx.Provider>;
 }

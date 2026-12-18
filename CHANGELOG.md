@@ -2,6 +2,59 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.16.06
+
+- **+ Step** also places the new step in the **top-left corner of the step chart, as it is panned and zoomed**
+  (several in a row step down and right). With subsystems, it uses the view of the subsystem the step goes into.
+- The step chart keeps its pan and zoom when you switch tabs or subsystems and come back.
+- Editor only: no change to files or results.
+
+## 00.16.05
+
+- A device placed from the palette goes in the **top-left corner of the device pane, as it is panned and zoomed**
+  (several in a row step down and right so they do not cover each other). Placed from another tab, it uses the
+  view the device pane had when you left it.
+- The device pane keeps its pan and zoom when you switch tabs and come back (per subsystem), instead of fitting
+  everything again.
+- Editor only: no change to files or results.
+
+## 00.16.04
+
+- **⇅ Renumber steps** above the step chart: puts the steps in chart order, top to bottom, then left to right
+  within a row (boxes whose tops are within 40 px count as one row). On a subsystem it renumbers that subsystem;
+  on the machine overview, every subsystem. Names and ids are never changed.
+- A step is never put before a step it waits for in the same cycle (that would deadlock); it stays after it, and
+  the dialog says so.
+- Whatever relied on the old order is written out so the machine runs as before: "starts when <the step that
+  was above> is done", the first step's "previous cycle is complete", the cycle-complete step, and default Part
+  loaded / Part complete marks. The app then runs the typical case before and after and warns if the cycle time
+  changed (the one remaining difference: a step never starts before the step listed above it has started).
+- Editor only: the file format is unchanged.
+
+## 00.16.03
+
+- **Escape** deselects everything: steps, devices, signals, rules, subsystems, buffers and lines, including several
+  selected with Shift / Ctrl. The panel goes back to the machine. While typing in a box, Escape still only undoes
+  the typing in that box.
+- Editor only: no change to files or results.
+
+## 00.16.02
+
+- **"Previous cycle is complete"** in the condition drop-down of a step ("Starts when", "Complete when"): the
+  step waits until the cycle-complete step (of its own subsystem) is done for the previous cycle, the same test
+  Start uses for the first step. Use it to let several steps start together at the beginning of a cycle. On the
+  step chart it is drawn as a line from Start, labelled "previous cycle complete".
+- It is saved as `{ step: <cycle-complete step>, is: done, part: previous }`; if you later pick a different
+  cycle-complete step, the condition keeps the step it named.
+- Editor only: no change to files or results.
+
+## 00.16.01
+
+- **+ Subsystem** no longer adds a subsystem straight away. The first click opens the machine overview; clicking
+  it again there adds one. On a machine without subsystems, the overview explains what splitting does, and a
+  ⊞ Machine / Steps switch sits above the chart.
+- Editor only: no change to files or results.
+
 ## 00.16.00
 
 - **Distance between two axes** as a condition, for interlocks, rules, signals and steps:

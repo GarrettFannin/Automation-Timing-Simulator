@@ -5,7 +5,11 @@ import { ProjectFile } from "../../src/schema/project.js";
 import { validateProject } from "../../src/validateProject.js";
 import { checkLogic, type Finding } from "../../src/analysis/logic.js";
 import { analyze } from "../../src/analysis/sensitivity.js";
-import { simulateAllModes, type SimulationReport } from "../../src/engine/results.js";
+import { simulateAllModes, steadyState, type SimulationReport } from "../../src/engine/results.js";
+import { renumberSteps } from "../../src/edit/renumber.js";
+import { buildModel } from "../../src/engine/model.js";
+import { simulate } from "../../src/engine/simulate.js";
+import { cycleInfo } from "../../src/engine/cycle.js";
 import { renderHtml } from "../../src/report/html.js";
 import { canOpenFile } from "../../src/version.js";
 import { zodIssues, type Issue } from "../../src/issues.js";
@@ -16,7 +20,7 @@ import type { MenuCommand } from "../shared/api.js";
 import { StepChart, stepPos } from "./StepChart.js";
 import { DeviceDiagram, blockPos } from "./DeviceDiagram.js";
 import { Inspector } from "./Inspector.js";
-import { MACHINE, useStore } from "./store.js";
+import { MACHINE, MACHINE_OPEN, devicesView, freeSpot, paneTopLeft, stepsView, useStore } from "./store.js";
 import { MachineChart, bufPos, subPos } from "./MachineChart.js";
 import { LiveView } from "./LiveView.js";
 import { useClipOps } from "./clipOps.js";
@@ -190,8 +194,17 @@ export function App() {
 
   // ------------------------------------------------------------ adding things
   const addBlock = (d: BlockDefinition) => {
-    const bottom = project.blocks.reduce((m, b, i) => Math.max(m, blockPos(b, i).y + 230), 40);
-    const b = placeBlock(d, env.config, project.blocks.map((x) => x.id), { x: 40, y: project.blocks.length ? bottom : 40 });
+    // the top-left corner of the device pane as it is (or was) zoomed; before it was ever shown, below the others
+    const corner = paneTopLeft(devicesView, store.docId, scope);
+    let at: { x: number; y: number };
+    if (corner) {
+      // a box already there: step down and right until the spot is free
+      at = freeSpot(corner, project.blocks.map((b, i) => blockPos(b, i)));
+    } else {
+      const bottom = project.blocks.reduce((m, b, i) => Math.max(m, blockPos(b, i).y + 230), 40);
+      at = { x: 40, y: project.blocks.length ? bottom : 40 };
+    }
+    const b = placeBlock(d, env.config, project.blocks.map((x) => x.id), at);
     update((p) => void p.blocks.push(b));
     setTab("devices");
     select({ kind: "block", id: b.id });
@@ -208,15 +221,82 @@ export function App() {
           ? store.selection.id
           : project.subsystems[0]!.id;
     const peers = target ? project.steps.filter((x) => x.subsystem === target) : project.steps;
-    const bottom = peers.reduce((m, s, i) => Math.max(m, stepPos(s, i).y + 130), 30);
-    const s = { ...newStep(project, { x: 40, y: bottom }), ...(target ? { subsystem: target } : {}) };
+    // the top-left corner of that step chart as it is (or was) panned and zoomed; never shown yet: below the others
+    const corner = paneTopLeft(stepsView, store.docId, target ?? "");
+    const at = corner
+      ? freeSpot(corner, peers.map((x, i) => stepPos(x, i)))
+      : { x: 40, y: peers.reduce((m, x, i) => Math.max(m, stepPos(x, i).y + 130), 30) };
+    const s = { ...newStep(project, at), ...(target ? { subsystem: target } : {}) };
     update((p) => void p.steps.push(s));
-    if (target) setScope(target);
+    setScope(target ?? "");
     setTab("steps");
     select({ kind: "step", id: s.id });
   };
 
   // ------------------------------------------------------------ subsystems and buffers
+  // ------------------------------------------------------------ renumber steps
+  /** Puts the steps shown (one subsystem, or all) in chart order: top to bottom, then left to right. */
+  const renumber = async () => {
+    const only = project.subsystems.length && scope !== MACHINE ? [scope] : undefined;
+    const r = renumberSteps(project, only);
+    if (!r.changed) {
+      return notify(
+        r.heldBack.length
+          ? `The order stays: ${r.heldBack.join("; ")}. A step cannot come before a step it waits for.`
+          : "The steps are already numbered top to bottom, left to right.",
+      );
+    }
+    // check that the machine still runs the same (typical case)
+    const cycle = (p: ProjectFile) => {
+      try {
+        if (validateProject(p, env.library, env.config, env.appVersion).some((i) => i.severity === "error")) return undefined;
+        const run = simulate(buildModel(p, env.library, "typ"), { trace: false });
+        return run.status === "ok" ? steadyState(run, cycleInfo(p).partsPerCycle)?.cycleMs : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const before = cycle(project);
+    const after = cycle(r.project);
+    const same = before === undefined || (after !== undefined && Math.abs(after - before) < 0.01);
+    update(() => r.project);
+    const lines = [
+      ...(r.kept.length ? ["So the machine runs as before:", ...r.kept.map((k) => `• ${k}`)] : []),
+      ...(r.heldBack.length ? ["Kept in place:", ...r.heldBack.map((k) => `• ${k}`)] : []),
+    ];
+    await ask({
+      title: "Steps renumbered",
+      body: (
+        <div>
+          <p>Steps are now numbered top to bottom, then left to right{only ? " in this subsystem" : ""}. Names and ids are unchanged.</p>
+          {lines.map((l, i) => (
+            <p key={i} className="small" style={{ margin: "2px 0" }}>
+              {l}
+            </p>
+          ))}
+          {!same && (
+            <p className="warn">
+              The typical cycle time changed from {((before ?? 0) / 1000).toFixed(2)} s to {after === undefined ? "not finishing" : `${(after / 1000).toFixed(2)} s`}: a
+              step now waits for the step above it to start. Undo (Ctrl+Z) to go back.
+            </p>
+          )}
+        </div>
+      ),
+      buttons: [{ label: "OK", value: "ok", primary: true }],
+    });
+  };
+
+  /** + Subsystem: the first click opens the machine overview; clicked there, it adds a subsystem. */
+  const subsystemButton = () => {
+    if (tab !== "steps" || scope !== MACHINE) {
+      setTab("steps");
+      setScope(MACHINE_OPEN);
+      select({ kind: "project" });
+      return;
+    }
+    addSubsystem();
+  };
+
   const addSubsystem = () => {
     const taken = project.subsystems.map((x) => x.id);
     const id = uniqueId("Station", taken.length ? taken : ["Station"]);
@@ -435,6 +515,17 @@ export function App() {
       document.removeEventListener("paste", v);
     };
   }, []);
+  // Escape: deselect everything (not while typing in a box or with a dialog open)
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || isTyping() || document.querySelector(".modal")) return;
+      store.clearSelection();
+      setSelectedSteps([]);
+      setSelectedBlocks([]);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [store.clearSelection]);
   useEffect(() => env.api.setDirty(dirty), [dirty, env]);
   useEffect(() => {
     document.title = `${dirty ? "● " : ""}${project.name} – Automation Timing Simulator ${env.appVersion}`;
@@ -529,8 +620,13 @@ export function App() {
                     </button>
                   ))}
                   <span className="grow" />
+                  {tab === "steps" && (
+                    <button onClick={renumber} data-testid="renumber" title={scope === MACHINE ? "Renumber the steps of every subsystem: top to bottom, then left to right" : "Renumber this subsystem's steps: top to bottom, then left to right"}>
+                      ⇅ Renumber steps
+                    </button>
+                  )}
                   <PasteButton onPasted={(k) => setTab(k === "steps" ? "steps" : "devices")} />
-                  <button onClick={addSubsystem} data-testid="add-subsystem">
+                  <button onClick={subsystemButton} data-testid="add-subsystem" title={tab === "steps" && scope === MACHINE ? "Add a subsystem" : "Open the machine overview (click again there to add a subsystem)"}>
                     + Subsystem
                   </button>
                   <button onClick={addBuffer} data-testid="add-buffer">
@@ -539,20 +635,50 @@ export function App() {
                 </>
               ) : (
                 <>
-                  <span className="muted small">One sequence of steps.</span>
+                  <button className={scope === MACHINE ? "on" : ""} onClick={() => setScope(MACHINE_OPEN)} data-testid="scope-machine">
+                    ⊞ Machine
+                  </button>
+                  <button className={scope !== MACHINE ? "on" : ""} onClick={() => setScope("")} data-testid="scope-steps">
+                    Steps
+                  </button>
                   <span className="grow" />
+                  {tab === "steps" && scope !== MACHINE && (
+                    <button onClick={renumber} data-testid="renumber" title="Renumber the steps: top to bottom, then left to right">
+                      ⇅ Renumber steps
+                    </button>
+                  )}
                   <PasteButton onPasted={(k) => setTab(k === "steps" ? "steps" : "devices")} />
-                  <button onClick={addSubsystem} data-testid="add-subsystem" title="Split the machine into subsystems that run at the same time (stations, cells), handing parts over through buffers">
+                  <button
+                    onClick={subsystemButton}
+                    data-testid="add-subsystem"
+                    title={
+                      tab === "steps" && scope === MACHINE
+                        ? "Split the machine into subsystems that run at the same time (stations, cells), handing parts over through buffers"
+                        : "Open the machine overview (click again there to add a subsystem)"
+                    }
+                  >
                     + Subsystem
                   </button>
                 </>
               )}
             </div>
           )}
-          {tab === "steps" && scope === MACHINE && (
+          {tab === "steps" && scope === MACHINE && project.subsystems.length > 0 && (
             <ReactFlowProvider key={`m${store.docId}`}>
               <MachineChart />
             </ReactFlowProvider>
+          )}
+          {tab === "steps" && scope === MACHINE && !project.subsystems.length && (
+            <div className="banner" data-testid="machine-empty">
+              <p>
+                <b>Machine overview.</b> This machine is one sequence of {project.steps.length} step{project.steps.length === 1 ? "" : "s"}, with no
+                subsystems.
+              </p>
+              <p className="small">
+                Press <b>+ Subsystem</b> again to split it: the steps so far become subsystem "Main", and a new subsystem is added that runs at the
+                same time. Parts move between subsystems through buffers. Or go back to the <button className="link" onClick={() => setScope("")}>steps</button>.
+              </p>
+            </div>
           )}
           {tab === "steps" && scope !== MACHINE && (project.steps.some((x) => !scope || x.subsystem === scope) ? (
             <ReactFlowProvider key={`s${store.docId}:${scope}`}>

@@ -1,9 +1,10 @@
 import type { Condition } from "../../src/schema/condition.js";
 import type { RangeInput } from "../../src/schema/time.js";
 import { useStore } from "./store.js";
+import { cycleInfo } from "../../src/engine/cycle.js";
 import { NumberField, RangeField, Select } from "./fields.js";
 
-type LeafKind = "block" | "position" | "commanded" | "distance" | "step" | "signal" | "after" | "afterStep";
+type LeafKind = "block" | "position" | "commanded" | "distance" | "cycleDone" | "step" | "signal" | "after" | "afterStep";
 type AddKind = LeafKind | "all" | "any" | "not";
 
 const KIND_LABEL: Record<AddKind, string> = {
@@ -11,6 +12,7 @@ const KIND_LABEL: Record<AddKind, string> = {
   position: "Axis position above / below",
   commanded: "Axis commanded position (move target)",
   distance: "Distance between two axes",
+  cycleDone: "Previous cycle is complete",
   signal: "Signal is true",
   step: "Step state",
   after: "After a device moment (+ delay)",
@@ -30,9 +32,16 @@ export function ConditionEditor(props: {
   physicalOnly?: boolean;
   emptyText?: string;
   testId?: string;
+  /** The step this condition belongs to: "previous cycle is complete" means its own subsystem's cycle. */
+  stepId?: string;
 }) {
   const { project, def } = useStore();
-  const leafKinds: LeafKind[] = props.physicalOnly ? ["block", "position", "commanded", "distance", "signal"] : ["block", "position", "commanded", "distance", "signal", "step", "after", "afterStep"];
+  // the cycle-complete step of the sequence this condition's step is in
+  const info = cycleInfo(project);
+  const si = props.stepId ? project.steps.findIndex((s) => s.id === props.stepId) : -1;
+  const cycleStep = (si >= 0 ? info.sequences[info.seqOfStep[si]!]?.cycleCompleteStep : undefined) ?? info.cycleCompleteStep;
+  const isCycleDone = (c: Condition) => "step" in c && c.part === "previous" && c.is === "done" && c.step === cycleStep;
+  const leafKinds: LeafKind[] = props.physicalOnly ? ["block", "position", "commanded", "distance", "signal"] : ["cycleDone", "block", "position", "commanded", "distance", "signal", "step", "after", "afterStep"];
   const addKinds: AddKind[] = [...leafKinds, "all", "any", "not"];
 
   const firstAxis = project.blocks.find((b) => def(b.type)?.axis);
@@ -44,6 +53,8 @@ export function ConditionEditor(props: {
         return { block: b?.id ?? "Block", is: bd?.initialState ?? "state" };
       case "position":
         return { block: firstAxis?.id ?? b?.id ?? "Axis", position: { below: 0 } };
+      case "cycleDone":
+        return { step: cycleStep, is: "done", part: "previous" };
       case "distance": {
         const axes = project.blocks.filter((x) => def(x.type)?.axis);
         return { block: axes[0]?.id ?? b?.id ?? "Axis", distance: { to: axes[1]?.id ?? axes[0]?.id ?? "Axis2", above: 100 } };
@@ -59,11 +70,11 @@ export function ConditionEditor(props: {
       case "afterStep":
         return { afterStep: project.steps[0]!.id, event: "done" };
       case "all":
-        return { all: [make(leafKinds[0]!)] };
+        return { all: [make("block")] };
       case "any":
-        return { any: [make(leafKinds[0]!)] };
+        return { any: [make("block")] };
       case "not":
-        return { not: make(leafKinds[0]!) };
+        return { not: make("block") };
     }
   };
 
@@ -232,6 +243,14 @@ export function ConditionEditor(props: {
           <NumberField value={mm} onCommit={(n) => set(make(c.block, which, side, n ?? 0))} />
           <span className="unit">mm</span>
         </>
+      );
+    }
+    if (isCycleDone(c)) {
+      const n = project.steps.find((s) => s.id === cycleStep);
+      return (
+        <span className="kw" title={`Step "${n?.name ?? cycleStep}" is done for the previous cycle (the cycle-complete step, see Start / Repeat)`} data-testid="cycle-done-leaf">
+          the previous cycle is complete <span className="muted small">("{n?.name ?? cycleStep}" done)</span>
+        </span>
       );
     }
     if ("step" in c) {

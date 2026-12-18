@@ -148,6 +148,11 @@ export function MachineChart() {
     return ns;
   }, [project, info, owners, selection, setScope]);
   const [nodes, setNodes] = useState<MNode[]>(derived);
+  // Escape clears the diagram's own (multi-)selection as well
+  const { clearCount } = useStore();
+  useEffect(() => {
+    if (clearCount) setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)) as typeof ns);
+  }, [clearCount]);
   useEffect(() => setNodes(derived), [derived]);
   const onNodesChange: OnNodesChange<MNode> = (changes) => setNodes((ns) => changes.applyTo(ns));
 

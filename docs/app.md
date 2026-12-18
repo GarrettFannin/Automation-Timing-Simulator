@@ -48,10 +48,19 @@ Text boxes take effect when you press Enter or click elsewhere. **Escape** puts 
   **starts when** (condition editor), **actions** (with a target for axis moves, and an optional "start this
   action only when…"), **complete when**, notes.
 
+## Renumbering steps
+
+**⇅ Renumber steps** (above the step chart) numbers the steps in the order they sit on the chart: top to bottom,
+then left to right within a row. Names and ids stay as you typed them. A step is never numbered before a step it
+waits for. Anything that depended on the old order (a step's default "after the step above", the first step's
+"previous cycle is complete", the cycle-complete step) is written into the steps, and the app checks the typical
+cycle time before and after and tells you if it changed. Ctrl+Z undoes it.
+
 ## Subsystems (big machines)
 
-Press **+ Subsystem** above the step chart to split a machine into parts that run at the same time (a load
-station, a weld cell, a robot). The steps so far become the first subsystem, "Main". The bar above the chart then
+Press **+ Subsystem** above the step chart to open the machine overview; press it again there to split the
+machine into parts that run at the same time (a load station, a weld cell, a robot). The steps so far become the
+first subsystem, "Main". Each further click on the overview adds another subsystem. The bar above the chart then
 switches between:
 
 - **⊞ Machine**: one box per subsystem and per buffer, with the parts flowing between them (solid) and which

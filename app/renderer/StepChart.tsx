@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ReactFlow,
+  useReactFlow,
   Background,
   Controls,
   Handle,
@@ -18,7 +19,7 @@ import { type Step, handoff } from "../../src/schema/project.js";
 import { cycleInfo } from "../../src/engine/cycle.js";
 import { callTarget } from "../../src/validateProject.js";
 import { andWith, leaves, same } from "./conditionOps.js";
-import { useStore } from "./store.js";
+import { stepsView, useStore } from "./store.js";
 
 type StepNodeData = { bufName: (id: string) => string; step: Step; index: number; parts: number; partsDefault: boolean; loads: number; loadsDefault: boolean; cycleComplete: boolean; waits: string[]; others: string[] };
 type StepNode = Node<StepNodeData, "step">;
@@ -126,7 +127,24 @@ function EndBox({ data, selected }: NodeProps<EndNode>) {
 const nodeTypes = { step: StepBox, end: EndBox };
 
 export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
-  const { project, update, select, selection, notify, scope } = useStore();
+  const { project, update, select, selection, notify, scope, docId } = useStore();
+  // remember where the chart is looking, to place new steps and to come back to the same view
+  const rf = useReactFlow();
+  const [restore] = useState(() => {
+    if (stepsView.docId !== docId) stepsView.byScope.clear();
+    return stepsView.byScope.get(scope);
+  });
+  useEffect(() => {
+    stepsView.docId = docId;
+    stepsView.scope = scope;
+    stepsView.live = () => rf.getViewport();
+    return () => {
+      const v = rf.getViewport();
+      stepsView.last = v;
+      stepsView.byScope.set(scope, v);
+      stepsView.live = undefined;
+    };
+  }, [rf, docId, scope]);
   const info = useMemo(() => cycleInfo(project), [project]);
   const marked = project.steps.some((s) => s.partComplete !== undefined);
   const loadMarked = project.steps.some((s) => s.partLoaded !== undefined);
@@ -190,6 +208,11 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
     return ns;
   }, [list, inList, info, seq, marked, loadMarked, selection, project.buffers]);
   const [nodes, setNodes] = useState<ChartNode[]>(derived);
+  // Escape clears the diagram's own (multi-)selection as well
+  const { clearCount } = useStore();
+  useEffect(() => {
+    if (clearCount) setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)) as typeof ns);
+  }, [clearCount]);
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
   useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as ChartNode[]), [derived]);
 
@@ -257,6 +280,20 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
           label = `${c.event}${d}`;
         }
         if (!from || !inList.has(from)) continue;
+        // "the previous cycle is complete" is drawn from Start, like the first step's
+        if ("step" in c && prev && c.is === "done" && c.step === seq.cycleCompleteStep) {
+          out.push({
+            id: `cond:${s.id}:${l.path.join(".")}`,
+            source: "__start",
+            target: s.id,
+            label: `previous cycle complete${l.direct ? "" : " (in OR/NOT)"}`,
+            className: `edge-cycle ${l.direct ? "" : "edge-indirect"}`,
+            markerEnd: { type: MarkerType.ArrowClosed },
+            data: { step: s.id, path: l.path },
+            selected: selection.kind === "stepEdge" && selection.step === s.id && same(selection.path, l.path),
+          });
+          continue;
+        }
         if (prev) label = `${label ? label + ", " : ""}previous cycle`;
         if (!l.direct) label = `${label ? label + " " : ""}(in OR/NOT)`;
         out.push({
@@ -331,7 +368,8 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       onSelectionChange={({ nodes: ns }) => props.onSelectionIds(ns.map((n) => n.id).filter((id) => !id.startsWith("__")))}
       deleteKeyCode={null}
       multiSelectionKeyCode={["Shift", "Control"]}
-      fitView
+      fitView={!restore}
+      {...(restore ? { defaultViewport: restore } : {})}
       fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
       minZoom={0.2}
       proOptions={{ hideAttribution: false }}

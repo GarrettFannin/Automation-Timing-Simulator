@@ -512,6 +512,7 @@ function StepPanel({ id }: { id: string }) {
 
       <h4>Starts when</h4>
       <ConditionEditor
+        stepId={step.id}
         value={step.startWhen}
         onChange={(c) => setStep((s) => void (c ? (s.startWhen = c) : delete s.startWhen))}
         emptyText={
@@ -554,7 +555,7 @@ function StepPanel({ id }: { id: string }) {
       </select>
 
       <h4>Complete when</h4>
-      <ConditionEditor value={step.completesWhen} onChange={(c) => setStep((s) => void (c ? (s.completesWhen = c) : delete s.completesWhen))} emptyText="Default: when all its actions are done" />
+      <ConditionEditor stepId={step.id} value={step.completesWhen} onChange={(c) => setStep((s) => void (c ? (s.completesWhen = c) : delete s.completesWhen))} emptyText="Default: when all its actions are done" />
       {step.completesWhen && step.actions.length > 0 && (
         <p className="muted small" data-testid="complete-hint">
           Careful: if this is already true when the step starts (for example a device that is still idle), the step ends at once without
@@ -643,7 +644,7 @@ function StepEdgePanel(props: { step: string; path: (number | "n")[] | "default"
     <div className="panel" data-testid="panel-edge">
       <h3>Start condition of "{step.name ?? step.id}"</h3>
       {!found.direct && <p className="warn small">This test is inside an OR or NOT group. Edit the whole condition from the step.</p>}
-      <ConditionEditor value={leaf} onChange={(c) => set(c)} />
+      <ConditionEditor stepId={step.id} value={leaf} onChange={(c) => set(c)} />
       <div className="btnrow">
         <button
           className="danger"

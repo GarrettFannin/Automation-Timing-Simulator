@@ -16,7 +16,7 @@ describe("project checks", () => {
     const p = sample("tackup-swing-arms");
     p.savedWith = "00.17.00";
     expect(messages(p)[0]).toContain("Install v00.17.00 or later");
-    p.savedWith = "00.16.05";
+    p.savedWith = "00.16.09";
     const issues = validateProject(p, library, config, APP);
     expect(issues.map((i) => i.severity)).toEqual(["warning"]);
   });
