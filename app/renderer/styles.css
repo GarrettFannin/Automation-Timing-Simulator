@@ -322,3 +322,7 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .st-scroll td input, .st-scroll td select { width: 100%; box-sizing: border-box; border: none; outline: none; font: inherit; padding: 0; height: 22px; background: #fff; }
 .problem-list { max-height: 260px; overflow: auto; margin: 4px 0; padding-left: 18px; }
 .st-scroll tr.ghost td { background: #fcfdfe; border-top: 1px dashed #c9d0da; }
+.steptable .st-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; margin-left: 8px; cursor: pointer; }
+.steptable .st-toggle.disabled { color: #a0a7b2; cursor: default; }
+.st-scroll td .stale { color: #a0a7b2; }
+.st-scroll td.waited { color: #374151; }

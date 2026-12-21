@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type ColKey, COLUMNS, type Row, column, insertStep, parseTsv, pasteCells, removeSteps, setCell, tableRows, toTsv } from "../../src/edit/stepTable.js";
 import { definitionFor } from "../../src/validateProject.js";
+import type { StepTiming } from "../../src/engine/waits.js";
 import { MACHINE, useStore } from "./store.js";
 
 /**
@@ -8,13 +9,53 @@ import { MACHINE, useStore } from "./store.js";
  * Arrows / Tab / Enter move, typing or F2 edits, Delete clears, Ctrl+C / Ctrl+V copy and paste cells (also from and
  * to Excel). Selecting a row selects the step everywhere (side panel, chart).
  */
-export function StepTable(props: { onImport: () => void; onExport: () => void; split?: boolean }) {
+export interface TableTimings {
+  map: Map<string, StepTiming>;
+  /** the machine changed since the run */
+  stale: boolean;
+}
+
+export function StepTable(props: { onImport: () => void; onExport: () => void; split?: boolean; timings?: TableTimings }) {
   const { project, update, select, selection, notify, scope, env } = useStore();
   const library = env.library;
   const sub = project.subsystems.length && scope !== MACHINE && scope ? scope : undefined;
   const stepIds = useMemo(() => project.steps.filter((s) => !sub || s.subsystem === sub).map((s) => s.id), [project.steps, sub]);
-  const rows = useMemo(() => tableRows(project, library, stepIds), [project, library, stepIds]);
-  const cols = useMemo(() => COLUMNS.filter((c) => c.key !== "subsystem" || (project.subsystems.length && !sub)).map((c) => c.key), [project.subsystems.length, sub]);
+  const timings = props.timings;
+  // sort by start time (from the last run); the list order itself does not change
+  const [byTime, setByTime] = useState(() => {
+    try {
+      return localStorage.getItem("ats.tableByTime") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("ats.tableByTime", byTime ? "1" : "0");
+    } catch {
+      /* not kept */
+    }
+  }, [byTime]);
+  const sorted = byTime && !!timings;
+  const orderIds = useMemo(() => {
+    if (!sorted) return stepIds;
+    const t = (id: string) => timings!.map.get(id)?.startMs ?? Infinity;
+    return stepIds.map((id, i) => ({ id, i })).sort((a, b) => t(a.id) - t(b.id) || a.i - b.i).map((x) => x.id);
+  }, [stepIds, sorted, timings]);
+  const rows = useMemo(() => {
+    const base = tableRows(project, library, orderIds);
+    if (!timings) return base;
+    return base.map((r) => {
+      const t = r.first ? timings.map.get(r.step) : undefined;
+      if (!t) return r;
+      const waited = [t.waitedFor + (t.extraMs > 0 ? ` (+${(t.extraMs / 1000).toFixed(1)} s)` : ""), ...t.then].join("; then ");
+      return { ...r, cells: { ...r.cells, start: (Math.round(t.startMs / 100) / 10).toFixed(1), waited } };
+    });
+  }, [project, library, orderIds, timings]);
+  const cols = useMemo(
+    () => COLUMNS.filter((c) => (c.key !== "subsystem" || (project.subsystems.length && !sub)) && ((c.key !== "start" && c.key !== "waited") || timings)).map((c) => c.key),
+    [project.subsystems.length, sub, !!timings],
+  );
 
   // start on the selected step, if there is one
   const [cur, setCur] = useState(() => {
@@ -344,6 +385,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
 
   const display = (r: Row, k: ColKey) => {
     const v = r.cells[k];
+    if ((k === "start" || k === "waited") && v) return <span className={timings?.stale ? "stale" : ""} title={v}>{v}</span>;
     if (k === "time" && !v && r.timed && r.defaultTime) return <span className="dflt">{r.defaultTime}</span>;
     if (["time", "min", "max"].includes(k) && r.action >= 0 && !r.timed) return <span className="na">—</span>;
     if (k === "startsWhen" && r.first && !v) {
@@ -381,6 +423,10 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
         <button onClick={deleteStep} className="danger" title="Delete this step (Ctrl+Z undoes)">
           Delete step
         </button>
+        <label className={`st-toggle${timings ? "" : " disabled"}`} title={timings ? "Show the steps in the order they start in a steady cycle of the last run (the list order itself does not change)" : "Run the machine first (F5): the order comes from the run"}>
+          <input type="checkbox" checked={sorted} disabled={!timings} onChange={(e) => setByTime(e.target.checked)} data-testid="st-sort-time" /> Sort by start time
+        </label>
+        {timings?.stale && <span className="warn small">Start / Waited for are from the last run: the machine has changed since. Run again (F5).</span>}
         <span className="muted small st-help">Type to edit · Enter / Tab to move · Ctrl+C / Ctrl+V with Excel · times in seconds</span>
         <span className="grow" />
         <button onClick={props.onImport} data-testid="import-excel" title="Bring in steps from an Excel sheet: matched by Step, new ones added">

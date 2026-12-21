@@ -23,6 +23,10 @@ code as the command-line tools, so results are identical.
 
 Text boxes take effect when you press Enter or click elsewhere. **Escape** puts the old value back.
 
+**Delete** deletes the selected steps (step chart) or devices (Devices & interlocks); select several with Shift or
+Ctrl. Anything that used them is listed under Problems; **Ctrl+Z** puts them back. In the step table, Delete clears
+the selected cells instead.
+
 ## Step chart
 
 - **▶ START** above the first step and **↻ REPEAT** after the cycle-complete step, with a dashed green
@@ -61,6 +65,17 @@ The **Step table** tab (or **▤ Table** on the step chart, to have it under the
 one per action: Step, Description, Starts when, Device, Action, To, Time / Min / Max (seconds), Does, Notes. It
 edits the same machine as the chart, with the same undo; the row you are on is the selected step.
 
+After a **Run**, two more columns come from one steady cycle of the typical run (about 80 % into it):
+
+- **Start (s)**: when the step started, counted from the end of the previous cycle (its Part complete step), as
+  on a waterfall: knuckle picks for a kit, made while the kit before it is welded, have negative times.
+- **Waited for**: of the step's gates (its Starts when, or the step above), the one met last, so the one that
+  held it back; this is the waterfall's arrow. "(+2.0 s)" means it started that much later still (a part in a
+  buffer, a device state). Then, if any: a busy device or an interlock that held its action after it started.
+
+**Sort by start time** lists the rows in the order they start in that cycle; the list order itself (and the
+Excel export) does not change. If you change the machine, the two columns go grey until you run again.
+
 | Key | Does |
 |---|---|
 | typing, F2, double click | edit the cell (Device, Action, Subsystem give a list) |
@@ -90,12 +105,26 @@ Step: changed steps are updated, new ones added; only the columns in the sheet a
 become Robot / task resources. Steps not in the sheet are listed; you choose to keep or delete them. Exporting and
 importing back without changes changes nothing.
 
-## Arranging the step chart
+## Arranging the step chart and the device diagram
 
-**▦ Arrange** (above the step chart of a subsystem, or of a machine without subsystems) moves the step boxes into
-one column per device, in the order of the device list, with rows following the starts-when flow: a step sits
-below the steps it waits for. Steps with no actions get the left column. Nothing else changes; Undo puts the
-boxes back. Useful for large machines (the mast cell example has 71 steps on 12 devices).
+**▦ Arrange** on the step chart (a subsystem, or a machine without subsystems) moves the step boxes into one column
+per device, with rows following the starts-when flow: a step sits below the steps it waits for. Steps with no
+actions get the left column. The rules, in order:
+
+1. **Boxes never overlap.** Columns and rows take the real size of each box as shown.
+2. **Lines are kept out of boxes where possible.** Where a line would run behind a box, Arrange tries, and keeps
+   only what helps: putting a box beside the other one of its column (two boxes in one row of a column always sit
+   side by side), moving a box one row down (still below everything it waits for), and swapping neighbouring
+   device columns. Columns otherwise stay in the order of the device list.
+3. Lines are kept short.
+
+The message says how many lines still run behind a box (if any); drag a box to clear them by hand.
+
+**▦ Arrange** on Devices & interlocks puts the devices, signals and rules joined by lines in columns, left to right
+(a box to the right of what it reads), ordered to keep lines short and out of other boxes; devices with no lines go
+in a grid under them, in device-list order. Boxes do not overlap.
+
+Only positions change; **Undo** puts the boxes back.
 
 ## Renumbering steps
 

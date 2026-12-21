@@ -108,3 +108,28 @@ describe("Part marker warnings", () => {
     expect(ok.filter((x) => x.kind === "part-markers")).toEqual([]);
   });
 });
+
+describe("Start and Waited for (step table)", () => {
+  it("names the gate that was met last, as the study's waterfall arrows", async () => {
+    const { sample } = await import("./helpers.js");
+    const { simulateAllModes } = await import("../src/engine/results.js");
+    const { stepTimings } = await import("../src/engine/waits.js");
+    const p = sample("tmh-mast-cell");
+    const t = stepTimings(p, simulateAllModes(p, library).results.typ.run);
+    expect(t.get("LH_W_tack")!.waitedFor).toBe("RH_angle done");
+    expect(t.get("RB1_out")!.waitedFor).toBe("RB1_home done (previous cycle)");
+    expect(t.get("IN_p2clear")!.waitedFor).toBe("RB1_inn started + 8 s");
+    expect(t.get("RB1_pickR")!.waitedFor).toBe("RH_release done");
+    // 0 = the previous kit's outfeed drop (its Part complete step): RB1 home 2 s, then the outers pick
+    expect(t.get("RB1_out")!.startMs / 1000).toBeCloseTo(2.0, 1);
+    expect(t.get("RB1_outfeed")!.doneMs! / 1000).toBeCloseTo(118.2, 1);
+  });
+  it("reports an interlock hold after the step started", async () => {
+    const { sample } = await import("./helpers.js");
+    const { simulateAllModes } = await import("../src/engine/results.js");
+    const { stepTimings } = await import("../src/engine/waits.js");
+    const p = sample("tmh-mast-cell-program-changes");
+    const t = stepTimings(p, simulateAllModes(p, library).results.typ.run).get("LH_picture")!;
+    expect(t.then.join()).toMatch(/Camera.work held 8\.6 s by its interlock: Weld_RH is working/);
+  });
+});

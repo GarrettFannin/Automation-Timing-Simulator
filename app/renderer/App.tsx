@@ -7,7 +7,7 @@ import { checkLogic, type Finding } from "../../src/analysis/logic.js";
 import { analyzeAsync } from "../../src/analysis/sensitivity.js";
 import { simulateAllModes, steadyState, type SimulationReport } from "../../src/engine/results.js";
 import { renumberSteps } from "../../src/edit/renumber.js";
-import { arrangeSteps } from "../../src/edit/arrange.js";
+import { arrangeSteps, type Sizes } from "../../src/edit/arrange.js";
 import { buildModel } from "../../src/engine/model.js";
 import { simulate } from "../../src/engine/simulate.js";
 import { cycleInfo } from "../../src/engine/cycle.js";
@@ -24,7 +24,8 @@ import { Inspector } from "./Inspector.js";
 import { MACHINE, MACHINE_OPEN, devicesView, freeSpot, paneTopLeft, stepsView, useStore } from "./store.js";
 import { MachineChart, bufPos, subPos } from "./MachineChart.js";
 import { LiveView } from "./LiveView.js";
-import { StepTable } from "./StepTable.js";
+import { StepTable, type TableTimings } from "./StepTable.js";
+import { stepTimings } from "../../src/engine/waits.js";
 import { exportWorkbook, importRows, removeSteps, SHEET_STEPS, headerColumns } from "../../src/edit/stepTable.js";
 import { readXlsx } from "../../src/io/xlsx.js";
 import { useClipOps } from "./clipOps.js";
@@ -275,17 +276,36 @@ export function App() {
     const only = project.subsystems.length && scope !== MACHINE ? [scope] : undefined;
     const choice = await ask({
       title: "Arrange the step chart",
-      body: "Move the step boxes into one column per device, in rows that follow the starts-when flow. Only the box positions change (Undo puts them back).",
+      body: "Move the step boxes into one column per device, in rows that follow the starts-when flow. Boxes do not overlap; where a line would run through a box, the box steps aside, moves down a row, or columns swap. Only the box positions change (Undo puts them back).",
       buttons: [
         { label: "Arrange", value: "ok", primary: true },
         { label: "Cancel", value: "cancel" },
       ],
     });
     if (choice.button !== "ok") return;
-    const r = arrangeSteps(project, only);
+    // the real size of each box on the chart (they differ with the actions and texts in them)
+    const sizes: Sizes = new Map();
+    document.querySelectorAll<HTMLElement>(".react-flow__node[data-id]").forEach((el) => {
+      if (el.offsetWidth && el.offsetHeight) sizes.set(el.dataset.id!, { w: el.offsetWidth, h: el.offsetHeight });
+    });
+    const r = arrangeSteps(project, only, sizes);
     update(() => r.project);
     setTimeout(() => window.dispatchEvent(new Event("ats:chart-top")), 50);
-    notify(`Steps arranged in ${r.lanes.length} columns: ${r.lanes.join(", ")}.`);
+    notify(
+      `Steps arranged in ${r.lanes.length} columns: ${r.lanes.join(", ")}.` +
+        (r.linesThroughBoxes ? ` ${r.linesThroughBoxes} line${r.linesThroughBoxes === 1 ? " still runs" : "s still run"} behind a box; drag a box to clear ${r.linesThroughBoxes === 1 ? "it" : "them"}.` : " No line runs behind a box."),
+    );
+  };
+  const arrangeDevices = async () => {
+    const choice = await ask({
+      title: "Arrange the devices",
+      body: "Put the devices joined by interlocks, signals and rules in columns, left to right (a box to the right of what it reads), ordered to keep lines short and out of other boxes; devices with no lines go in a grid under them. Boxes do not overlap. Only positions change (Undo puts them back).",
+      buttons: [
+        { label: "Arrange", value: "ok", primary: true },
+        { label: "Cancel", value: "cancel" },
+      ],
+    });
+    if (choice.button === "ok") window.dispatchEvent(new Event("ats:arrange-devices"));
   };
 
   // ------------------------------------------------------------ renumber steps
@@ -696,12 +716,50 @@ export function App() {
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
   }, [store.clearSelection]);
+  // Delete: delete the selected steps or devices (step chart, device diagram); Undo puts them back
+  const deleteRef = useRef<() => void>(() => {});
+  deleteRef.current = () => {
+    if (tab !== "steps" && tab !== "devices") return;
+    const what = picked();
+    if (!what) return;
+    if (what.kind === "steps") {
+      if (what.ids.length >= project.steps.length) return notify("A machine needs at least one step: delete fewer steps.", "warn");
+      update((p) => ({ ...p, steps: p.steps.filter((x) => !what.ids.includes(x.id)) }));
+    } else update((p) => ({ ...p, blocks: p.blocks.filter((x) => !what.ids.includes(x.id)) }));
+    store.clearSelection();
+    setSelectedSteps([]);
+    setSelectedBlocks([]);
+    const n = what.ids.length;
+    const noun = what.kind === "steps" ? `step${n > 1 ? "s" : ""}` : `device${n > 1 ? "s" : ""}`;
+    notify(`Deleted ${n > 3 ? `${n} ${noun}` : `${noun} ${what.ids.join(", ")}`}. Anything that used ${n > 1 ? "them" : "it"} is listed under Problems. Undo with Ctrl+Z.`);
+  };
+  useEffect(() => {
+    const onDel = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" || e.ctrlKey || e.altKey || e.metaKey || isTyping() || document.querySelector(".modal")) return;
+      // the step table clears cells with Delete
+      if ((e.target as Element | null)?.closest?.(".steptable")) return;
+      e.preventDefault();
+      deleteRef.current();
+    };
+    window.addEventListener("keydown", onDel);
+    return () => window.removeEventListener("keydown", onDel);
+  }, []);
   useEffect(() => env.api.setDirty(dirty), [dirty, env]);
   useEffect(() => {
     document.title = `${dirty ? "● " : ""}${project.name} – Automation Timing Simulator ${env.appVersion}`;
   }, [dirty, project.name, env.appVersion]);
 
   const stale = run && run.forProject !== project;
+  // Start / Waited for in the step table: one steady cycle of the last typical run
+  const timingMap = useMemo(() => {
+    if (!run) return undefined;
+    try {
+      return stepTimings(run.forProject, run.report.results.typ.run);
+    } catch {
+      return undefined;
+    }
+  }, [run?.id]);
+  const timings: TableTimings | undefined = timingMap ? { map: timingMap, stale: !!stale } : undefined;
   const categories = useMemo(() => {
     const m = new Map<string, BlockDefinition[]>();
     // only the newest version of each block is offered; machines keep the version they were built with
@@ -790,6 +848,11 @@ export function App() {
                     </button>
                   ))}
                   <span className="grow" />
+                  {tab === "devices" && (
+                    <button onClick={arrangeDevices} data-testid="arrange-devices" title="Lay out the device diagram: no overlaps, lines kept out of boxes">
+                      ▦ Arrange
+                    </button>
+                  )}
                   {tab === "steps" && scope !== MACHINE && (
                     <button className={tableBelow ? "on" : ""} onClick={() => setTableBelow((v) => !v)} data-testid="table-below" title="Show the step table under the chart">
                       ▤ Table
@@ -822,6 +885,11 @@ export function App() {
                     Steps
                   </button>
                   <span className="grow" />
+                  {tab === "devices" && (
+                    <button onClick={arrangeDevices} data-testid="arrange-devices" title="Lay out the device diagram: no overlaps, lines kept out of boxes">
+                      ▦ Arrange
+                    </button>
+                  )}
                   {tab === "steps" && scope !== MACHINE && (
                     <button className={tableBelow ? "on" : ""} onClick={() => setTableBelow((v) => !v)} data-testid="table-below" title="Show the step table under the chart">
                       ▤ Table
@@ -900,13 +968,13 @@ export function App() {
                     }}
                   />
                   <div className="table-part" style={{ height: tableHeight }}>
-                    <StepTable split onImport={importExcel} onExport={exportExcel} />
+                    <StepTable split onImport={importExcel} onExport={exportExcel} timings={timings} />
                   </div>
                 </>
               )}
             </div>
           )}
-          {tab === "table" && <StepTable onImport={importExcel} onExport={exportExcel} />}
+          {tab === "table" && <StepTable onImport={importExcel} onExport={exportExcel} timings={timings} />}
           {tab === "devices" && (
             <ReactFlowProvider key={`d${store.docId}:${scope}`}>
               <DeviceDiagram onSelectionIds={setSelectedBlocks} />

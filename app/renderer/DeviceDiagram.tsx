@@ -21,6 +21,7 @@ import { interlockShort } from "./interlockText.js";
 import { rangeText } from "./fields.js";
 import { MACHINE, devicesView, useStore } from "./store.js";
 import { deviceOwners } from "../../src/engine/cycle.js";
+import { arrangeDiagram } from "../../src/edit/arrange.js";
 
 type BlockData = { block: BlockInstance; def?: BlockDefinition; foreign?: string };
 type SignalData = { name: string; text: string };
@@ -224,6 +225,37 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
   }, [project, derived]);
 
   const onNodesChange: OnNodesChange<DNode> = (changes) => setNodes((ns) => changes.applyTo(ns));
+
+  // "Arrange" (scope bar): lay the boxes out with their real sizes and the lines as drawn
+  const arrangeRef = useRef<() => void>(() => {});
+  arrangeRef.current = () => {
+    const list = rf.getNodes().map((n) => ({ id: n.id, w: n.measured?.width ?? 260, h: n.measured?.height ?? 160 }));
+    const r = arrangeDiagram(list, edges.map((e) => ({ from: e.source, to: e.target })));
+    update((p) => {
+      for (const [id, xy] of r.pos) {
+        if (id.startsWith("blk:")) {
+          const b = p.blocks.find((x) => x.id === id.slice(4));
+          if (b) b.layout = xy;
+        } else if (id.startsWith("sig:")) {
+          p.diagram ??= { signals: {}, rules: {} };
+          p.diagram.signals[id.slice(4)] = xy;
+        } else if (id.startsWith("rule:")) {
+          const rule = p.rules[Number(id.slice(5))];
+          if (rule) {
+            p.diagram ??= { signals: {}, rules: {} };
+            p.diagram.rules[rule.name] = xy;
+          }
+        }
+      }
+    });
+    setTimeout(() => void rf.fitView({ padding: 0.1, duration: 200 }), 60);
+    notify(`Arranged ${r.pos.size} boxes.${r.linesThroughBoxes ? ` ${r.linesThroughBoxes} line${r.linesThroughBoxes === 1 ? " still runs" : "s still run"} behind a box.` : " No line runs behind a box."}`);
+  };
+  useEffect(() => {
+    const go = () => arrangeRef.current();
+    window.addEventListener("ats:arrange-devices", go);
+    return () => window.removeEventListener("ats:arrange-devices", go);
+  }, []);
 
   const leafFor = (sourceId: string): Condition | undefined => {
     if (sourceId.startsWith("sig:")) return { signal: sourceId.slice(4) };

@@ -15,7 +15,7 @@ import { type Cell, type SheetOut, writeXlsx } from "../io/xlsx.js";
  * Excel and by Excel import / export. Every function returns a new project; nothing is changed in place.
  */
 
-export type ColKey = "no" | "subsystem" | "id" | "description" | "device" | "action" | "to" | "time" | "min" | "max" | "does" | "startsWhen" | "notes";
+export type ColKey = "no" | "start" | "waited" | "subsystem" | "id" | "description" | "device" | "action" | "to" | "time" | "min" | "max" | "does" | "startsWhen" | "notes";
 
 export interface Column {
   key: ColKey;
@@ -32,6 +32,7 @@ export interface Column {
 
 export const COLUMNS: Column[] = [
   { key: "no", title: "No.", step: true, readOnly: true, px: 48, xl: 6, hint: "Flow number (from the starts-when flow; not read back)" },
+  { key: "start", title: "Start (s)", step: true, readOnly: true, px: 70, xl: 9, hint: "From the last run: when the step started in a steady cycle, from the end of the previous cycle (its Part complete step), as on a waterfall" },
   { key: "subsystem", title: "Subsystem", step: true, px: 110, xl: 14, hint: "The subsystem the step belongs to (machines with subsystems)" },
   { key: "id", title: "Step", step: true, px: 130, xl: 18, hint: "The step's title (id). Letters, digits and _" },
   { key: "description", title: "Description", step: true, px: 170, xl: 28, hint: "Optional, shown under the title" },
@@ -42,6 +43,15 @@ export const COLUMNS: Column[] = [
     px: 230,
     xl: 34,
     hint: 'e.g. "RB1_toL done", "RB1_inn started + 8 s", "unload done (previous cycle)", "previous cycle complete", "A done and B done". Empty: after the step above',
+  },
+  {
+    key: "waited",
+    title: "Waited for",
+    step: true,
+    readOnly: true,
+    px: 230,
+    xl: 34,
+    hint: "From the last run: the gate that was met last, so the one that held the step back (the waterfall's arrow); then any busy device or interlock hold",
   },
   { key: "device", title: "Device", step: false, px: 110, xl: 14, hint: "The device this action commands. Empty: no action" },
   { key: "action", title: "Action", step: false, px: 90, xl: 11, hint: "One of the device's actions (move, work, extend...)" },
@@ -240,6 +250,8 @@ export function tableRows(project: ProjectFile, library: BlockLibrary, stepIds?:
     const st = startText(project, s.id, s.startWhen);
     const stepCells = {
       no: nums.get(s.id) ?? "",
+      start: "",
+      waited: "",
       subsystem: subName(s.subsystem),
       id: s.id,
       description: s.name ?? "",
@@ -252,7 +264,7 @@ export function tableRows(project: ProjectFile, library: BlockLibrary, stepIds?:
       const info = call ? actionInfo(project, library, call) : undefined;
       const c = call ? callOf(call) : undefined;
       const r = rangeOf(c?.time);
-      const blank = { no: "", subsystem: "", id: "", description: "", startsWhen: "", notes: "" };
+      const blank = { no: "", start: "", waited: "", subsystem: "", id: "", description: "", startsWhen: "", notes: "" };
       rows.push({
         step: s.id,
         stepIndex,
@@ -569,7 +581,8 @@ export function exportWorkbook(project: ProjectFile, library: BlockLibrary, appV
   for (const sub of project.subsystems) order.push(...project.steps.filter((s) => s.subsystem === sub.id).map((s) => s.id));
   for (const s of project.steps) if (!order.includes(s.id)) order.push(s.id);
   const rows = tableRows(project, library, order);
-  const cols = COLUMNS.filter((c) => c.key !== "subsystem" || project.subsystems.length);
+  // Start / Waited for come from a run, not from the machine: not exported
+  const cols = COLUMNS.filter((c) => c.key !== "start" && c.key !== "waited" && (c.key !== "subsystem" || project.subsystems.length));
   const header: Cell[] = [...cols.map((c) => c.title), CODE_TITLE];
   const num = (k: ColKey, v: string): Cell => (["time", "min", "max"].includes(k) && v !== "" && Number.isFinite(Number(v)) ? Number(v) : v);
   const body: Cell[][] = rows.map((r) => {

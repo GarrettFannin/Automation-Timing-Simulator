@@ -77,10 +77,10 @@ describe("table cells", () => {
     const ids = p0.steps.filter((s) => s.subsystem === "Cell").map((s) => s.id);
     const rows = tableRows(p0, library, ids);
     const cols = COLUMNS.map((c) => c.key);
-    // Step, Description, Starts when, Device, Action, To, Time, Min, Max, Does
+    // Step, Description, Starts when, Waited for (read only), Device, Action, To, Time, Min, Max, Does
     const text = toTsv([
-      ["New_A", "first new", "RB1_home done", "RB1", "move", "", "3.5", "", "", "to somewhere"],
-      ["New_B", "", "New_A done + 0.5 s", "Camera", "work", "", "1.2", "", "", "picture"],
+      ["New_A", "first new", "RB1_home done", "", "RB1", "move", "", "3.5", "", "", "to somewhere"],
+      ["New_B", "", "New_A done + 0.5 s", "", "Camera", "work", "", "1.2", "", "", "picture"],
     ]);
     const r = pasteCells(p0, library, rows, rows.length, "id", cols, parseTsv(text), "Cell");
     expect(r.problems).toEqual([]);

@@ -2,6 +2,32 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.20.07
+
+- **Arrange** (step chart), new rules:
+  - Boxes never overlap: columns and rows take the real size of each box on the chart. (Two steps of one device
+    in one row used to be drawn 16 px apart, on top of each other.)
+  - Lines are kept out of boxes where possible: a box can sit beside the other one in its column, move one row
+    down (still below what it waits for), or two neighbouring device columns swap, each only if it takes lines out
+    of boxes. On the mast cell: 42 lines behind a box before, 3 after. The message says how many are left.
+- **Arrange on Devices & interlocks** (new): devices, signals and rules joined by lines in columns left to right,
+  ordered to keep lines short and out of boxes; devices with no lines in a grid under them. No overlaps.
+- The mast cell examples are laid out with the new Arrange.
+- No change to results.
+
+## 00.20.06
+
+- **Delete key**: deletes the selected steps (step chart) or devices (Devices & interlocks), one or several.
+  Ctrl+Z puts them back. In the step table, Delete still clears cells.
+- Step table, after a Run:
+  - **Start (s)**: when each step started in a steady cycle, from the end of the previous cycle (its Part
+    complete step), as on a waterfall.
+  - **Waited for**: the gate that was met last, so the one that held the step back (the waterfall's arrow), then
+    any busy device or interlock hold, e.g. "Camera.work held 8.6 s by its interlock: Weld_RH is working".
+  - **Sort by start time**: rows in the order they start; the list order and the Excel export do not change.
+  - The columns go grey when the machine has changed since the run.
+- No change to files or results.
+
 ## 00.20.05
 
 - New example: **TMH mast cell with the study's Program changes** (`tmh-mast-cell-program-changes`): RB1 poised
