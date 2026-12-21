@@ -2,6 +2,27 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.21.00
+
+- **Removed the Transfer (A to B) block** (`shuttle_transfer@1`), not in use. The Robot / task resource block does
+  the same job (a timed move per step). A file that still has a Transfer device reports it as an unknown device
+  type; change the device to Robot / task resource and its steps' `to_b` / `to_a` to `move` with a time.
+- The Tack Up examples' unload shuttle is now a Robot / task resource with the same times (part to B
+  1.0 / 1.2 / 1.5 s, back to A 0.8 / 1.0 / 1.2 s). Results unchanged.
+
+## 00.20.08
+
+- **Arrange** (step chart): fewer, narrower columns.
+  - Neighbouring device columns are joined when their steps are in different rows ("Infeed / Crowder"), if that
+    does not put lines behind boxes. A machine whose steps run one after the other becomes one column.
+  - Columns are 28 px apart (was 50), with a wider space only where it keeps lines out of boxes. Boxes still
+    never overlap or touch.
+  - Steps with no device (timed gates) go into the column of the step they wait for, where that row is free.
+  - Arrange starts its search a few ways and keeps the best (same result every time). Mast cell: 10 columns
+    instead of 12 and about 300 px narrower, with 3 to 4 lines behind boxes as before.
+- **Arrange** (devices): columns 70 px apart (was 110), loose devices 30 px apart (was 60).
+- The mast cell examples are laid out again with it. No change to results.
+
 ## 00.20.07
 
 - **Arrange** (step chart), new rules:

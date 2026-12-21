@@ -5,7 +5,7 @@ import { RangeInput } from "./time.js";
  * Block definition: one YAML file per block type and version,
  * stored in blocks/<type>/<type>.v<version>.block.yaml. See docs/block-guide.md.
  *
- * A block is a device (cylinder, servo, operator, transfer, process...). It has:
+ * A block is a device (cylinder, servo, operator, robot, process...). It has:
  * - named states (retracted, extended, moving...)
  * - actions (extend, move...) made of timed phases
  * - for every action, standard signals added automatically:

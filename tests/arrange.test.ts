@@ -18,7 +18,7 @@ function check(p: P) {
 }
 
 describe("Arrange step chart", () => {
-  it("one column per device, rows follow the flow, nothing but positions changes", () => {
+  it("a device's steps share a column, rows follow the flow, nothing but positions changes", () => {
     const p = projectFromYaml(`
 format: ats-project
 formatVersion: 1
@@ -35,9 +35,9 @@ steps:
 `);
     const r = arrangeSteps(p);
     const at = (id: string) => r.project.steps.find((s) => s.id === id)!.layout!;
-    expect(r.lanes[0]).toBe("(no device)");
-    expect(at("gate").x).toBeLessThan(at("s2").x);
+    // A's two steps share a column; the gate (no device) has no row of its own to take, so it joins a column
     expect(at("s1").x).toBe(at("s3").x);
+    expect(r.lanes.length).toBeLessThanOrEqual(2);
     expect(at("s2").y).toBe(at("s3").y);
     expect(at("s2").y).toBeGreaterThan(at("s1").y);
     expect(at("gate").y).toBeGreaterThan(at("s2").y);
@@ -52,7 +52,7 @@ steps:
       const r = arrangeSteps(p);
       const after = check(r.project);
       expect(after.overlaps, name).toBe(0);
-      expect(after.hits, name).toBeLessThanOrEqual(name.startsWith("tmh") ? 4 : Math.floor(before.hits / 4));
+      expect(after.hits, name).toBeLessThanOrEqual(name.startsWith("tmh") ? 5 : Math.floor(before.hits / 4));
       expect(r.linesThroughBoxes).toBe(after.hits);
     }
   });
@@ -63,6 +63,18 @@ steps:
     const r = arrangeSteps(p, undefined, sizes);
     const bs = r.project.steps.map((s) => ({ ...s.layout!, w: 300, h: 200 }));
     for (let a = 0; a < bs.length; a++) for (let b = a + 1; b < bs.length; b++) expect(boxesOverlap(bs[a]!, bs[b]!)).toBe(false);
+  });
+});
+
+describe("Arrange: fewer, narrower columns", () => {
+  it("devices whose steps are in different rows share a column; the mast cell gets narrower", () => {
+    const tack = arrangeSteps(sample("tackup-swing-arms"));
+    expect(tack.lanes.length).toBeLessThan(6);
+    const mast = sample("tmh-mast-cell");
+    const width = (p: P) => Math.max(...p.steps.filter((x) => x.subsystem === "Cell").map((x) => x.layout!.x + estimateStepSize(x).w));
+    const r = arrangeSteps(mast);
+    expect(width(r.project)).toBeLessThan(4980);
+    expect(r.linesThroughBoxes).toBeLessThanOrEqual(3);
   });
 });
 

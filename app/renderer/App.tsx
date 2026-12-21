@@ -276,7 +276,7 @@ export function App() {
     const only = project.subsystems.length && scope !== MACHINE ? [scope] : undefined;
     const choice = await ask({
       title: "Arrange the step chart",
-      body: "Move the step boxes into one column per device, in rows that follow the starts-when flow. Boxes do not overlap; where a line would run through a box, the box steps aside, moves down a row, or columns swap. Only the box positions change (Undo puts them back).",
+      body: "Move the step boxes into columns by device, in rows that follow the starts-when flow. Devices whose steps are in different rows share a column, and columns are packed close, as long as that keeps lines out of boxes. Boxes never overlap or touch. Only the box positions change (Undo puts them back).",
       buttons: [
         { label: "Arrange", value: "ok", primary: true },
         { label: "Cancel", value: "cancel" },
@@ -292,7 +292,7 @@ export function App() {
     update(() => r.project);
     setTimeout(() => window.dispatchEvent(new Event("ats:chart-top")), 50);
     notify(
-      `Steps arranged in ${r.lanes.length} columns: ${r.lanes.join(", ")}.` +
+      `Steps arranged in ${r.lanes.length} column${r.lanes.length === 1 ? "" : "s"}: ${r.lanes.join(", ")}.` +
         (r.linesThroughBoxes ? ` ${r.linesThroughBoxes} line${r.linesThroughBoxes === 1 ? " still runs" : "s still run"} behind a box; drag a box to clear ${r.linesThroughBoxes === 1 ? "it" : "them"}.` : " No line runs behind a box."),
     );
   };

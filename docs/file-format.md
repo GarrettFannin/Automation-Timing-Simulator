@@ -5,7 +5,7 @@ so it can be read and edited in any text editor and compared line by line in Git
 
 Its main parts:
 
-- **blocks**: the devices on the machine (cylinders, servo axes, operators, transfers, processes), each storing all
+- **blocks**: the devices on the machine (cylinders, servo axes, operators, robots and task resources, processes), each storing all
   its values, plus any **interlocks** the hardware enforces
 - **signals**: named AND / OR / NOT logic between devices, like internal PLC bits
 - **steps**: what the machine does for every part, in order, with the conditions for each step to start

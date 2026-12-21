@@ -96,11 +96,9 @@ blocks:
 
   - id: Unload
     layout: { x: 720, y: 560 }
-    type: shuttle_transfer@1
-    label: Unload shuttle
-    params:
-      transfer_time: { min: 1000, typ: 1200, max: 1500 }
-      return_time:   { min: 800, typ: 1000, max: 1200 }
+    type: robot@1
+    label: Unload shuttle (part to B, back to A)
+    params: { task_time: 1000 }
 
 signals:
   ArmsClear:
@@ -159,11 +157,11 @@ steps:
   - id: unload
     partComplete: true                 # a finished part leaves the machine here
     name: Shuttle part out
-    actions: [Unload.to_b]
+    actions: [{ do: Unload.move, time: { min: 1000, typ: 1200, max: 1500 }, label: part to B }]
 
   - id: shuttle_back
     name: Shuttle returns
-    actions: [Unload.to_a]
+    actions: [{ do: Unload.move, time: { min: 800, typ: 1000, max: 1200 }, label: back to A }]
 
 # Editor only: where the signal and rule boxes sit on the device diagram.
 diagram:

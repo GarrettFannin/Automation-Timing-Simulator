@@ -44,10 +44,6 @@ blocks:
     operation_time: { min: 5000, typ: 8000, max: 15000 }   # placeholder
     retentive: false
 
-  shuttle_transfer:
-    transfer_time: { min: 1000, typ: 1200, max: 1500 }
-    return_time:   { min: 800, typ: 1000, max: 1200 }
-
   timer:
     preset: 1000
     retentive: false

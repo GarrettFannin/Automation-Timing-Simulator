@@ -107,17 +107,20 @@ importing back without changes changes nothing.
 
 ## Arranging the step chart and the device diagram
 
-**▦ Arrange** on the step chart (a subsystem, or a machine without subsystems) moves the step boxes into one column
-per device, with rows following the starts-when flow: a step sits below the steps it waits for. Steps with no
-actions get the left column. The rules, in order:
+**▦ Arrange** on the step chart (a subsystem, or a machine without subsystems) moves the step boxes into columns by
+device, with rows following the starts-when flow: a step sits below the steps it waits for. The rules, in order:
 
-1. **Boxes never overlap.** Columns and rows take the real size of each box as shown.
+1. **Boxes never overlap or touch.** Columns and rows take the real size of each box as shown.
 2. **Lines are kept out of boxes where possible.** Where a line would run behind a box, Arrange tries, and keeps
-   only what helps: putting a box beside the other one of its column (two boxes in one row of a column always sit
-   side by side), moving a box one row down (still below everything it waits for), and swapping neighbouring
-   device columns. Columns otherwise stay in the order of the device list.
-3. Lines are kept short.
+   only what helps: putting a box beside the other one of its column, moving a box one row down (still below
+   everything it waits for), swapping neighbouring columns, and a wider space between two columns.
+3. **Fewer, narrower columns.** A device's steps share a column. Two neighbouring columns are joined into one when
+   their steps are in different rows (e.g. "Infeed / Crowder"), and columns are packed close (28 px apart), as
+   long as that does not put lines behind boxes. Steps with no device (timed gates) go into the column of the step
+   they wait for when that row is free there. A machine whose steps run one after the other ends up as one column.
+4. Lines are kept short. Columns otherwise stay in the order of the device list.
 
+Arrange searches from a few starting layouts and keeps the best, so it gives the same result every time.
 The message says how many lines still run behind a box (if any); drag a box to clear them by hand.
 
 **▦ Arrange** on Devices & interlocks puts the devices, signals and rules joined by lines in columns, left to right

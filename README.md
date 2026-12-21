@@ -2,10 +2,10 @@
 
 A Windows desktop app for estimating the steady-state cycle time and throughput of custom machines,
 finding the bottleneck, and catching logic errors before the machine is built. A machine is a set of
-**function blocks** (devices: pneumatic cylinders, servo axes, operators, transfers, processes) and
+**function blocks** (devices: pneumatic cylinders, servo axes, operators, robots and task resources, processes) and
 **steps** (what happens for each part, with conditions on device states, positions and other steps).
 
-**Current state: phases 1-4 (v00.20.07).** A Windows app to build a machine with boxes and lines (step chart
+**Current state: phases 1-4 (v00.21.00).** A Windows app to build a machine with boxes and lines (step chart
 and device diagram), live problem checking, and Run (F5) for cycle time (best / typical / worst), parts per hour,
 waiting, interlock holds, deadlocks and collisions, what to speed up, which uncertain values matter, the spread,
 and timing bars with a bit chart and a time cursor. Station templates. The same results from the command line.
