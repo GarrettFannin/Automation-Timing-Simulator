@@ -10,6 +10,8 @@ const api: AtsApi = {
   listTemplates: () => ipcRenderer.invoke("listTemplates"),
   saveTemplate: (name, text) => ipcRenderer.invoke("saveTemplate", name, text),
   saveReport: (html, suggestedName) => ipcRenderer.invoke("saveReport", html, suggestedName),
+  saveSpreadsheet: (data, suggestedName) => ipcRenderer.invoke("saveSpreadsheet", data, suggestedName),
+  openSpreadsheet: () => ipcRenderer.invoke("openSpreadsheet"),
   onMenu: (handler) => {
     ipcRenderer.on("menu", (_e, command: MenuCommand) => handler(command));
   },

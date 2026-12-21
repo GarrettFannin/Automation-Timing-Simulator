@@ -42,6 +42,9 @@ declare global {
   interface Window {
     __atsSaved?: Record<string, string>;
     __atsNextOpen?: OpenedFile;
+    /** browser test hook: the next Import from Excel opens this */
+    __atsNextSheet?: { path: string; data: Uint8Array };
+    __atsSavedSheets?: Record<string, Uint8Array>;
   }
 }
 
@@ -87,6 +90,34 @@ function browserApi(): AtsApi {
     async saveReport(html, suggestedName) {
       saved[`browser/${suggestedName}.report.html`] = html;
       return `browser/${suggestedName}.report.html`;
+    },
+    async saveSpreadsheet(data, suggestedName) {
+      const sheets = (window.__atsSavedSheets ??= {});
+      const path = `browser/${suggestedName}.steps.xlsx`;
+      sheets[path] = data;
+      // in a plain browser: download it
+      try {
+        const url = URL.createObjectURL(new Blob([data as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+        const a = Object.assign(document.createElement("a"), { href: url, download: `${suggestedName}.steps.xlsx` });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        /* tests: kept in __atsSavedSheets */
+      }
+      return path;
+    },
+    async openSpreadsheet() {
+      const next = window.__atsNextSheet;
+      window.__atsNextSheet = undefined;
+      if (next) return next;
+      return new Promise((resolve) => {
+        const input = Object.assign(document.createElement("input"), { type: "file", accept: ".xlsx" });
+        input.onchange = async () => {
+          const f = input.files?.[0];
+          resolve(f ? { path: f.name, data: new Uint8Array(await f.arrayBuffer()) } : undefined);
+        };
+        input.click();
+      });
     },
     onMenu() {},
     setDirty() {},

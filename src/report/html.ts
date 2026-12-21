@@ -132,7 +132,7 @@ function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): 
       if (s.readyAt !== undefined && s.startedAt === undefined && s.readyAt <= c.to) {
         const x1 = c.x(clip(s.readyAt));
         out.push(`<rect x="${x1}" y="${y + 6}" width="${Math.max(c.x(c.to) - x1, 2)}" height="10" class="wait stuck"><title>${esc(name)}, cycle ${s.part + 1}: never started, waiting for ${esc(s.waitedFor.join("; "))}</title></rect>`);
-        out.push(`<text x="${x1 - 6}" y="${y + 15}" class="label stucktext" text-anchor="end">C${s.part + 1} never starts</text>`);
+        out.push(`<text x="${x1 - 6}" y="${y + 15}" class="label stucktext" text-anchor="end">Cycle ${s.part + 1} never starts</text>`);
       }
       if (s.waitMs > 0 && s.readyAt !== undefined && visible(s.readyAt, s.startedAt)) {
         const x1 = c.x(clip(s.readyAt));
@@ -146,7 +146,8 @@ function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): 
         `<rect x="${x1}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5)}" height="16" rx="2" fill="${partColor(s.part)}"${isPart ? ' class="partbar"' : ""}><title>${esc(name)}, cycle ${s.part + 1}: ${sec(s.startedAt)} to ${sec(s.doneAt)} (${dur(s.doneAt! - s.startedAt!)})${isPart ? ", finishes a part" : ""}</title></rect>`,
       );
       if (isPart && s.doneAt! <= c.to) out.push(`<path d="M${x2 - 5},${y} L${x2 + 5},${y} L${x2},${y + 8} Z" class="partmark"/>`);
-      if (x2 - x1 > 34) out.push(`<text x="${x1 + 4}" y="${y + 15}" class="bar">C${s.part + 1}</text>`);
+      // "Cycle 12" needs about 56 px; shorter bars show the cycle in their tooltip only
+      if (x2 - x1 > 60) out.push(`<text x="${x1 + 4}" y="${y + 15}" class="bar">Cycle ${s.part + 1}</text>`);
     }
     // waiting at a buffer: starved (no part) or blocked (no room)
     for (const w of waitsOf.get(id) ?? []) {
@@ -455,7 +456,7 @@ ${r.typ.steady!.buffers!.length ? `<h3>Buffers</h3><table><tr><th>Buffer</th><th
     const what = st
       ? `Typical case, the whole run (0 to ${sec(to)}). Scroll left / right; two steady-state cycles are marked under the time axis.`
       : `<span class="bad">Typical case from the start until it stopped (${r.typ.run.status}) at ${sec(to)}.</span>`;
-    charts = `<p class="muted">${what} Cycles alternate blue and green (C10 = cycle 10). <span class="partkey">▼ ✔</span> a part complete, with the running count; <span class="loadkey">▲</span> a part loaded.
+    charts = `<p class="muted">${what} Cycles alternate blue and green; long bars say which cycle, hover a short one. <span class="partkey">▼ ✔</span> a part complete, with the running count; <span class="loadkey">▲</span> a part loaded.
 <span class="swatch wait"></span>step waiting for its condition <span class="swatch held"></span>action held by an interlock${r.typ.run.subsystems.length ? ` <span class="swatch starved"></span>starved (no part in the buffer) <span class="swatch blocked"></span>blocked (buffer full)` : ""}. Hover a bar for details.</p>
 <div class="player"><button id="play">▶ Play from start</button><button id="pause" disabled>⏸ Pause</button>
 <label>Speed <select id="speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option><option value="20">20×</option><option value="50">50×</option></select></label>

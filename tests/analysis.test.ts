@@ -90,7 +90,7 @@ describe("HTML report", () => {
   it("shows broken rules and stuck steps", () => {
     expect(html("tackup-missing-interlock")).toContain("RULE BROKEN");
     const d = html("tackup-deadlock");
-    expect(d).toContain("C1 never starts");
+    expect(d).toContain("Cycle 1 never starts");
     expect(d).toContain('Deadlock at step &quot;arms_in&quot;');
   });
 });

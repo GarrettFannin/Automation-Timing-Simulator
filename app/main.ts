@@ -157,6 +157,25 @@ ipcMain.handle("saveReport", async (_e, html: string, suggestedName: string) => 
   return r.filePath;
 });
 
+const excel = [{ name: "Excel workbook", extensions: ["xlsx"] }];
+ipcMain.handle("saveSpreadsheet", async (_e, data: Uint8Array, suggestedName: string) => {
+  const r = await dialog.showSaveDialog(win!, { filters: excel, defaultPath: `${suggestedName}.steps.xlsx` });
+  if (r.canceled || !r.filePath) return undefined;
+  try {
+    writeFileSync(r.filePath, Buffer.from(data));
+  } catch (e) {
+    // most often: the file is open in Excel
+    throw new Error(`Could not save ${r.filePath}. If it is open in Excel, close it and try again. (${(e as Error).message})`);
+  }
+  return r.filePath;
+});
+
+ipcMain.handle("openSpreadsheet", async () => {
+  const r = await dialog.showOpenDialog(win!, { filters: excel, properties: ["openFile"] });
+  if (r.canceled || !r.filePaths[0]) return undefined;
+  return { path: r.filePaths[0], data: new Uint8Array(readFileSync(r.filePaths[0])) };
+});
+
 ipcMain.on("dirty", (_e, value: boolean) => {
   dirty = value;
 });

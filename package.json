@@ -1,7 +1,7 @@
 {
   "name": "automation-timing-simulator",
-  "version": "0.19.0",
-  "appVersion": "00.19.00",
+  "version": "0.20.1",
+  "appVersion": "00.20.01",
   "description": "Machine timing simulator built from generic, time-based function blocks.",
   "private": true,
   "type": "module",
@@ -22,7 +22,9 @@
     "app": "node app/build.mjs && electron .",
     "dist": "node app/dist.mjs"
   },
-  "dependencies": {},
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",

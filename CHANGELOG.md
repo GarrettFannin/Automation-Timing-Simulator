@@ -2,6 +2,42 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.20.01
+
+- **Step table**: a new tab next to Step chart, and **▤ Table** on the step chart to show it under the chart
+  (drag the bar between them to resize). The same steps as the chart, one row per action, typed into like a
+  spreadsheet: Step, Description, Starts when, Device, Action, To, Time / Min / Max in **seconds**, Does, Notes.
+  - Click a cell and type; Enter or Tab moves on, F2 or a double click edits, Delete clears, Shift+arrows select
+    a block of cells.
+  - Ctrl+C / Ctrl+V copy and paste cells with Excel. Paste into the last row (＋ new step) to add steps.
+  - Starts when is written as text: `RB1_toL done`, `RB1_inn started + 8 s`, `unload done (previous cycle)`,
+    `previous cycle complete`, `A done and B done`. Conditions with NOT, positions or mixed and / or show as a
+    sentence and are edited in the side panel. Empty: after the step above (shown in grey).
+  - The row's step is selected everywhere: side panel, and the chart scrolls to it. A step picked on the chart
+    moves the table to it. One undo history for both.
+  - + Step adds a step under the current one that starts when it is done, on the same device.
+- **Export to Excel / Import from Excel** (step table): an .xlsx workbook with a Steps sheet (one row per action,
+  device drop-downs), a Devices sheet and a Help sheet. Import matches steps by Step: changed ones are updated,
+  new ones added under the step above them; only the columns in the sheet are changed, so a sheet with just Step
+  and Time (s) updates the times. Devices not in the machine become Robot / task resources. Steps missing from
+  the sheet are listed, and kept unless you choose to delete them. Exporting and importing back changes nothing.
+- No change to files or results.
+
+## 00.20.00
+
+- **Robot / task resource**: PLC handshake bits, the same for every task. `start` (PLC to robot) turns on when a
+  step commands a task and off when the robot reports complete; `busy` (robot to PLC) is on while the task runs;
+  `complete` turns on at the end of the task and stays on until the next start. They show in the bit chart (the
+  mast cell example now has 36 robot bit rows). The job / mission number is not simulated.
+- No change to step times or cycle times. Machines saved with 00.19 open unchanged; the robot block gains the
+  bits, so files saved with 00.20 do not open in 00.19.
+
+## 00.19.01
+
+- Timing chart: bars say **Cycle 1, Cycle 2…** instead of C1, C2 (bars too short for the words show the cycle
+  when you point at them). "C3 never starts" is now "Cycle 3 never starts".
+- No change to files or results.
+
 ## 00.19.00
 
 First real-cell test: the TMH mast tilt-knuckle weld cell (2026-12 cycle study) is now an example machine,

@@ -24,9 +24,12 @@ import { Inspector } from "./Inspector.js";
 import { MACHINE, MACHINE_OPEN, devicesView, freeSpot, paneTopLeft, stepsView, useStore } from "./store.js";
 import { MachineChart, bufPos, subPos } from "./MachineChart.js";
 import { LiveView } from "./LiveView.js";
+import { StepTable } from "./StepTable.js";
+import { exportWorkbook, importRows, removeSteps, SHEET_STEPS, headerColumns } from "../../src/edit/stepTable.js";
+import { readXlsx } from "../../src/io/xlsx.js";
 import { useClipOps } from "./clipOps.js";
 
-type Tab = "steps" | "devices" | "results" | "live";
+type Tab = "steps" | "table" | "devices" | "results" | "live";
 
 interface ModalSpec {
   title: string;
@@ -52,6 +55,29 @@ export function App() {
   const store = useStore();
   const { env, project, update, select, notify, load, markSaved, path, dirty, scope, setScope } = store;
   const [tab, setTab] = useState<Tab>("steps");
+  /** step table under the step chart (remembered between sessions) */
+  const [tableBelow, setTableBelow] = useState(() => {
+    try {
+      return localStorage.getItem("ats.tableBelow") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [tableHeight, setTableHeight] = useState(() => {
+    try {
+      return Number(localStorage.getItem("ats.tableHeight")) || 280;
+    } catch {
+      return 280;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("ats.tableBelow", tableBelow ? "1" : "0");
+      localStorage.setItem("ats.tableHeight", String(Math.round(tableHeight)));
+    } catch {
+      /* not kept */
+    }
+  }, [tableBelow, tableHeight]);
   const [modal, setModal] = useState<ModalSpec | undefined>();
   const [selectedSteps, setSelectedSteps] = useState<string[]>([]);
   const [selectedBlocks, setSelectedBlocks] = useState<string[]>([]);
@@ -239,7 +265,7 @@ export function App() {
     const s = { ...newStep(project, at), ...(target ? { subsystem: target } : {}) };
     update((p) => void p.steps.push(s));
     setScope(target ?? "");
-    setTab("steps");
+    if (tab !== "table") setTab("steps");
     store.selectOnly([s.id], { kind: "step", id: s.id });
   };
 
@@ -450,6 +476,84 @@ export function App() {
     notify(result.renamed.length ? `Inserted ${tpl.name}. Renamed to avoid clashes: ${result.renamed.join(", ")}` : `Inserted ${tpl.name}.`);
   };
 
+  // ------------------------------------------------------------ Excel import / export of the steps
+  const exportExcel = async () => {
+    try {
+      const data = exportWorkbook(project, env.library, env.appVersion);
+      const path = await env.api.saveSpreadsheet(data, fileStem(project.name));
+      if (path) notify(`Saved ${project.steps.length} steps to ${path}.`);
+    } catch (e) {
+      notify((e as Error).message, "error");
+    }
+  };
+  const importExcel = async () => {
+    let opened: { path: string; data: Uint8Array } | undefined;
+    try {
+      opened = await env.api.openSpreadsheet();
+    } catch (e) {
+      return notify(`Could not open the file: ${(e as Error).message}`, "error");
+    }
+    if (!opened) return;
+    let rows: string[][];
+    try {
+      const sheets = readXlsx(opened.data);
+      const pick = sheets.find((x) => x.name === SHEET_STEPS) ?? sheets.find((x) => !headerColumns(x.rows.find((r) => r.some((c) => c.trim())) ?? []).error) ?? sheets[0]!;
+      rows = pick.rows;
+    } catch (e) {
+      return notify((e as Error).message, "error");
+    }
+    const r = importRows(project, env.library, env.config, rows);
+    if (r.problems.length && !r.created.length && !r.updated.length && r.project === project) {
+      return void ask({ title: "Nothing imported", body: <ProblemList items={r.problems} />, buttons: [{ label: "OK", value: "ok", primary: true }] });
+    }
+    let result = r.project;
+    let deleted: string[] = [];
+    if (r.missing.length) {
+      const choice = await ask({
+        title: "Steps not in the sheet",
+        body: (
+          <div>
+            <p>
+              {r.missing.length} step{r.missing.length === 1 ? " is" : "s are"} in the machine but not in the sheet:
+            </p>
+            <p className="small">{r.missing.slice(0, 40).join(", ")}{r.missing.length > 40 ? " …" : ""}</p>
+          </div>
+        ),
+        buttons: [
+          { label: "Keep them", value: "keep", primary: true },
+          { label: "Delete them", value: "delete" },
+          { label: "Cancel the import", value: "cancel" },
+        ],
+      });
+      if (choice.button === "cancel") return;
+      if (choice.button === "delete") {
+        deleted = r.missing;
+        result = removeSteps(result, r.missing);
+      }
+    }
+    update(() => result);
+    await ask({
+      title: "Imported from Excel",
+      body: (
+        <div>
+          <p className="small">{opened.path}</p>
+          <p>
+            {r.updated.length} step{r.updated.length === 1 ? "" : "s"} changed, {r.created.length} added{deleted.length ? `, ${deleted.length} deleted` : ""}
+            {r.newDevices.length ? `, ${r.newDevices.length} new device${r.newDevices.length === 1 ? "" : "s"} (Robot / task resource): ${r.newDevices.join(", ")}` : ""}.
+            {r.created.length ? " New steps are placed under the step they follow; ▦ Arrange tidies the chart." : ""} Undo with Ctrl+Z.
+          </p>
+          {r.problems.length > 0 && (
+            <>
+              <p>Not imported:</p>
+              <ProblemList items={r.problems} />
+            </>
+          )}
+        </div>
+      ),
+      buttons: [{ label: "OK", value: "ok", primary: true }],
+    });
+  };
+
   // ------------------------------------------------------------ simulate
   const simulateNow = () => {
     if (errorCount && problems.issues.some((i) => i.severity === "error")) {
@@ -552,6 +656,8 @@ export function App() {
   useEffect(() => {
     const onClip = (verb: "copy" | "cut" | "paste") => (e: ClipboardEvent) => {
       if (isTyping() || document.querySelector(".modal")) return;
+      // the step table copies and pastes cells itself
+      if ((e.target as Element | null)?.closest?.(".steptable")) return;
       // text selected on the page (a problem message, the report...): copy that text as usual
       if (verb !== "paste" && (window.getSelection()?.toString() ?? "").trim()) return;
       const { picked: pk, clipOps: ops, setTab: st } = clipRef.current;
@@ -664,14 +770,14 @@ export function App() {
 
       <main className="center">
         <nav className="tabs">
-          {(["steps", "devices", "results", "live"] as Tab[]).map((t) => (
+          {(["steps", "table", "devices", "results", "live"] as Tab[]).map((t) => (
             <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)} data-testid={`tab-${t}`}>
-              {t === "steps" ? "Step chart" : t === "devices" ? "Devices & interlocks" : t === "live" ? "▶ Live" : `Results${stale ? " (out of date)" : ""}`}
+              {t === "steps" ? "Step chart" : t === "table" ? "Step table" : t === "devices" ? "Devices & interlocks" : t === "live" ? "▶ Live" : `Results${stale ? " (out of date)" : ""}`}
             </button>
           ))}
         </nav>
         <div className="canvas">
-          {(tab === "steps" || tab === "devices") && (
+          {(tab === "steps" || tab === "table" || tab === "devices") && (
             <div className="scopebar" data-testid="scopebar">
               {project.subsystems.length ? (
                 <>
@@ -684,6 +790,11 @@ export function App() {
                     </button>
                   ))}
                   <span className="grow" />
+                  {tab === "steps" && scope !== MACHINE && (
+                    <button className={tableBelow ? "on" : ""} onClick={() => setTableBelow((v) => !v)} data-testid="table-below" title="Show the step table under the chart">
+                      ▤ Table
+                    </button>
+                  )}
                   {tab === "steps" && scope !== MACHINE && (
                     <button onClick={arrange} data-testid="arrange" title="Put the step boxes in one column per device, rows following the flow">
                       ▦ Arrange
@@ -711,6 +822,11 @@ export function App() {
                     Steps
                   </button>
                   <span className="grow" />
+                  {tab === "steps" && scope !== MACHINE && (
+                    <button className={tableBelow ? "on" : ""} onClick={() => setTableBelow((v) => !v)} data-testid="table-below" title="Show the step table under the chart">
+                      ▤ Table
+                    </button>
+                  )}
                   {tab === "steps" && scope !== MACHINE && (
                     <button onClick={arrange} data-testid="arrange" title="Put the step boxes in one column per device, rows following the flow">
                       ▦ Arrange
@@ -754,13 +870,43 @@ export function App() {
               </p>
             </div>
           )}
-          {tab === "steps" && scope !== MACHINE && (project.steps.some((x) => !scope || x.subsystem === scope) ? (
-            <ReactFlowProvider key={`s${store.docId}:${scope}`}>
-              <StepChart onSelectionIds={setSelectedSteps} />
-            </ReactFlowProvider>
-          ) : (
-            <div className="banner">This subsystem has no steps yet. Press + Step.</div>
-          ))}
+          {tab === "steps" && scope !== MACHINE && (
+            <div className="chart-split">
+              <div className="chart-part">
+                {project.steps.some((x) => !scope || x.subsystem === scope) ? (
+                  <ReactFlowProvider key={`s${store.docId}:${scope}`}>
+                    <StepChart onSelectionIds={setSelectedSteps} />
+                  </ReactFlowProvider>
+                ) : (
+                  <div className="banner">This subsystem has no steps yet. Press + Step.</div>
+                )}
+              </div>
+              {tableBelow && (
+                <>
+                  <div
+                    className="divider"
+                    title="Drag to resize"
+                    onMouseDown={(e) => {
+                      const y0 = e.clientY;
+                      const h0 = tableHeight;
+                      const onMove = (m: MouseEvent) => setTableHeight(Math.max(120, Math.min(window.innerHeight - 260, h0 - (m.clientY - y0))));
+                      const onUp = () => {
+                        window.removeEventListener("mousemove", onMove);
+                        window.removeEventListener("mouseup", onUp);
+                      };
+                      window.addEventListener("mousemove", onMove);
+                      window.addEventListener("mouseup", onUp);
+                      e.preventDefault();
+                    }}
+                  />
+                  <div className="table-part" style={{ height: tableHeight }}>
+                    <StepTable split onImport={importExcel} onExport={exportExcel} />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+          {tab === "table" && <StepTable onImport={importExcel} onExport={exportExcel} />}
           {tab === "devices" && (
             <ReactFlowProvider key={`d${store.docId}:${scope}`}>
               <DeviceDiagram onSelectionIds={setSelectedBlocks} />
@@ -986,5 +1132,16 @@ function Modal({ spec }: { spec: ModalSpec }) {
         </div>
       </div>
     </div>
+  );
+}
+
+function ProblemList({ items }: { items: string[] }) {
+  return (
+    <ul className="problem-list small">
+      {items.slice(0, 30).map((t, i) => (
+        <li key={i}>{t}</li>
+      ))}
+      {items.length > 30 && <li>… and {items.length - 30} more</li>}
+    </ul>
   );
 }

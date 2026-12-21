@@ -13,6 +13,13 @@ initialState: idle
 params:
   - { id: task_time, kind: time, description: Time of a task when the step gives none }
 
+# Handshake with the PLC, the same for every task: the PLC turns start on (with the job / mission number, not
+# simulated), the robot answers busy, then complete at the end of the task; the PLC then drops start.
+io:
+  - { id: start,    direction: DO, device: Robot interface, description: "Start task (PLC to robot), on until the robot reports complete" }
+  - { id: busy,     direction: DI, device: Robot interface, description: "Task running (robot to PLC)" }
+  - { id: complete, direction: DI, device: Robot interface, description: "Task complete (robot to PLC), on until the next start" }
+
 actions:
   - id: move
     description: A motion or mission (time given in the step)
@@ -20,9 +27,23 @@ actions:
     endState: idle
     phases:
       - { id: task, duration: task_time }
+    io:
+      - { io: complete, value: false, at: start }
+      - { io: start,    value: true,  at: start }
+      - { io: busy,     value: true,  at: start }
+      - { io: busy,     value: false, at: end }
+      - { io: complete, value: true,  at: end }
+      - { io: start,    value: false, at: end }
   - id: work
     description: Tool or process active, e.g. arc on, scan, picture (time given in the step)
     during: working
     endState: idle
     phases:
       - { id: task, duration: task_time }
+    io:
+      - { io: complete, value: false, at: start }
+      - { io: start,    value: true,  at: start }
+      - { io: busy,     value: true,  at: start }
+      - { io: busy,     value: false, at: end }
+      - { io: complete, value: true,  at: end }
+      - { io: start,    value: false, at: end }

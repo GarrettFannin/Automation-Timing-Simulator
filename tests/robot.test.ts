@@ -66,3 +66,18 @@ describe("TMH mast cell sample (real cell, 2026-12 cycle study)", () => {
     expect(steadyState(r)!.cycleMs / 1000).toBeCloseTo(118.2, 1);
   });
 });
+
+describe("Robot handshake bits", () => {
+  it("start / busy / complete follow each task", () => {
+    const r = run(`${header}steps:
+  - { id: a, actions: [{ do: R.move, time: 1000 }] }
+  - { id: b, startWhen: { step: a, is: done }, actions: [{ do: R.work, time: 500 }] }
+`);
+    const bits = (ref: string) => r.trace.filter((e) => e.kind === "io" && e.ref === ref).map((e) => [e.t, e.value]);
+    const a = step(r, "a");
+    const b = step(r, "b");
+    expect(bits("R.busy")).toEqual([[a.startedAt, true], [a.doneAt, false], [b.startedAt, true], [b.doneAt, false]]);
+    expect(bits("R.start")).toEqual([[a.startedAt, true], [a.doneAt, false], [b.startedAt, true], [b.doneAt, false]]);
+    expect(bits("R.complete")).toEqual([[a.startedAt, false], [a.doneAt, true], [b.startedAt, false], [b.doneAt, true]]);
+  });
+});

@@ -35,6 +35,10 @@ export interface AtsApi {
   listTemplates(): Promise<TemplateEntry[]>;
   saveTemplate(name: string, text: string): Promise<string>;
   saveReport(html: string, suggestedName: string): Promise<string | undefined>;
+  /** Save dialog for an Excel workbook (.xlsx). Returns the saved path, or undefined if cancelled. */
+  saveSpreadsheet(data: Uint8Array, suggestedName: string): Promise<string | undefined>;
+  /** Open dialog for an Excel workbook (.xlsx). undefined if cancelled. */
+  openSpreadsheet(): Promise<{ path: string; data: Uint8Array } | undefined>;
   onMenu(handler: (command: MenuCommand) => void): void;
   setDirty(dirty: boolean): void;
 }

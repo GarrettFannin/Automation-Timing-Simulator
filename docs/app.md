@@ -55,6 +55,41 @@ the highest-numbered step a step waits for. Steps with the same number can run s
 3_1, 3_2... from left to right. The numbers change by themselves as you change the conditions; nothing in the file
 or in your names changes.
 
+## Step table and Excel
+
+The **Step table** tab (or **▤ Table** on the step chart, to have it under the chart) shows the steps as rows,
+one per action: Step, Description, Starts when, Device, Action, To, Time / Min / Max (seconds), Does, Notes. It
+edits the same machine as the chart, with the same undo; the row you are on is the selected step.
+
+| Key | Does |
+|---|---|
+| typing, F2, double click | edit the cell (Device, Action, Subsystem give a list) |
+| Enter / Tab / Shift+Tab | save and move down / right / left |
+| Esc | cancel the edit |
+| arrows, Shift+arrows | move, select a block of cells |
+| Delete | clear the cells (clearing Device removes that action) |
+| Ctrl+C / Ctrl+V | copy and paste cells, also with Excel |
+
+Paste rows from Excel into the last row (＋ new step) to add steps. **Starts when** takes text:
+
+| Text | Means |
+|---|---|
+| `RB1_toL done` (or just `RB1_toL`) | when step RB1_toL is done |
+| `RB1_inn started + 8 s` | 8 s after RB1_inn starts (`+ 500 ms` also works) |
+| `unload done (previous cycle)` | when unload is done for the part ahead |
+| `previous cycle complete` | when the previous cycle is complete |
+| `A done and B done` / `A done or B done` | both / either (not mixed) |
+| `Clamp is extended`, `Clamp.extend.clear_for_motion`, `signal ArmsClear` | a device state, a moment, a signal |
+| empty | after the step above (shown in grey) |
+
+Anything more (NOT, positions, mixed and / or) is shown as a sentence; edit it in the side panel.
+
+**Export to Excel** saves a workbook with a Steps sheet (the table, all subsystems), a Devices sheet and a Help
+sheet. **Import from Excel** reads the Steps sheet (or the first sheet with a Step column) and matches steps by
+Step: changed steps are updated, new ones added; only the columns in the sheet are changed. New device names
+become Robot / task resources. Steps not in the sheet are listed; you choose to keep or delete them. Exporting and
+importing back without changes changes nothing.
+
 ## Arranging the step chart
 
 **▦ Arrange** (above the step chart of a subsystem, or of a machine without subsystems) moves the step boxes into

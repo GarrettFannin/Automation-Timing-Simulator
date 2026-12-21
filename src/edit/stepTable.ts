@@ -1,0 +1,868 @@
+import type { DefaultsFile } from "../schema/config.js";
+import { type Condition, Condition as ConditionSchema, describeCondition } from "../schema/condition.js";
+import type { ActionCall, ProjectFile, Step } from "../schema/project.js";
+import type { RangeInput } from "../schema/time.js";
+import type { BlockLibrary } from "../load.js";
+import { cycleInfo } from "../engine/cycle.js";
+import { callTarget, definitionFor } from "../validateProject.js";
+import { flowNumbers } from "./flowNumbers.js";
+import { cleanId, placeBlock, renameEverywhere } from "./model.js";
+import { type Cell, type SheetOut, writeXlsx } from "../io/xlsx.js";
+
+/**
+ * The step table: the same steps as the step chart, one row per action (a step with no actions has one row).
+ * Step columns are filled on a step's first row only. Times are in seconds. Used by the table view, by paste from
+ * Excel and by Excel import / export. Every function returns a new project; nothing is changed in place.
+ */
+
+export type ColKey = "no" | "subsystem" | "id" | "description" | "device" | "action" | "to" | "time" | "min" | "max" | "does" | "startsWhen" | "notes";
+
+export interface Column {
+  key: ColKey;
+  title: string;
+  /** a step column (first row of a step only); otherwise an action column */
+  step: boolean;
+  /** read only (shown, never typed into or imported) */
+  readOnly?: boolean;
+  /** width in the app, px, and in Excel, characters */
+  px: number;
+  xl: number;
+  hint: string;
+}
+
+export const COLUMNS: Column[] = [
+  { key: "no", title: "No.", step: true, readOnly: true, px: 48, xl: 6, hint: "Flow number (from the starts-when flow; not read back)" },
+  { key: "subsystem", title: "Subsystem", step: true, px: 110, xl: 14, hint: "The subsystem the step belongs to (machines with subsystems)" },
+  { key: "id", title: "Step", step: true, px: 130, xl: 18, hint: "The step's title (id). Letters, digits and _" },
+  { key: "description", title: "Description", step: true, px: 170, xl: 28, hint: "Optional, shown under the title" },
+  {
+    key: "startsWhen",
+    title: "Starts when",
+    step: true,
+    px: 230,
+    xl: 34,
+    hint: 'e.g. "RB1_toL done", "RB1_inn started + 8 s", "unload done (previous cycle)", "previous cycle complete", "A done and B done". Empty: after the step above',
+  },
+  { key: "device", title: "Device", step: false, px: 110, xl: 14, hint: "The device this action commands. Empty: no action" },
+  { key: "action", title: "Action", step: false, px: 90, xl: 11, hint: "One of the device's actions (move, work, extend...)" },
+  { key: "to", title: "To", step: false, px: 70, xl: 9, hint: "Moves: a named position or mm" },
+  { key: "time", title: "Time (s)", step: false, px: 70, xl: 9, hint: "This action's time in this step, seconds (typical). Empty: the device's own value" },
+  { key: "min", title: "Min (s)", step: false, px: 62, xl: 8, hint: "Optional: shortest time, seconds" },
+  { key: "max", title: "Max (s)", step: false, px: 62, xl: 8, hint: "Optional: longest time, seconds" },
+  { key: "does", title: "Does", step: false, px: 190, xl: 32, hint: "What the action does here, in words" },
+  { key: "notes", title: "Notes", step: true, px: 160, xl: 30, hint: "Free text" },
+];
+export const column = (k: ColKey) => COLUMNS.find((c) => c.key === k)!;
+
+export interface Row {
+  step: string;
+  stepIndex: number;
+  /** index in step.actions; -1 for a step with no actions */
+  action: number;
+  first: boolean;
+  last: boolean;
+  cells: Record<ColKey, string>;
+  /** the start condition cannot be written as text: shown as a sentence, edited in the side panel */
+  complexStart: boolean;
+  /** the action takes one set time, so Time / Min / Max apply */
+  timed: boolean;
+  needsTarget: boolean;
+  /** the device's own time, seconds, shown greyed when the step gives none */
+  defaultTime?: string;
+}
+
+// ------------------------------------------------------------------ numbers
+
+/** ms -> "5.5" (seconds; exact to 1 µs) */
+export const secText = (ms: number) => String(Math.round(ms * 1000) / 1e6);
+
+/** "5.5", "5,5", "5.5 s", "5500 ms" -> ms. undefined for "", NaN for text that is not a time. */
+export function parseSeconds(text: string): number | undefined {
+  const t = text.trim().toLowerCase().replace(",", ".");
+  if (!t) return undefined;
+  const m = /^(-?\d+(?:\.\d+)?|\.\d+)\s*(ms|s|sec|secs|seconds?)?$/.exec(t);
+  if (!m) return NaN;
+  const n = Number(m[1]);
+  if (n < 0) return NaN;
+  return Math.round((m[2] === "ms" ? n : n * 1000) * 1000) / 1000;
+}
+
+const rangeOf = (r: RangeInput | undefined) => (r === undefined ? undefined : typeof r === "number" ? { min: r, typ: r, max: r } : r);
+
+// ------------------------------------------------------------------ starts when as text
+
+/** The cycle-complete step for the sequence a step belongs to ("previous cycle complete"). */
+function cycleStepFor(project: ProjectFile, stepId: string): string | undefined {
+  try {
+    const info = cycleInfo(project);
+    const si = project.steps.findIndex((s) => s.id === stepId);
+    return (si >= 0 ? info.sequences[info.seqOfStep[si]!]?.cycleCompleteStep : undefined) ?? info.cycleCompleteStep;
+  } catch {
+    return undefined;
+  }
+}
+
+function leafText(c: Condition, cycleStep: string | undefined): string | undefined {
+  const prev = (p?: string) => (p === "previous" ? " (previous cycle)" : "");
+  const delay = (d?: RangeInput) => {
+    if (d === undefined) return "";
+    if (typeof d !== "number" && (d.min !== d.typ || d.max !== d.typ)) return undefined;
+    return ` + ${secText(typeof d === "number" ? d : d.typ)} s`;
+  };
+  if ("step" in c) {
+    if (c.is === "done" && c.part === "previous" && c.step === cycleStep) return "previous cycle complete";
+    return `${c.step} ${c.is.replace("_", " ")}${prev(c.part)}`;
+  }
+  if ("afterStep" in c) {
+    const d = delay(c.delay);
+    return d === undefined ? undefined : `${c.afterStep} ${c.event}${d}${prev(c.part)}`;
+  }
+  if ("after" in c) {
+    const d = delay(c.delay);
+    return d === undefined ? undefined : `${c.after}${d}${prev(c.part)}`;
+  }
+  if ("block" in c && "is" in c) return `${c.block} is ${c.is}`;
+  if ("signal" in c) return `signal ${c.signal}`;
+  return undefined;
+}
+
+/** A start condition as table text, or undefined when it is too complex for text (NOT, positions, mixed AND / OR). */
+export function startText(project: ProjectFile, stepId: string, c: Condition | undefined): string | undefined {
+  if (!c) return "";
+  const cs = cycleStepFor(project, stepId);
+  const list = "all" in c ? c.all : "any" in c ? c.any : [c];
+  const texts = list.map((x) => leafText(x, cs));
+  if (texts.some((t) => t === undefined)) return undefined;
+  return texts.join("all" in c ? " and " : " or ");
+}
+
+/** Parses starts-when text. "" -> no condition (after the step above). */
+export function parseStart(project: ProjectFile, stepId: string, text: string): { cond?: Condition; error?: string } {
+  const t = text.trim().replace(/\s+/g, " ");
+  if (!t) return {};
+  const hasAnd = / and /i.test(t);
+  const hasOr = / or /i.test(t);
+  if (hasAnd && hasOr) return { error: 'Use only "and" or only "or" in one cell. For mixed logic, use the condition editor in the side panel.' };
+  const parts = t.split(hasOr ? / or /i : / and /i);
+  const steps = new Set(project.steps.map((s) => s.id));
+  const blocks = new Set(project.blocks.map((b) => b.id));
+  const findStep = (id: string) => [...steps].find((s) => s.toLowerCase() === id.toLowerCase());
+  const leaves: Condition[] = [];
+  for (const raw of parts) {
+    let p = raw.trim();
+    let part: "previous" | undefined;
+    const pm = /\s*\(?\s*(?:of the |in the )?previous cycle\s*\)?\s*$/i.exec(p);
+    if (/^previous cycle( is)? complete$/i.test(p) || /^cycle complete$/i.test(p)) {
+      const cs = cycleStepFor(project, stepId);
+      if (!cs) return { error: "This machine has no cycle-complete step." };
+      leaves.push({ step: cs, is: "done", part: "previous" });
+      continue;
+    }
+    if (pm && pm.index > 0) {
+      part = "previous";
+      p = p.slice(0, pm.index).trim();
+    }
+    let delay: number | undefined;
+    const dm = /\s*\+\s*([\d.,]+\s*(?:ms|s|sec|secs|seconds?)?)$/i.exec(p);
+    if (dm) {
+      delay = parseSeconds(dm[1]!);
+      if (delay === undefined || Number.isNaN(delay)) return { error: `"${raw.trim()}": the delay is not a time (write + 8 s or + 500 ms).` };
+      p = p.slice(0, dm.index).trim();
+    }
+    let m: RegExpExecArray | null;
+    if ((m = /^signal ([A-Za-z][A-Za-z0-9_]*)$/i.exec(p))) {
+      if (!project.signals[m[1]!]) return { error: `There is no signal "${m[1]}".` };
+      leaves.push({ signal: m[1]! });
+      continue;
+    }
+    if ((m = /^([A-Za-z][A-Za-z0-9_]*)\.([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)$/i.exec(p))) {
+      if (!blocks.has(m[1]!)) return { error: `There is no device "${m[1]}".` };
+      leaves.push({ after: `${m[1]}.${m[2]!.toLowerCase()}.${m[3]!.toLowerCase()}`, ...(part ? { part } : {}), ...(delay !== undefined ? { delay } : {}) });
+      continue;
+    }
+    if ((m = /^([A-Za-z][A-Za-z0-9_]*) is ([a-z_]+)$/i.exec(p)) && blocks.has(m[1]!)) {
+      if (delay !== undefined) return { error: `"${raw.trim()}": a device state cannot have a delay.` };
+      leaves.push({ block: m[1]!, is: m[2]!.toLowerCase() });
+      continue;
+    }
+    if ((m = /^([A-Za-z][A-Za-z0-9_]*)(?: is)?(?: (done|started|running|not started|not_started|finished|complete))?$/i.exec(p))) {
+      const id = findStep(m[1]!);
+      if (!id) return { error: `There is no step "${m[1]}".` };
+      if (id === stepId && part !== "previous") return { error: "A step cannot wait for itself in the same cycle. Add (previous cycle)." };
+      let is = (m[2] ?? "done").toLowerCase().replace(" ", "_");
+      if (is === "finished" || is === "complete") is = "done";
+      if (delay !== undefined) {
+        if (is !== "done" && is !== "started") return { error: `"${raw.trim()}": a delay goes after "started" or "done".` };
+        leaves.push({ afterStep: id, event: is as "done" | "started", ...(part ? { part } : {}), ...(delay ? { delay } : {}) });
+      } else leaves.push({ step: id, is: is as "done", ...(part ? { part } : {}) });
+      continue;
+    }
+    return { error: `"${raw.trim()}" is not understood. Write a step, e.g. "RB1_toL done", "RB1_inn started + 8 s", "unload done (previous cycle)".` };
+  }
+  return { cond: leaves.length === 1 ? leaves[0]! : hasOr ? { any: leaves } : { all: leaves } };
+}
+
+// ------------------------------------------------------------------ rows
+
+const callOf = (call: ActionCall) => (typeof call === "string" ? { do: call } : call);
+/** The short form when nothing but "do" is set. */
+const tidy = (c: Exclude<ActionCall, string>): ActionCall => {
+  const out = Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)) as Exclude<ActionCall, string>;
+  return Object.keys(out).length === 1 ? out.do : out;
+};
+
+function actionInfo(project: ProjectFile, library: BlockLibrary, call: ActionCall) {
+  const t = callTarget(call);
+  const b = project.blocks.find((x) => x.id === t.block);
+  const def = b ? definitionFor(library, b.type) : undefined;
+  const act = def?.actions.find((a) => a.id === t.action);
+  const timedPhases = act?.phases.filter((ph) => "duration" in ph) ?? [];
+  const timed = !!act && timedPhases.length === 1 && !act.phases.some((ph) => "move" in ph);
+  let defaultTime: string | undefined;
+  if (timed && b) {
+    const d = (timedPhases[0] as { duration: string | RangeInput }).duration;
+    const v = typeof d === "string" ? b.params[d] : d;
+    if (v !== undefined && typeof v !== "boolean") defaultTime = secText(rangeOf(v)!.typ);
+  }
+  return { t, b, def, act, timed, needsTarget: !!act?.needsTarget, defaultTime };
+}
+
+/** The rows of the steps given (all steps when not given), in that order. */
+export function tableRows(project: ProjectFile, library: BlockLibrary, stepIds?: string[]): Row[] {
+  const nums = flowNumbers(project);
+  const subName = (id?: string) => (id ? (project.subsystems.find((s) => s.id === id)?.id ?? id) : "");
+  const rows: Row[] = [];
+  const ids = stepIds ?? project.steps.map((s) => s.id);
+  for (const id of ids) {
+    const stepIndex = project.steps.findIndex((s) => s.id === id);
+    const s = project.steps[stepIndex];
+    if (!s) continue;
+    const st = startText(project, s.id, s.startWhen);
+    const stepCells = {
+      no: nums.get(s.id) ?? "",
+      subsystem: subName(s.subsystem),
+      id: s.id,
+      description: s.name ?? "",
+      startsWhen: st ?? describeCondition(s.startWhen!),
+      notes: s.notes ?? "",
+    };
+    const n = Math.max(1, s.actions.length);
+    for (let a = 0; a < n; a++) {
+      const call = s.actions[a];
+      const info = call ? actionInfo(project, library, call) : undefined;
+      const c = call ? callOf(call) : undefined;
+      const r = rangeOf(c?.time);
+      const blank = { no: "", subsystem: "", id: "", description: "", startsWhen: "", notes: "" };
+      rows.push({
+        step: s.id,
+        stepIndex,
+        action: call ? a : -1,
+        first: a === 0,
+        last: a === n - 1,
+        complexStart: st === undefined,
+        timed: !!info?.timed,
+        needsTarget: !!info?.needsTarget,
+        defaultTime: info?.defaultTime,
+        cells: {
+          ...(a === 0 ? stepCells : blank),
+          device: info?.t.block ?? "",
+          action: info?.t.action ?? "",
+          to: info?.t.to !== undefined ? String(info.t.to) : "",
+          time: r ? secText(r.typ) : "",
+          min: r && (r.min !== r.typ || r.max !== r.typ) ? secText(r.min) : "",
+          max: r && (r.min !== r.typ || r.max !== r.typ) ? secText(r.max) : "",
+          does: c?.label ?? "",
+        },
+      });
+    }
+  }
+  return rows;
+}
+
+// ------------------------------------------------------------------ editing one cell
+
+export interface EditResult {
+  project: ProjectFile;
+  error?: string;
+  /** set when the step was renamed */
+  renamedTo?: string;
+}
+
+const clone = (p: ProjectFile): ProjectFile => structuredClone(p);
+
+/**
+ * Sets one cell. `action` is the row's action index (-1: the step has no action yet; setting a device adds one;
+ * step.actions.length adds an action at the end).
+ */
+export function setCell(project: ProjectFile, library: BlockLibrary, stepId: string, action: number, key: ColKey, text: string): EditResult {
+  const value = text.trim();
+  const si = project.steps.findIndex((s) => s.id === stepId);
+  if (si < 0) return { project, error: `There is no step "${stepId}".` };
+  const col = column(key);
+  if (col.readOnly) return { project };
+
+  if (key === "id") {
+    const id = cleanId(value, "step");
+    if (!id) return { project, error: "A step needs a title: letters, digits and _." };
+    if (id === stepId) return { project };
+    if (project.steps.some((s) => s.id === id)) return { project, error: `There is already a step "${id}".` };
+    return { project: renameEverywhere(project, { steps: new Map([[stepId, id]]) }), renamedTo: id };
+  }
+  const p = clone(project);
+  const step = p.steps[si]!;
+  if (key === "description") {
+    if (value) step.name = value;
+    else delete step.name;
+    return { project: p };
+  }
+  if (key === "notes") {
+    if (value) step.notes = value;
+    else delete step.notes;
+    return { project: p };
+  }
+  if (key === "subsystem") {
+    if (!p.subsystems.length) return value ? { project, error: "This machine has no subsystems." } : { project };
+    const sub = p.subsystems.find((x) => x.id.toLowerCase() === value.toLowerCase() || (x.name ?? "").toLowerCase() === value.toLowerCase());
+    if (!sub) return { project, error: `There is no subsystem "${value}". Use one of: ${p.subsystems.map((x) => x.id).join(", ")}.` };
+    step.subsystem = sub.id;
+    return { project: p };
+  }
+  if (key === "startsWhen") {
+    const r = parseStart(p, stepId, value);
+    if (r.error) return { project, error: r.error };
+    if (r.cond) step.startWhen = r.cond;
+    else delete step.startWhen;
+    return { project: p };
+  }
+
+  // ---- action columns
+  if (key === "device") {
+    if (!value) {
+      if (action >= 0 && action < step.actions.length) step.actions.splice(action, 1);
+      return { project: p };
+    }
+    const b = p.blocks.find((x) => x.id.toLowerCase() === value.toLowerCase());
+    if (!b) return { project, error: `There is no device "${value}". Add it on Devices & interlocks first (or import it from Excel).` };
+    const def = definitionFor(library, b.type);
+    if (!def?.actions.length) return { project, error: `Device "${b.id}" has no actions.` };
+    const old = action >= 0 && action < step.actions.length ? callOf(step.actions[action]!) : undefined;
+    const oldAction = old ? callTarget(old).action : undefined;
+    const act = def.actions.find((a) => a.id === oldAction) ?? def.actions[0]!;
+    const next: Exclude<ActionCall, string> = { ...(old ?? {}), do: `${b.id}.${act.id}` };
+    if (!act.needsTarget) delete next.to;
+    const call = tidy(next);
+    if (old) step.actions[action] = call;
+    else step.actions.push(call);
+    // drop a time / label the new action cannot have
+    const info = actionInfo(p, library, call);
+    if (!info.timed && typeof call !== "string" && call.time !== undefined) {
+      const c = { ...call };
+      delete c.time;
+      step.actions[old ? action : step.actions.length - 1] = tidy(c);
+    }
+    return { project: p };
+  }
+  if (action < 0 || action >= step.actions.length) {
+    return value ? { project, error: "Choose the device first." } : { project };
+  }
+  const c = callOf(step.actions[action]!) as Exclude<ActionCall, string>;
+  const info = actionInfo(p, library, c);
+  if (key === "action") {
+    if (!info.def) return { project, error: "Choose the device first." };
+    const act = info.def.actions.find((a) => a.id.toLowerCase() === value.toLowerCase());
+    if (!act) return { project, error: `${info.t.block} has no action "${value}". It has: ${info.def.actions.map((a) => a.id).join(", ")}.` };
+    c.do = `${info.t.block}.${act.id}`;
+    if (!act.needsTarget) delete c.to;
+    step.actions[action] = tidy(c);
+    if (!actionInfo(p, library, c).timed && c.time !== undefined) {
+      delete c.time;
+      step.actions[action] = tidy(c);
+    }
+    return { project: p };
+  }
+  if (key === "to") {
+    if (!value) {
+      delete c.to;
+    } else {
+      if (!info.needsTarget) return { project, error: `${info.t.block}.${info.t.action} has no target.` };
+      const pos = Object.keys(info.b?.positions ?? {}).find((k) => k.toLowerCase() === value.toLowerCase());
+      const mm = Number(value.replace(",", ".").replace(/\s*mm$/i, ""));
+      if (pos) c.to = pos;
+      else if (Number.isFinite(mm)) c.to = mm;
+      else return { project, error: `"${value}" is not a position of ${info.t.block} (${Object.keys(info.b?.positions ?? {}).join(", ") || "none"}) or a number in mm.` };
+    }
+    step.actions[action] = tidy(c);
+    return { project: p };
+  }
+  if (key === "does") {
+    if (value) c.label = value;
+    else delete c.label;
+    step.actions[action] = tidy(c);
+    return { project: p };
+  }
+  // time, min, max
+  const ms = parseSeconds(value);
+  if (ms !== undefined && Number.isNaN(ms)) return { project, error: `"${value}" is not a time. Write seconds, e.g. 5.5 (or 500 ms).` };
+  if (!info.timed) return value ? { project, error: `${info.t.block}.${info.t.action} has no set time to change here (its time comes from the device).` } : { project };
+  const r = rangeOf(c.time);
+  if (key === "time") {
+    if (ms === undefined) delete c.time;
+    else if (!r || (r.min === r.typ && r.max === r.typ)) c.time = ms;
+    else c.time = { min: Math.min(r.min, ms), typ: ms, max: Math.max(r.max, ms) };
+  } else {
+    if (!r) {
+      if (ms === undefined) return { project };
+      return { project, error: "Give the typical time first." };
+    }
+    const next = { ...r, [key]: ms ?? r.typ };
+    if (next.min > next.typ || next.typ > next.max) return { project, error: `Min ≤ time ≤ max: ${secText(next.min)} / ${secText(next.typ)} / ${secText(next.max)} s.` };
+    c.time = next.min === next.typ && next.max === next.typ ? next.typ : next;
+  }
+  step.actions[action] = tidy(c);
+  return { project: p };
+}
+
+// ------------------------------------------------------------------ adding steps
+
+/** A position on the chart below `after` (or the step above in the list), away from other boxes. */
+export function placeBelow(project: ProjectFile, stepId: string): { x: number; y: number } {
+  const s = project.steps.find((x) => x.id === stepId)!;
+  const deps: string[] = [];
+  const visit = (c: Condition) => {
+    if ("all" in c) return c.all.forEach(visit);
+    if ("any" in c) return c.any.forEach(visit);
+    if ("step" in c && c.part !== "previous") deps.push(c.step);
+    if ("afterStep" in c && c.part !== "previous") deps.push(c.afterStep);
+  };
+  if (s.startWhen) visit(s.startWhen);
+  const peers = project.steps.filter((x) => x.subsystem === s.subsystem && x.id !== stepId && x.layout);
+  const i = project.steps.indexOf(s);
+  const above = project.steps.slice(0, i).reverse().find((x) => x.subsystem === s.subsystem && x.layout);
+  const from = deps.map((d) => peers.find((x) => x.id === d)).find((x) => x) ?? above;
+  const at = from?.layout ? { x: from.layout.x, y: from.layout.y + 130 } : { x: 40, y: 30 };
+  while (peers.some((x) => Math.abs(x.layout!.x - at.x) < 200 && Math.abs(x.layout!.y - at.y) < 100)) at.y += 130;
+  return at;
+}
+
+/** Adds a step after `afterId` in the list (at the end when not given), in that step's subsystem. Returns its id. */
+export function insertStep(project: ProjectFile, afterId: string | undefined, id: string | undefined, subsystem?: string): { project: ProjectFile; id: string } {
+  const p = clone(project);
+  const taken = new Set(p.steps.map((s) => s.id));
+  let newId = id ? cleanId(id, "step") : "";
+  if (!newId || taken.has(newId)) {
+    let n = p.steps.length + 1;
+    while (taken.has(`step_${n}`)) n++;
+    newId = newId && !taken.has(newId) ? newId : newId ? `${newId}_2` : `step_${n}`;
+    for (let k = 3; taken.has(newId); k++) newId = newId.replace(/_\d+$/, `_${k}`);
+  }
+  const at = afterId ? p.steps.findIndex((s) => s.id === afterId) : -1;
+  const sub = subsystem ?? (at >= 0 ? p.steps[at]!.subsystem : p.subsystems[0]?.id);
+  const step: Step = { id: newId, actions: [], ...(sub && p.subsystems.length ? { subsystem: sub } : {}) };
+  p.steps.splice(at >= 0 ? at + 1 : p.steps.length, 0, step);
+  step.layout = placeBelow(p, newId);
+  return { project: p, id: newId };
+}
+
+// ------------------------------------------------------------------ paste (text from Excel or the table)
+
+/** Splits tab-separated text (what Excel puts on the clipboard) into rows of cells; handles "quoted" cells. */
+export function parseTsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let q = false;
+  const t = text.replace(/\r\n?/g, "\n");
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i]!;
+    if (q) {
+      if (ch === '"' && t[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') q = false;
+      else cell += ch;
+    } else if (ch === '"' && cell === "") q = true;
+    else if (ch === "\t") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else cell += ch;
+  }
+  if (cell !== "" || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** Cells as tab-separated text for the clipboard (Excel pastes it into cells). */
+export function toTsv(rows: string[][]): string {
+  return rows.map((r) => r.map((c) => (/[\t\n"]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join("\t")).join("\r\n");
+}
+
+export interface PasteResult {
+  project: ProjectFile;
+  problems: string[];
+  created: string[];
+}
+
+/**
+ * Pastes a block of cells at a row and column of the table. Rows below the last one become new steps (a pasted
+ * Step column names them). Columns go left to right from `colKey` across `cols` (the columns shown).
+ */
+export function pasteCells(
+  project: ProjectFile,
+  library: BlockLibrary,
+  rows: Row[],
+  at: number,
+  colKey: ColKey,
+  cols: ColKey[],
+  cells: string[][],
+  subsystem?: string,
+): PasteResult {
+  let p = project;
+  const problems: string[] = [];
+  const created: string[] = [];
+  const c0 = cols.indexOf(colKey);
+  const targets: { step: string; action: number }[] = rows.map((r) => ({ step: r.step, action: r.action }));
+  let lastStep = rows[rows.length - 1]?.step;
+  cells.forEach((line, k) => {
+    let target = targets[at + k];
+    if (!target) {
+      const idCol = cols.indexOf("id") - c0;
+      const r = insertStep(p, lastStep, idCol >= 0 ? line[idCol] : undefined, subsystem);
+      p = r.project;
+      created.push(r.id);
+      target = { step: r.id, action: -1 };
+      targets[at + k] = target;
+    }
+    lastStep = target.step;
+    // id first (renames), then device (creates the action), then the rest
+    const order = line.map((text, j) => ({ key: cols[c0 + j], text })).filter((x): x is { key: ColKey; text: string } => !!x.key);
+    order.sort((a, b) => (a.key === "id" ? -2 : a.key === "device" ? -1 : 0) - (b.key === "id" ? -2 : b.key === "device" ? -1 : 0));
+    for (const { key, text } of order) {
+      if (column(key).readOnly) continue;
+      if (key === "id" && created.includes(target.step)) continue;
+      const action = key === "device" && target.action < 0 && text.trim() ? -1 : target.action;
+      const r = setCell(p, library, target.step, action, key, text);
+      if (r.error) problems.push(`${target.step}, ${column(key).title}: ${r.error}`);
+      p = r.project;
+      if (r.renamedTo) target.step = r.renamedTo;
+      if (key === "device" && target.action < 0 && text.trim() && !r.error) target.action = p.steps.find((s) => s.id === target!.step)!.actions.length - 1;
+    }
+  });
+  return { project: p, problems, created };
+}
+
+// ------------------------------------------------------------------ Excel export
+
+export const SHEET_STEPS = "Steps";
+const CODE_TITLE = "Condition (do not edit)";
+
+/** The whole machine as an Excel workbook: Steps (one row per action, in list order), Devices, and a Help sheet. */
+export function exportWorkbook(project: ProjectFile, library: BlockLibrary, appVersion: string): Uint8Array {
+  // list order (as in the step table), subsystem by subsystem: an empty Starts when means the row above
+  const order: string[] = [];
+  for (const sub of project.subsystems) order.push(...project.steps.filter((s) => s.subsystem === sub.id).map((s) => s.id));
+  for (const s of project.steps) if (!order.includes(s.id)) order.push(s.id);
+  const rows = tableRows(project, library, order);
+  const cols = COLUMNS.filter((c) => c.key !== "subsystem" || project.subsystems.length);
+  const header: Cell[] = [...cols.map((c) => c.title), CODE_TITLE];
+  const num = (k: ColKey, v: string): Cell => (["time", "min", "max"].includes(k) && v !== "" && Number.isFinite(Number(v)) ? Number(v) : v);
+  const body: Cell[][] = rows.map((r) => {
+    const s = project.steps[r.stepIndex]!;
+    return [...cols.map((c) => num(c.key, r.cells[c.key])), r.first && r.complexStart && s.startWhen ? JSON.stringify(s.startWhen) : ""];
+  });
+  const devices = project.blocks.map((b) => {
+    const def = definitionFor(library, b.type);
+    return [b.id, def?.name ?? b.type, (def?.actions ?? []).map((a) => a.id).join(", "), Object.keys(b.positions ?? {}).join(", "), b.label ?? "", b.subsystem ?? ""];
+  });
+  const col = (k: ColKey) => cols.findIndex((c) => c.key === k);
+  const steps: SheetOut = {
+    name: SHEET_STEPS,
+    header: true,
+    rows: [header, ...body],
+    widths: [...cols.map((c) => c.xl), 30],
+    greyCols: [col("no"), cols.length],
+    lists: [
+      ...(project.blocks.length ? [{ col: col("device"), source: `Devices!$A$2:$A$${project.blocks.length + 1}` }] : []),
+      ...(project.subsystems.length ? [{ col: col("subsystem"), source: project.subsystems.map((s) => s.id) }] : []),
+    ],
+  };
+  const help: Cell[][] = [
+    [`${project.name}: steps exported from Automation Timing Simulator ${appVersion}`],
+    [""],
+    ["How to use this sheet"],
+    ["One row per action. A step with several actions has more rows: leave Step empty on the extra rows."],
+    ["Import it back with Step table > Import from Excel. Steps are matched by Step: changed ones are updated, new ones added."],
+    ["Columns you delete from the sheet are left as they are in the machine. Steps missing from the sheet are kept unless you choose to delete them."],
+    ["Times are in seconds. Empty Time: the device's own value. Min / Max are optional."],
+    ["Device: a device from the Devices sheet. A new name becomes a new Robot / task resource on import."],
+    [""],
+    ["Starts when (examples)"],
+    ["RB1_toL done", "starts when step RB1_toL is done (this cycle)"],
+    ["RB1_inn started + 8 s", "8 s after RB1_inn starts"],
+    ["unload done (previous cycle)", "step unload is done for the part ahead"],
+    ["previous cycle complete", "the cycle-complete step is done for the previous cycle"],
+    ["A done and B done", "both (use only and, or only or, in one cell)"],
+    ["Clamp.extend.clear_for_motion", "a moment of an action"],
+    ["Clamp is extended", "a device state"],
+    ["(empty)", "after the step above it (same subsystem)"],
+    [""],
+    [`Conditions too complex for text (NOT, positions, mixed and / or) are shown as a sentence, with the exact condition in "${CODE_TITLE}". Leave both as they are, or replace the sentence with simple text.`],
+  ];
+  return writeXlsx([
+    steps,
+    { name: "Devices", header: true, rows: [["Device", "Type", "Actions", "Positions", "Description", "Subsystem"], ...devices], widths: [18, 24, 30, 24, 40, 14] },
+    { name: "Help", rows: help, widths: [40, 60] },
+  ]);
+}
+
+// ------------------------------------------------------------------ Excel import
+
+const HEADER_ALIASES: Record<string, ColKey | "code"> = {
+  no: "no",
+  "#": "no",
+  number: "no",
+  subsystem: "subsystem",
+  step: "id",
+  id: "id",
+  "step id": "id",
+  title: "id",
+  description: "description",
+  name: "description",
+  device: "device",
+  block: "device",
+  resource: "device",
+  action: "action",
+  to: "to",
+  target: "to",
+  position: "to",
+  time: "time",
+  typ: "time",
+  "time typ": "time",
+  min: "min",
+  "time min": "min",
+  max: "max",
+  "time max": "max",
+  does: "does",
+  label: "does",
+  task: "does",
+  "starts when": "startsWhen",
+  "start when": "startsWhen",
+  startwhen: "startsWhen",
+  "starts after": "startsWhen",
+  notes: "notes",
+  note: "notes",
+  "condition do not edit": "code",
+  condition: "code",
+};
+const normHeader = (h: string) =>
+  h
+    .toLowerCase()
+    .replace(/\(.*?\)/g, " ")
+    .replace(/[^a-z#]+/g, " ")
+    .trim();
+
+export interface ImportResult {
+  project: ProjectFile;
+  created: string[];
+  updated: string[];
+  newDevices: string[];
+  /** steps of the machine not in the sheet (kept) */
+  missing: string[];
+  problems: string[];
+}
+
+/** The columns a header row names, or an error if it has no Step column. */
+export function headerColumns(header: string[]): { cols: (ColKey | "code" | undefined)[]; error?: string } {
+  const cols = header.map((h) => HEADER_ALIASES[normHeader(h)]);
+  if (!cols.includes("id")) return { cols, error: 'No "Step" column found. The first row of the sheet must have the column titles (Step, Device, Action, Time (s), Starts when...).' };
+  return { cols };
+}
+
+/**
+ * Brings rows from Excel into the machine. Steps are matched by Step: changed fields are updated, new steps are
+ * added after the step above them in the sheet. Only the columns in the sheet are changed. Devices not in the
+ * machine become Robot / task resources. Steps not in the sheet are listed in `missing` and kept.
+ */
+export function importRows(project: ProjectFile, library: BlockLibrary, config: DefaultsFile | undefined, rows: string[][]): ImportResult {
+  const problems: string[] = [];
+  const created: string[] = [];
+  const updated: string[] = [];
+  const newDevices: string[] = [];
+  const hi = rows.findIndex((r) => r.some((c) => c.trim()));
+  if (hi < 0) return { project, created, updated, newDevices, missing: [], problems: ["The sheet is empty."] };
+  const { cols, error } = headerColumns(rows[hi]!);
+  if (error) return { project, created, updated, newDevices, missing: [], problems: [error] };
+  const has = (k: ColKey | "code") => cols.includes(k);
+  const val = (r: string[], k: ColKey | "code") => {
+    const i = cols.indexOf(k);
+    return i >= 0 ? (r[i] ?? "").trim() : undefined;
+  };
+  // group lines into steps: a line with a Step starts one, a line without Step but with action cells adds an action
+  interface SheetStep {
+    id: string;
+    line: number;
+    first: string[];
+    actions: { line: number; cells: string[] }[];
+  }
+  const sheet: SheetStep[] = [];
+  rows.slice(hi + 1).forEach((r, k) => {
+    const line = hi + 2 + k;
+    if (!r.some((c) => (c ?? "").trim())) return;
+    const id = val(r, "id") ?? "";
+    const actionCells = (["device", "action", "to", "time", "min", "max", "does"] as ColKey[]).some((c) => val(r, c));
+    if (id) sheet.push({ id, line, first: r, actions: actionCells || has("device") ? [{ line, cells: r }] : [] });
+    else if (sheet.length && actionCells) sheet[sheet.length - 1]!.actions.push({ line, cells: r });
+    else if (actionCells) problems.push(`Row ${line}: an action with no step above it; skipped.`);
+  });
+  const seen = new Map<string, number>();
+  for (const s of sheet) {
+    const id = cleanId(s.id, "step");
+    if (seen.has(id)) problems.push(`Row ${s.line}: step "${id}" is also on row ${seen.get(id)}; the later row wins.`);
+    seen.set(id, s.line);
+  }
+
+  let p = clone(project);
+  // devices the machine does not have yet: Robot / task resources
+  const robot = [...library.blocks.values()].filter((d) => d.type === "robot").sort((a, b) => b.version - a.version)[0];
+  for (const s of sheet)
+    for (const a of s.actions) {
+      const dev = val(a.cells, "device");
+      if (!dev || p.blocks.some((b) => b.id.toLowerCase() === dev.toLowerCase())) continue;
+      const id = cleanId(dev, "block");
+      if (!id || !robot) {
+        problems.push(`Row ${a.line}: device "${dev}" is not in the machine.`);
+        continue;
+      }
+      const b = placeBlock(robot, config, p.blocks.map((x) => x.id));
+      b.id = id;
+      const sub = val(s.first, "subsystem") ?? p.steps.find((x) => x.id === cleanId(s.id, "step"))?.subsystem;
+      const subId = p.subsystems.find((x) => x.id.toLowerCase() === (sub ?? "").toLowerCase())?.id;
+      if (subId) b.subsystem = subId;
+      const last = p.blocks[p.blocks.length - 1]?.layout;
+      b.layout = { x: (last?.x ?? -300) + 300, y: last?.y ?? 0 };
+      p.blocks.push(b);
+      newDevices.push(id);
+    }
+
+  let prev: string | undefined;
+  const setStep = (stepId: string, action: number, key: ColKey, text: string, line: number) => {
+    const r = setCell(p, library, stepId, action, key, text);
+    if (r.error) problems.push(`Row ${line} (${stepId}), ${column(key).title}: ${r.error}`);
+    else p = r.project;
+  };
+  for (const s of sheet) {
+    const id = cleanId(s.id, "step");
+    if (!id) {
+      problems.push(`Row ${s.line}: "${s.id}" cannot be a step title; skipped.`);
+      continue;
+    }
+    let exists = p.steps.some((x) => x.id === id);
+    const before = JSON.stringify(p.steps.find((x) => x.id === id));
+    if (!exists) {
+      const sub = val(s.first, "subsystem");
+      const subId = p.subsystems.find((x) => x.id.toLowerCase() === (sub ?? "").toLowerCase() || (x.name ?? "").toLowerCase() === (sub ?? "").toLowerCase())?.id;
+      const r = insertStep(p, prev, id, subId);
+      p = r.project;
+      created.push(r.id);
+      exists = true;
+    }
+    for (const k of ["subsystem", "description", "notes"] as ColKey[]) {
+      const v = val(s.first, k);
+      if (v !== undefined && !(k === "subsystem" && !p.subsystems.length)) setStep(id, -1, k, v, s.line);
+    }
+    // actions: rebuilt from the sheet when it has a Device column; an action's own start condition is kept
+    if (has("device")) {
+      const step = p.steps.find((x) => x.id === id)!;
+      const old = step.actions.map(callOf);
+      p = clone(p);
+      p.steps.find((x) => x.id === id)!.actions = [];
+      s.actions.forEach((a, i) => {
+        const dev = val(a.cells, "device") ?? "";
+        if (!dev) return;
+        const r = setCell(p, library, id, -1, "device", dev);
+        if (r.error) {
+          problems.push(`Row ${a.line} (${id}), Device: ${r.error}`);
+          return;
+        }
+        p = r.project;
+        const ai = p.steps.find((x) => x.id === id)!.actions.length - 1;
+        for (const k of ["action", "to", "time", "min", "max", "does"] as ColKey[]) {
+          const v = val(a.cells, k);
+          if (v === undefined) {
+            // column not in the sheet: keep what the matching old action had
+            const o = old[i];
+            if (!o || callTarget(o).block !== callTarget(p.steps.find((x) => x.id === id)!.actions[ai]!).block) continue;
+            const keep = k === "action" ? callTarget(o).action : k === "to" ? o.to : k === "does" ? o.label : undefined;
+            if (keep !== undefined) setStep(id, ai, k, String(keep), a.line);
+            if (k === "time" && o.time !== undefined) {
+              p = clone(p);
+              const c = callOf(p.steps.find((x) => x.id === id)!.actions[ai]!) as Exclude<ActionCall, string>;
+              c.time = o.time;
+              p.steps.find((x) => x.id === id)!.actions[ai] = tidy(c);
+            }
+            continue;
+          }
+          if (k === "action" && !v) continue;
+          if (k === "time" && !v && (val(a.cells, "min") || val(a.cells, "max"))) continue;
+          setStep(id, ai, k, v, a.line);
+        }
+        const o = old[i];
+        const now = callOf(p.steps.find((x) => x.id === id)!.actions[ai]!);
+        if (o?.startWhen && o.do === now.do) {
+          p = clone(p);
+          p.steps.find((x) => x.id === id)!.actions[ai] = tidy({ ...now, startWhen: o.startWhen });
+        }
+      });
+    }
+    if (!has("device")) {
+      // no Device column: the action cells change the step's actions in order
+      s.actions.forEach((a, i) => {
+        if (i >= p.steps.find((x) => x.id === id)!.actions.length) {
+          problems.push(`Row ${a.line} (${id}): no action ${i + 1} to change (add a Device column to add actions).`);
+          return;
+        }
+        for (const k of ["action", "to", "time", "min", "max", "does"] as ColKey[]) {
+          const v = val(a.cells, k);
+          if (v === undefined || (k === "action" && !v)) continue;
+          if (k === "time" && !v && (val(a.cells, "min") || val(a.cells, "max"))) continue;
+          setStep(id, i, k, v, a.line);
+        }
+      });
+    }
+    const sw = val(s.first, "startsWhen");
+    if (sw !== undefined) {
+      const parsed = parseStart(p, id, sw);
+      const code = val(s.first, "code");
+      if (!parsed.error) setStep(id, -1, "startsWhen", sw, s.line);
+      else if (code) {
+        try {
+          const c = ConditionSchema.parse(JSON.parse(code));
+          p = clone(p);
+          p.steps.find((x) => x.id === id)!.startWhen = c;
+        } catch {
+          problems.push(`Row ${s.line} (${id}), Starts when: ${parsed.error} The "${CODE_TITLE}" cell is not a valid condition either; kept as it was.`);
+        }
+      } else {
+        const cur = p.steps.find((x) => x.id === id)!.startWhen;
+        if (!(cur && describeCondition(cur) === sw)) problems.push(`Row ${s.line} (${id}), Starts when: ${parsed.error} Kept as it was.`);
+      }
+    }
+    if (!created.includes(id) && JSON.stringify(p.steps.find((x) => x.id === id)) !== before) updated.push(id);
+    prev = id;
+  }
+  const inSheet = new Set(sheet.map((s) => cleanId(s.id, "step")));
+  const missing = p.steps.filter((s) => !inSheet.has(s.id)).map((s) => s.id);
+  return { project: p, created, updated, newDevices, missing, problems };
+}
+
+/** Removes steps (after an import, the ones not in the sheet, when asked). */
+export function removeSteps(project: ProjectFile, ids: string[]): ProjectFile {
+  return { ...project, steps: project.steps.filter((s) => !ids.includes(s.id)) };
+}
+

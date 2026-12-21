@@ -287,3 +287,38 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .hintbox { border: 1px solid #c8d6e8; background: #f3f7fc; border-radius: 6px; padding: 6px 10px; margin: 6px 0; }
 .copybtn { margin-left: 8px; padding: 0 6px; font-size: 11px; line-height: 16px; border-radius: 4px; vertical-align: middle; }
 .problems-list .prob { user-select: text; }
+
+/* ---- step chart with the step table under it */
+.chart-split { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chart-part { flex: 1; min-height: 120px; display: flex; flex-direction: column; position: relative; }
+.chart-part > .react-flow { flex: 1; height: auto !important; min-height: 0; }
+.chart-part > .banner { margin: 16px; }
+.divider { height: 6px; cursor: row-resize; background: var(--line); border-top: 1px solid #c9d0da; border-bottom: 1px solid #c9d0da; flex: none; }
+.divider:hover { background: #b9c7da; }
+.table-part { flex: none; display: flex; flex-direction: column; min-height: 120px; }
+
+/* ---- step table */
+.steptable { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; }
+.steptable .st-bar { display: flex; gap: 6px; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--line); background: #f7f9fc; flex-wrap: wrap; }
+.steptable .st-bar .grow { flex: 1; }
+.steptable .st-help { margin-left: 8px; }
+.steptable .banner { margin: 16px; }
+.st-scroll { flex: 1; min-height: 0; overflow: auto; outline: none; }
+.st-scroll table { border-collapse: separate; border-spacing: 0; font-size: 12px; table-layout: fixed; }
+.st-scroll th { position: sticky; top: 0; z-index: 2; background: #eef2f7; border-bottom: 1px solid #c9d0da; border-right: 1px solid #dde2ea; padding: 4px 6px; text-align: left; font-weight: 600; white-space: nowrap; cursor: help; }
+.st-scroll td { border-right: 1px solid #eef0f4; border-bottom: 1px solid #eef0f4; padding: 0 6px; height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; cursor: cell; }
+.st-scroll tr.first td { border-top: 1px solid #d5dbe4; }
+.st-scroll tr.more td.ro { background: #fafbfc; }
+.st-scroll tr.cur-step td { background: #f3f7fd; }
+.st-scroll td.no, .st-scroll td.ro.no { color: #6b7280; background: #f7f8fa; }
+.st-scroll td.id { font-weight: 600; }
+.st-scroll td.time, .st-scroll td.min, .st-scroll td.max { text-align: right; }
+.st-scroll td.sel { background: #dbe8fb !important; }
+.st-scroll td.cur { outline: 2px solid #2f6fd6; outline-offset: -2px; background: #fff !important; }
+.st-scroll:not(:focus-within) td.cur { outline-color: #9db6dd; }
+.st-scroll td .dflt { color: #a0a7b2; font-style: italic; }
+.st-scroll td .na { color: #c3c8d0; }
+.st-scroll td .complex { color: #6b4fa0; font-style: italic; }
+.st-scroll td input, .st-scroll td select { width: 100%; box-sizing: border-box; border: none; outline: none; font: inherit; padding: 0; height: 22px; background: #fff; }
+.problem-list { max-height: 260px; overflow: auto; margin: 4px 0; padding-left: 18px; }
+.st-scroll tr.ghost td { background: #fcfdfe; border-top: 1px dashed #c9d0da; }
