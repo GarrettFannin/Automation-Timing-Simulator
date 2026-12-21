@@ -2,6 +2,15 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.21.01
+
+- **Arrange** (step chart): new rule, **a column holds at least 5 boxes**. A smaller column joins the neighbour it
+  clashes with least; where both have a box in the same row, one sits above the other (taller, not wider).
+  Narrowness now counts for more against lines behind boxes. Your mast cell file: 18 half-columns and
+  about 5100 px wide before, 6 columns and about 2900 px now, with the same 12 lines behind a box.
+- Joined column names list the devices in device-list order.
+- No change to files or results.
+
 ## 00.21.00
 
 - **Removed the Transfer (A to B) block** (`shuttle_transfer@1`), not in use. The Robot / task resource block does

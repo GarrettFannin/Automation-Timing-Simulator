@@ -114,10 +114,12 @@ device, with rows following the starts-when flow: a step sits below the steps it
 2. **Lines are kept out of boxes where possible.** Where a line would run behind a box, Arrange tries, and keeps
    only what helps: putting a box beside the other one of its column, moving a box one row down (still below
    everything it waits for), swapping neighbouring columns, and a wider space between two columns.
-3. **Fewer, narrower columns.** A device's steps share a column. Two neighbouring columns are joined into one when
-   their steps are in different rows (e.g. "Infeed / Crowder"), and columns are packed close (28 px apart), as
-   long as that does not put lines behind boxes. Steps with no device (timed gates) go into the column of the step
-   they wait for when that row is free there. A machine whose steps run one after the other ends up as one column.
+3. **Fewer, narrower columns.** A device's steps share a column, and **a column holds at least 5 boxes**: a
+   smaller one joins the neighbour it clashes with least (where both have a box in the same row, one sits above
+   the other). Neighbouring columns are also joined when their steps are in different rows (e.g. "Infeed /
+   Crowder"), and columns are packed close (28 px apart). Narrow wins over a few lines behind boxes. Steps with no
+   device (timed gates) go into the column of the step they wait for. A machine whose steps run one after the other
+   ends up as one column.
 4. Lines are kept short. Columns otherwise stay in the order of the device list.
 
 Arrange searches from a few starting layouts and keeps the best, so it gives the same result every time.

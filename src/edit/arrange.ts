@@ -9,6 +9,8 @@ import { type Box, type Line, layoutCost } from "./layout.js";
 export const GAP_X = 28;
 /** A wider space between two columns, used only where it takes lines out of boxes. */
 const GAP_X_WIDE = 50;
+/** A column holds at least this many boxes (unless the subsystem has fewer). */
+export const MIN_COLUMN = 5;
 export const GAP_Y = 50;
 /** Space inside a column when a box steps aside (two boxes side by side, or a line passing). */
 const GAP_IN = 20;
@@ -31,17 +33,10 @@ export function laneOf(step: Step): string {
 
 /** Box size when the chart has not measured it: about what the step box shows. */
 export function estimateStepSize(step: Step): { w: number; h: number } {
-  const labelled = step.actions.filter(
-    (a) => typeof a !== "string" && a.label,
-  ).length;
+  const labelled = step.actions.filter((a) => typeof a !== "string" && a.label).length;
   return {
     w: 220,
-    h:
-      62 +
-      20 * step.actions.length +
-      16 * labelled +
-      (step.name ? 16 : 0) +
-      (step.partLoaded || step.partComplete ? 22 : 0),
+    h: 62 + 20 * step.actions.length + 16 * labelled + (step.name ? 16 : 0) + (step.partLoaded || step.partComplete ? 22 : 0),
   };
 }
 
@@ -59,8 +54,7 @@ export function stepLines(project: ProjectFile, indices: number[]): Line[] {
       if ("all" in c) return c.all.forEach(visit);
       if ("any" in c) return c.any.forEach(visit);
       if ("not" in c) return visit(c.not);
-      const from =
-        "step" in c ? c.step : "afterStep" in c ? c.afterStep : undefined;
+      const from = "step" in c ? c.step : "afterStep" in c ? c.afterStep : undefined;
       if (!from || !ids.has(from)) return;
       out.push({
         from,
@@ -80,11 +74,7 @@ export function stepLines(project: ProjectFile, indices: number[]): Line[] {
  * run through a box, the box (or the line's end) steps aside into a second place in its column, if that removes
  * crossings, or moves one row down (still below everything it waits for). Only box positions change. `only`: the subsystems to arrange (all when not given).
  */
-export function arrangeSteps(
-  project: ProjectFile,
-  only?: string[],
-  sizes?: Sizes,
-): ArrangeResult {
+export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Sizes): ArrangeResult {
   const info = cycleInfo(project);
   const pos = new Map<number, { x: number; y: number }>();
   const allLanes: string[] = [];
@@ -94,62 +84,39 @@ export function arrangeSteps(
     const levels = flowLevels(project, seq.indices, info);
     // the search can stop in a poor spot: start it three ways and keep the best
     const attempt = (variant: 0 | 1 | 2, seed: number) => {
-      const order = [...seq.indices].sort(
-        (a, b) => levels.get(a)! - levels.get(b)! || a - b,
-      );
+      const order = [...seq.indices].sort((a, b) => levels.get(a)! - levels.get(b)! || a - b);
       const id = (i: number) => project.steps[i]!.id;
-      const size = (i: number) =>
-        sizes?.get(id(i)) ?? estimateStepSize(project.steps[i]!);
+      const size = (i: number) => sizes?.get(id(i)) ?? estimateStepSize(project.steps[i]!);
       const lines = stepLines(project, seq.indices);
       // ---- columns: a device's steps share a column; two devices share one when their steps are in different rows
       //      and that does not put lines behind boxes (decided by the optimiser below)
       const listed = (d: string) => project.blocks.findIndex((x) => x.id === d);
-      const devices = [
-        ...new Set(
-          order.map((i) => laneOf(project.steps[i]!)).filter((d) => d),
-        ),
-      ].sort((a, b) => listed(a) - listed(b));
+      const devices = [...new Set(order.map((i) => laneOf(project.steps[i]!)).filter((d) => d))].sort((a, b) => listed(a) - listed(b));
       const rowsOf = (is: number[]) => new Set(is.map((i) => levels.get(i)!));
-      const stepsOfDevice = new Map(
-        devices.map((d) => [
-          d,
-          order.filter((i) => laneOf(project.steps[i]!) === d),
-        ]),
-      );
+      const stepsOfDevice = new Map(devices.map((d) => [d, order.filter((i) => laneOf(project.steps[i]!) === d)]));
       const ixById = new Map(order.map((i) => [id(i), i]));
       const linked = (a: number[], b: number[]) => {
         const A = new Set(a.map(id));
         const B = new Set(b.map(id));
-        return lines.filter(
-          (l) =>
-            (A.has(l.from) && B.has(l.to)) || (B.has(l.from) && A.has(l.to)),
-        ).length;
+        return lines.filter((l) => (A.has(l.from) && B.has(l.to)) || (B.has(l.from) && A.has(l.to))).length;
       };
-      const groups: { names: string[]; steps: number[]; rows: Set<number> }[] =
-        [];
+      const groups: { names: string[]; steps: number[]; rows: Set<number> }[] = [];
       const join = (name: string, steps: number[], prefer?: number) => {
         const rows = rowsOf(steps);
-        const free = groups
-          .map((g, k) => ({ g, k }))
-          .filter(({ g }) => ![...rows].some((r) => g.rows.has(r)));
+        const free = groups.map((g, k) => ({ g, k })).filter(({ g }) => ![...rows].some((r) => g.rows.has(r)));
         // a column it is joined to by lines first, then the nearest one before it
         free.sort(
-          (a, b) =>
-            (b.k === prefer ? 1 : 0) - (a.k === prefer ? 1 : 0) ||
-            linked(b.g.steps, steps) - linked(a.g.steps, steps) ||
-            b.k - a.k,
+          (a, b) => (b.k === prefer ? 1 : 0) - (a.k === prefer ? 1 : 0) || linked(b.g.steps, steps) - linked(a.g.steps, steps) || b.k - a.k,
         );
         const g = free[0]?.g;
         if (g) {
           if (name && !g.names.includes(name)) g.names.push(name);
           g.steps.push(...steps);
           rows.forEach((r) => g.rows.add(r));
-        } else
-          groups.push({ names: name ? [name] : [], steps: [...steps], rows });
+        } else groups.push({ names: name ? [name] : [], steps: [...steps], rows });
       };
       // each device starts in a column of its own; the optimiser below joins columns where that keeps lines clear
-      if (variant === 2)
-        for (const d of devices) join(d, stepsOfDevice.get(d)!);
+      if (variant === 2) for (const d of devices) join(d, stepsOfDevice.get(d)!);
       else
         for (const d of devices)
           groups.push({
@@ -160,40 +127,36 @@ export function arrangeSteps(
       // steps with no device (timed gates): into the column of the step they wait for, if that row is free there
       for (const i of order) {
         if (laneOf(project.steps[i]!)) continue;
-        const src = lines.find(
-          (l) => l.to === id(i) && l.kind === "down",
-        )?.from;
-        const prefer =
-          src !== undefined
-            ? groups.findIndex((g) => g.steps.includes(ixById.get(src)!))
-            : undefined;
+        const src = lines.find((l) => l.to === id(i) && l.kind === "down")?.from;
+        const prefer = src !== undefined ? groups.findIndex((g) => g.steps.includes(ixById.get(src)!)) : undefined;
         join("", [i], prefer !== undefined && prefer >= 0 ? prefer : undefined);
       }
-      const label = (g: (typeof groups)[number]) =>
-        g.names.join(" / ") || "(no device)";
+      // no column with fewer than MIN_COLUMN boxes: the smallest joins a neighbour (the one it clashes with least in
+      // rows, then the one it has most lines with). Boxes of both in one row sit one above the other.
+      while (groups.length > 1) {
+        const small = groups.map((g, k) => ({ g, k })).filter(({ g }) => g.steps.length < MIN_COLUMN);
+        if (!small.length) break;
+        const { g, k } = small.sort((a, b) => a.g.steps.length - b.g.steps.length || a.k - b.k)[0]!;
+        const clash = (h: (typeof groups)[number]) => [...g.rows].filter((r) => h.rows.has(r)).length;
+        const near = [k - 1, k + 1].filter((n) => n >= 0 && n < groups.length).map((n) => groups[n]!);
+        near.sort((a, b) => clash(a) - clash(b) || linked(b.steps, g.steps) - linked(a.steps, g.steps));
+        const into = near[0]!;
+        into.names.push(...g.names.filter((n) => !into.names.includes(n)));
+        into.steps.push(...g.steps);
+        g.rows.forEach((r) => into.rows.add(r));
+        groups.splice(k, 1);
+      }
+      const label = (g: (typeof groups)[number]) => [...g.names].sort((x, y) => listed(x) - listed(y)).join(" / ") || "(no device)";
       const lanes = groups.map(label);
       /** where a column's first device is in the device list (no-device columns: before all) */
-      const rank = (lane: string) =>
-        Math.min(
-          ...lane
-            .split(" / ")
-            .map((n) => (devices.includes(n) ? listed(n) : -1)),
-        );
+      const rank = (lane: string) => Math.min(...lane.split(" / ").map((n) => (devices.includes(n) ? listed(n) : -1)));
       const laneOfIx = new Map<number, string>();
       groups.forEach((g) => g.steps.forEach((i) => laneOfIx.set(i, label(g))));
       const laneIx = new Map<number, number>();
       const laneW: number[] = [];
       const indexLanes = () => {
         for (const i of order) laneIx.set(i, lanes.indexOf(laneOfIx.get(i)!));
-        laneW.splice(
-          0,
-          laneW.length,
-          ...lanes.map((_, l) =>
-            Math.max(
-              ...order.filter((i) => laneIx.get(i) === l).map((i) => size(i).w),
-            ),
-          ),
-        );
+        laneW.splice(0, laneW.length, ...lanes.map((_, l) => Math.max(...order.filter((i) => laneIx.get(i) === l).map((i) => size(i).w))));
       };
       indexLanes();
       // side[i]: the box sits in the second place of its column (to the right); lower[i]: one row further down
@@ -203,44 +166,30 @@ export function arrangeSteps(
       const wideAfter = new Set<string>(variant === 1 ? lanes : []);
       const ixOf = new Map(order.map((i) => [id(i), i]));
       const preds = new Map<number, number[]>(order.map((i) => [i, []]));
-      for (const l of lines)
-        if (l.kind === "down" && ixOf.has(l.from))
-          preds.get(ixOf.get(l.to)!)!.push(ixOf.get(l.from)!);
+      for (const l of lines) if (l.kind === "down" && ixOf.has(l.from)) preds.get(ixOf.get(l.to)!)!.push(ixOf.get(l.from)!);
       /** rows after moving boxes down: a box stays below every box it waits for */
       const rowsNow = () => {
         const lv = new Map<number, number>();
         for (const i of order)
-          lv.set(
-            i,
-            Math.max(
-              levels.get(i)! + lower.get(i)!,
-              ...preds.get(i)!.map((p) => (lv.get(p) ?? levels.get(p)!) + 1),
-            ),
-          );
+          lv.set(i, Math.max(levels.get(i)! + lower.get(i)!, ...preds.get(i)!.map((p) => (lv.get(p) ?? levels.get(p)!) + 1)));
         return lv;
       };
 
       const place = (): Map<string, Box> => {
         // columns: wider where a box sits in the second place
-        const twoWide = lanes.map((_, l) =>
-          order.some((i) => laneIx.get(i) === l && side.get(i) === 1),
-        );
+        const twoWide = lanes.map((_, l) => order.some((i) => laneIx.get(i) === l && side.get(i) === 1));
         const laneX: number[] = [];
         let x = 40;
         lanes.forEach((_, l) => {
           laneX.push(x);
-          x +=
-            laneW[l]! +
-            (twoWide[l] ? GAP_IN + laneW[l]! : 0) +
-            (wideAfter.has(lanes[l]!) ? GAP_X_WIDE : GAP_X);
+          x += laneW[l]! + (twoWide[l] ? GAP_IN + laneW[l]! : 0) + (wideAfter.has(lanes[l]!) ? GAP_X_WIDE : GAP_X);
         });
         // rows: each level as tall as its tallest stack of boxes (boxes of one column and place stack downwards)
         const boxes = new Map<string, Box>();
         let y = 30;
         const byLevel = new Map<number, number[]>();
         const lv = rowsNow();
-        for (const i of order)
-          byLevel.set(lv.get(i)!, [...(byLevel.get(lv.get(i)!) ?? []), i]);
+        for (const i of order) byLevel.set(lv.get(i)!, [...(byLevel.get(lv.get(i)!) ?? []), i]);
         for (const level of [...byLevel.keys()].sort((a, b) => a - b)) {
           const stack = new Map<string, number>();
           let tallest = 0;
@@ -269,30 +218,17 @@ export function arrangeSteps(
         const down = [...lower.values()].filter((v) => v === 1).length;
         // columns out of device-list order cost a little, so they move only to take lines out of boxes
         let moved = 0;
-        for (let a = 0; a < lanes.length; a++)
-          for (let b = a + 1; b < lanes.length; b++)
-            if (rank(lanes[a]!) > rank(lanes[b]!)) moved++;
+        for (let a = 0; a < lanes.length; a++) for (let b = a + 1; b < lanes.length; b++) if (rank(lanes[a]!) > rank(lanes[b]!)) moved++;
         let width = 0;
         for (const b of boxes.values()) width = Math.max(width, b.x + b.w);
         return {
           boxes,
           hits: c.hits,
-          value:
-            c.hits * 1000 +
-            c.length * 0.05 +
-            wide * 60 +
-            down * 80 +
-            moved * 150 +
-            width * 0.6,
+          value: c.hits * 1000 + c.length * 0.05 + wide * 60 + down * 80 + moved * 150 + width * 0.6,
         };
       };
       // two boxes of one column in one row: the second goes beside the first, not under it
-      const seen = new Set<string>();
-      for (const i of order) {
-        const key = `${levels.get(i)}|${laneIx.get(i)}`;
-        if (seen.has(key)) side.set(i, 1);
-        seen.add(key);
-      }
+      // two boxes of one column in one row start one above the other; the search may put one beside it
       let best = score();
       // step aside where that takes lines out of boxes (a few passes; each keeps only what helps)
       for (let pass = 0; pass < 6; pass++) {
@@ -316,19 +252,12 @@ export function arrangeSteps(
           const a = lanes[k]!;
           const b = lanes[k + 1]!;
           const lv = rowsNow();
-          const rowsA = new Set(
-            order.filter((i) => laneOfIx.get(i) === a).map((i) => lv.get(i)!),
-          );
-          if (order.some((i) => laneOfIx.get(i) === b && rowsA.has(lv.get(i)!)))
-            continue;
+          const rowsA = new Set(order.filter((i) => laneOfIx.get(i) === a).map((i) => lv.get(i)!));
+          if (order.some((i) => laneOfIx.get(i) === b && rowsA.has(lv.get(i)!))) continue;
           const joined =
-            [...new Set([...a.split(" / "), ...b.split(" / ")])]
-              .filter((n) => n !== "(no device)")
-              .join(" / ") || "(no device)";
+            [...new Set([...a.split(" / "), ...b.split(" / ")])].filter((n) => n !== "(no device)").join(" / ") || "(no device)";
           const was = new Map(laneOfIx);
-          for (const i of order)
-            if (laneOfIx.get(i) === a || laneOfIx.get(i) === b)
-              laneOfIx.set(i, joined);
+          for (const i of order) if (laneOfIx.get(i) === a || laneOfIx.get(i) === b) laneOfIx.set(i, joined);
           lanes.splice(k, 2, joined);
           indexLanes();
           const s = score();
@@ -371,13 +300,9 @@ export function arrangeSteps(
     };
     // small charts can afford more starts
     const starts = seq.indices.length > 40 ? 2 : 4;
-    const tries = ([0, 1, 2] as const).flatMap((v) =>
-      Array.from({ length: starts }, (_, k) => attempt(v, k)),
-    );
+    const tries = ([0, 1, 2] as const).flatMap((v) => Array.from({ length: starts }, (_, k) => attempt(v, k)));
     // compare all on the same terms: lines behind boxes first, then width
-    const fair = (t: (typeof tries)[number]) =>
-      t.best.hits * 1000 +
-      Math.max(...[...t.best.boxes.values()].map((b) => b.x + b.w)) * 0.6;
+    const fair = (t: (typeof tries)[number]) => t.best.hits * 1000 + Math.max(...[...t.best.boxes.values()].map((b) => b.x + b.w)) * 2;
     const won = tries.reduce((a, b) => (fair(b) < fair(a) ? b : a));
     for (const i of won.order) {
       const b = won.best.boxes.get(project.steps[i]!.id)!;
@@ -389,9 +314,7 @@ export function arrangeSteps(
   return {
     project: {
       ...project,
-      steps: project.steps.map((s, i) =>
-        pos.has(i) ? { ...s, layout: pos.get(i)! } : s,
-      ),
+      steps: project.steps.map((s, i) => (pos.has(i) ? { ...s, layout: pos.get(i)! } : s)),
     },
     lanes: allLanes,
     linesThroughBoxes: leftHits,
@@ -416,9 +339,7 @@ export function arrangeDiagram(
   edges: { from: string; to: string }[],
 ): { pos: Map<string, { x: number; y: number }>; linesThroughBoxes: number } {
   const ids = new Set(nodes.map((n) => n.id));
-  const es = edges.filter(
-    (e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to,
-  );
+  const es = edges.filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to);
   const size = new Map(nodes.map((n) => [n.id, n]));
   const linked = new Set(es.flatMap((e) => [e.from, e.to]));
   const connected = nodes.filter((n) => linked.has(n.id)).map((n) => n.id);
@@ -442,8 +363,7 @@ export function arrangeDiagram(
   const cols: string[][] = Array.from({ length: nCols }, () => [] as string[]);
   for (const id of connected) cols[col.get(id)!]!.push(id);
   // a loop can leave a column empty: close it up
-  for (let k = cols.length - 1; k >= 0; k--)
-    if (!cols[k]!.length) cols.splice(k, 1);
+  for (let k = cols.length - 1; k >= 0; k--) if (!cols[k]!.length) cols.splice(k, 1);
   const colW = cols.map((c) => Math.max(...c.map((id) => size.get(id)!.w)));
   const GX = 70;
   const GY = 40;
@@ -472,15 +392,8 @@ export function arrangeDiagram(
     for (const c of cols) {
       const bary = new Map(
         c.map((id) => {
-          const nb = es
-            .filter((e) => e.to === id || e.from === id)
-            .map((e) => boxes.get(e.to === id ? e.from : e.to)!);
-          return [
-            id,
-            nb.length
-              ? nb.reduce((s, b) => s + centre(b), 0) / nb.length
-              : centre(boxes.get(id)!),
-          ];
+          const nb = es.filter((e) => e.to === id || e.from === id).map((e) => boxes.get(e.to === id ? e.from : e.to)!);
+          return [id, nb.length ? nb.reduce((s, b) => s + centre(b), 0) / nb.length : centre(boxes.get(id)!)];
         }),
       );
       c.sort((a, b) => bary.get(a)! - bary.get(b)!);
@@ -522,16 +435,10 @@ export function arrangeDiagram(
     if (!better) break;
   }
   const pos = new Map<string, { x: number; y: number }>();
-  for (const [id, b] of best.boxes)
-    pos.set(id, { x: Math.round(b.x), y: Math.round(b.y) });
+  for (const [id, b] of best.boxes) pos.set(id, { x: Math.round(b.x), y: Math.round(b.y) });
   // boxes with no lines: a grid under the rest
-  let top =
-    Math.max(0, ...[...best.boxes.values()].map((b) => b.y + b.h)) +
-    (connected.length ? 80 : 40);
-  const perRow = Math.max(
-    2,
-    Math.min(6, Math.ceil(Math.sqrt(loose.length * 1.5))),
-  );
+  let top = Math.max(0, ...[...best.boxes.values()].map((b) => b.y + b.h)) + (connected.length ? 80 : 40);
+  const perRow = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(loose.length * 1.5))));
   for (let r = 0; r * perRow < loose.length; r++) {
     const row = loose.slice(r * perRow, (r + 1) * perRow);
     let x = 40;
