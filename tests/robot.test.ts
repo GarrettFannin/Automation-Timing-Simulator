@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { buildModel } from "../src/engine/model.js";
+import { simulate } from "../src/engine/simulate.js";
+import { validateProject } from "../src/validateProject.js";
+import { APP, CYL, config, library, projectFromYaml } from "./helpers.js";
+
+const header = `
+format: ats-project
+formatVersion: 1
+savedWith: "${APP}"
+name: robot
+plc: { scanTime: 10, inputDelay: 0, outputDelay: 0 }
+simulation: { cycles: 1 }
+blocks:
+  - { id: R, type: robot@1, params: { task_time: 1000 } }
+  - { id: C, type: pneumatic_cylinder@1, params: ${CYL} }
+`;
+const check = (yaml: string) => validateProject(projectFromYaml(yaml), library, config, APP).filter((i) => i.severity === "error");
+function run(yaml: string, mode: "min" | "typ" | "max" = "typ") {
+  expect(check(yaml)).toEqual([]);
+  return simulate(buildModel(projectFromYaml(yaml), library, mode), { cycles: 1 });
+}
+const step = (r: ReturnType<typeof run>, id: string) => r.steps.find((s) => s.step === id)!;
+
+describe("Robot block and per-step action time", () => {
+  it("uses the device's task time when the step gives none", () => {
+    const r = run(`${header}steps:\n  - { id: a, actions: [R.move] }\n`);
+    expect(step(r, "a").doneAt! - step(r, "a").startedAt!).toBe(1000);
+  });
+
+  it("each step can give the action its own time and words", () => {
+    const r = run(`${header}steps:
+  - { id: a, actions: [{ do: R.move, time: 2500, label: to fixture }] }
+  - { id: b, startWhen: { step: a, is: done }, actions: [{ do: R.work, time: { min: 300, typ: 400, max: 900 }, label: weld }] }
+`);
+    expect(step(r, "a").doneAt! - step(r, "a").startedAt!).toBe(2500);
+    expect(step(r, "b").doneAt! - step(r, "b").startedAt!).toBe(400);
+    const acts = r.actions.filter((a) => a.block === "R");
+    expect(acts.map((a) => a.label)).toEqual(["to fixture", "weld"]);
+    const worst = run(`${header}steps:\n  - { id: b, actions: [{ do: R.work, time: { min: 300, typ: 400, max: 900 } }] }\n`, "max");
+    expect(step(worst, "b").doneAt! - step(worst, "b").startedAt!).toBe(900);
+  });
+
+  it("time is refused on actions that are not one timed phase", () => {
+    expect(check(`${header}steps:\n  - { id: a, actions: [{ do: C.extend, time: 50 }] }\n`).length).toBeGreaterThan(0);
+    expect(check(`${header}steps:\n  - { id: a, actions: [{ do: R.move, time: { min: 5, typ: 2, max: 9 } }] }\n`).length).toBeGreaterThan(0);
+  });
+
+  it("a step with no actions that waits for its start condition is not flagged", () => {
+    const p = projectFromYaml(`${header}steps:
+  - { id: a, actions: [R.move] }
+  - { id: b, startWhen: { afterStep: a, event: started, delay: 300 }, actions: [] }
+`);
+    expect(validateProject(p, library, config, APP).filter((i) => i.message.includes("completes as soon"))).toEqual([]);
+  });
+});
+
+describe("TMH mast cell sample (real cell, 2026-12 cycle study)", () => {
+  it("matches the study's own model: 118.2 s per kit in steady state", async () => {
+    const { sample } = await import("./helpers.js");
+    const p = sample("tmh-mast-cell");
+    expect(validateProject(p, library, config, APP).filter((i) => i.severity === "error")).toEqual([]);
+    const r = simulate(buildModel(p, library, "typ"));
+    expect(r.status).toBe("ok");
+    const { steadyState } = await import("../src/engine/results.js");
+    expect(steadyState(r)!.cycleMs / 1000).toBeCloseTo(118.2, 1);
+  });
+});

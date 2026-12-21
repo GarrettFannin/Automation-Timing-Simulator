@@ -55,6 +55,13 @@ the highest-numbered step a step waits for. Steps with the same number can run s
 3_1, 3_2... from left to right. The numbers change by themselves as you change the conditions; nothing in the file
 or in your names changes.
 
+## Arranging the step chart
+
+**▦ Arrange** (above the step chart of a subsystem, or of a machine without subsystems) moves the step boxes into
+one column per device, in the order of the device list, with rows following the starts-when flow: a step sits
+below the steps it waits for. Steps with no actions get the left column. Nothing else changes; Undo puts the
+boxes back. Useful for large machines (the mast cell example has 71 steps on 12 devices).
+
 ## Renumbering steps
 
 **⇅ Renumber steps** (above the step chart) numbers the steps in the order they sit on the chart. Choose **down each

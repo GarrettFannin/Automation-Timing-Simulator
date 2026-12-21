@@ -4,9 +4,10 @@ import { parse } from "yaml";
 import { ProjectFile } from "../../src/schema/project.js";
 import { validateProject } from "../../src/validateProject.js";
 import { checkLogic, type Finding } from "../../src/analysis/logic.js";
-import { analyze } from "../../src/analysis/sensitivity.js";
+import { analyzeAsync } from "../../src/analysis/sensitivity.js";
 import { simulateAllModes, steadyState, type SimulationReport } from "../../src/engine/results.js";
 import { renumberSteps } from "../../src/edit/renumber.js";
+import { arrangeSteps } from "../../src/edit/arrange.js";
 import { buildModel } from "../../src/engine/model.js";
 import { simulate } from "../../src/engine/simulate.js";
 import { cycleInfo } from "../../src/engine/cycle.js";
@@ -37,6 +38,8 @@ interface ModalSpec {
 }
 
 interface RunResult {
+  /** counts up with each run */
+  id: number;
   html: string;
   forProject: ProjectFile;
   report: SimulationReport;
@@ -55,6 +58,9 @@ export function App() {
   const clipOps = useClipOps();
   const [run, setRun] = useState<RunResult | undefined>();
   const [running, setRunning] = useState(false);
+  /** speed-up / spread analysis still working: percent done */
+  const [analysing, setAnalysing] = useState<number | undefined>();
+  const runCount = useRef(0);
   const [problemsOpen, setProblemsOpen] = useState(true);
   // one time cursor for the Live view and the report's timing charts
   const [liveTime, setLiveTime] = useState(0);
@@ -154,7 +160,9 @@ export function App() {
       return;
     }
     load(parsed.data, filePath, projectToYaml(parsed.data));
+    runCount.current++;
     setRun(undefined);
+    setAnalysing(undefined);
     setTab("steps");
   };
 
@@ -179,7 +187,9 @@ export function App() {
   const newMachine = async () => {
     if (!(await confirmDiscard())) return;
     load(newProject("New machine", env.config, env.appVersion), undefined, undefined);
+    runCount.current++;
     setRun(undefined);
+    setAnalysing(undefined);
   };
 
   async function save(saveAs: boolean): Promise<string | undefined> {
@@ -234,6 +244,24 @@ export function App() {
   };
 
   // ------------------------------------------------------------ subsystems and buffers
+  // ------------------------------------------------------------ arrange step boxes in device lanes
+  const arrange = async () => {
+    const only = project.subsystems.length && scope !== MACHINE ? [scope] : undefined;
+    const choice = await ask({
+      title: "Arrange the step chart",
+      body: "Move the step boxes into one column per device, in rows that follow the starts-when flow. Only the box positions change (Undo puts them back).",
+      buttons: [
+        { label: "Arrange", value: "ok", primary: true },
+        { label: "Cancel", value: "cancel" },
+      ],
+    });
+    if (choice.button !== "ok") return;
+    const r = arrangeSteps(project, only);
+    update(() => r.project);
+    setTimeout(() => window.dispatchEvent(new Event("ats:chart-top")), 50);
+    notify(`Steps arranged in ${r.lanes.length} columns: ${r.lanes.join(", ")}.`);
+  };
+
   // ------------------------------------------------------------ renumber steps
   /** Puts the steps shown (one subsystem, or all) in chart order: top to bottom, then left to right. */
   const renumber = async () => {
@@ -431,18 +459,34 @@ export function App() {
     setRunning(true);
     setTab("results");
     const snapshot = project;
-    window.setTimeout(() => {
+    const id = ++runCount.current;
+    window.setTimeout(async () => {
+      // 1. the runs and the checks: shown at once
+      let first: RunResult;
       try {
         const report = simulateAllModes(snapshot, env.library);
         const findings = checkLogic(snapshot, env.library);
-        const analysis = analyze(snapshot, env.library, { samples: 200 });
-        const html = renderHtml(snapshot, env.library, report, findings, analysis, env.appVersion);
-        setRun({ html, forProject: snapshot, report, findings });
+        const html = renderHtml(snapshot, env.library, report, findings, undefined, env.appVersion, "Working out what to speed up and the spread… (the rest of the report is ready)");
+        first = { id, html, forProject: snapshot, report, findings };
+        setRun(first);
         setLiveTime(0);
       } catch (e) {
         notify(`Simulation failed: ${(e as Error).message}`, "error");
+        return;
       } finally {
         setRunning(false);
+      }
+      // 2. the speed-up and spread analysis: many runs, done in the background so the app stays usable
+      setAnalysing(0);
+      try {
+        const analysis = await analyzeAsync(snapshot, env.library, { samples: 200 }, (done, total) => runCount.current === id && setAnalysing(Math.round((done / total) * 100)), () => runCount.current !== id);
+        if (runCount.current !== id) return;
+        const html = renderHtml(snapshot, env.library, first.report, first.findings, analysis, env.appVersion);
+        setRun({ ...first, html });
+      } catch (e) {
+        notify(`Analysis failed: ${(e as Error).message}`, "error");
+      } finally {
+        if (runCount.current === id) setAnalysing(undefined);
       }
     }, 30);
   };
@@ -640,6 +684,11 @@ export function App() {
                     </button>
                   ))}
                   <span className="grow" />
+                  {tab === "steps" && scope !== MACHINE && (
+                    <button onClick={arrange} data-testid="arrange" title="Put the step boxes in one column per device, rows following the flow">
+                      ▦ Arrange
+                    </button>
+                  )}
                   {tab === "steps" && (
                     <button onClick={renumber} data-testid="renumber" title={scope === MACHINE ? "Renumber the steps of every subsystem in chart order" : "Renumber this subsystem's steps in chart order"}>
                       ⇅ Renumber steps
@@ -662,6 +711,11 @@ export function App() {
                     Steps
                   </button>
                   <span className="grow" />
+                  {tab === "steps" && scope !== MACHINE && (
+                    <button onClick={arrange} data-testid="arrange" title="Put the step boxes in one column per device, rows following the flow">
+                      ▦ Arrange
+                    </button>
+                  )}
                   {tab === "steps" && scope !== MACHINE && (
                     <button onClick={renumber} data-testid="renumber" title="Renumber the steps in chart order">
                       ⇅ Renumber steps
@@ -716,19 +770,20 @@ export function App() {
             (run && !running ? (
               <>
                 {stale && <div className="banner warn">The machine has changed since this run. Press Run again to see it live.</div>}
-                <LiveView key={run.html.length + run.forProject.name} project={run.forProject} report={run.report} time={liveTime} setTime={setLiveTime} />
+                <LiveView key={run.id} project={run.forProject} report={run.report} time={liveTime} setTime={setLiveTime} />
               </>
             ) : (
               <div className="banner">{running ? "Simulating…" : "Press Run (F5), then watch the machine here: active steps, devices moving, buffers filling."}</div>
             ))}
           {tab === "results" && (
             <div className="results">
-              {running && <div className="banner">Simulating min, typical and max, then the speed-up and spread analysis…</div>}
+              {running && <div className="banner">Simulating min, typical and max…</div>}
               {!running && !run && <div className="banner">Press Run (F5) to simulate this machine.</div>}
               {run && (
                 <>
                   <div className="results-bar">
                     {stale && <span className="warn">The machine has changed since this run. Press Run again.</span>}
+                    {analysing !== undefined && <span className="muted" data-testid="analysing">Working out what to speed up… {analysing}%</span>}
                     <span className="grow" />
                     <button onClick={() => env.api.saveReport(run.html, fileStem(run.forProject.name))}>Save report as web page…</button>
                   </div>

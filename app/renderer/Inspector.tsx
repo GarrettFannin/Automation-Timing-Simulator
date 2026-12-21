@@ -3,6 +3,7 @@ import { type ActionCall, type Handoff, type ProjectFile, handoff } from "../../
 import type { RangeInput } from "../../src/schema/time.js";
 import { PARAM_UNITS } from "../../src/schema/block.js";
 import { resolveParams } from "../../src/params.js";
+import { compareVersions, parseVersion } from "../../src/version.js";
 import { callTarget } from "../../src/validateProject.js";
 import { namesToTitles, renameEverywhere, uniqueId } from "../../src/edit/model.js";
 import { cycleInfo, deviceOwners } from "../../src/engine/cycle.js";
@@ -180,7 +181,14 @@ function StartPanel() {
 /** Older machines: steps and devices whose name / label is what the person reads. One click makes it the title. */
 function NamesToTitles() {
   const { project, update, notify } = useStore();
-  const named = project.steps.filter((s) => s.name && s.name !== s.id).length + project.blocks.filter((b) => b.label && b.label !== b.id).length;
+  // Only for files from before 00.18.00, when the name was the title. Newer files use it as the description.
+  let older = false;
+  try {
+    older = compareVersions(parseVersion(project.savedWith), parseVersion("00.18.00")) < 0;
+  } catch {
+    older = false;
+  }
+  const named = older ? project.steps.filter((s) => s.name && s.name !== s.id).length + project.blocks.filter((b) => b.label && b.label !== b.id).length : 0;
   if (!named) return null;
   return (
     <div className="hintbox">
@@ -603,8 +611,14 @@ function ActionEditor(props: { call: ActionCall; onChange: (a: ActionCall | unde
   const d = b && def(b.type);
   const act = d?.actions.find((a) => a.id === t.action);
   const startWhen = typeof props.call === "object" ? props.call.startWhen : undefined;
-  const build = (doText: string, to: string | number | undefined, sw: Condition | undefined): ActionCall =>
-    to === undefined && !sw ? doText : { do: doText, ...(to !== undefined ? { to } : {}), ...(sw ? { startWhen: sw } : {}) };
+  const time = typeof props.call === "object" ? props.call.time : undefined;
+  const label = typeof props.call === "object" ? props.call.label : undefined;
+  // actions that take one set time can be given their own time in this step
+  const timed = !!act && act.phases.filter((ph) => "duration" in ph).length === 1 && !act.phases.some((ph) => "move" in ph);
+  const build = (doText: string, to: string | number | undefined, sw: Condition | undefined, tm = time, lb = label): ActionCall =>
+    to === undefined && !sw && tm === undefined && !lb
+      ? doText
+      : { do: doText, ...(to !== undefined ? { to } : {}), ...(sw ? { startWhen: sw } : {}), ...(tm !== undefined ? { time: tm } : {}), ...(lb ? { label: lb } : {}) };
   const doText = `${t.block}.${t.action}`;
   const positions = b ? Object.keys(b.positions) : [];
   return (
@@ -630,6 +644,21 @@ function ActionEditor(props: { call: ActionCall; onChange: (a: ActionCall | unde
         </button>
       </div>
       {act?.description && <div className="muted small">{act.description}</div>}
+      {timed && (
+        <div className="action-line">
+          <span className="kw" title="How long this action takes in this step (min / typ / max). Empty: the device's own value.">time</span>
+          <RangeField value={time} onCommit={(v) => props.onChange(build(doText, t.to, startWhen, v))} unit="ms" testId="call-time" />
+          {time !== undefined && (
+            <button className="icon" title="Use the device's own time" onClick={() => props.onChange(build(doText, t.to, startWhen, undefined))}>
+              ×
+            </button>
+          )}
+        </div>
+      )}
+      <div className="action-line">
+        <span className="kw" title="What the action does here, shown on the step and in the timing chart">does</span>
+        <TextField value={label ?? ""} onCommit={(v) => props.onChange(build(doText, t.to, startWhen, time, v || undefined))} testId="call-label" />
+      </div>
       <details open={!!startWhen}>
         <summary className="small">Start this action only when… {startWhen ? "" : "(default: when the step starts)"}</summary>
         <ConditionEditor value={startWhen} onChange={(c) => props.onChange(build(doText, t.to, c))} emptyText="when the step starts" />

@@ -81,6 +81,13 @@ export const ActionCall = z.union([
     to: z.union([z.string(), z.number()]).optional(),
     /** Start this action only when this is true (after the step has started), e.g. at another action's clear_for_motion. */
     startWhen: Condition.optional(),
+    /**
+     * How long this action takes in this step (min / typ / max), for actions that take a set time (one timed phase):
+     * a robot task, a timed process. Replaces the device's own time value for this call only.
+     */
+    time: RangeInput.optional(),
+    /** What the action does here, in words ("pick outers at Pitch 2"), shown on the step and in the timing chart. */
+    label: z.string().optional(),
   }),
 ]);
 export type ActionCall = z.infer<typeof ActionCall>;

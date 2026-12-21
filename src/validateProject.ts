@@ -222,7 +222,7 @@ export function validateProject(
     const where = `steps[${si}] ${step.id}`;
     if (step.startWhen) checkCondition(step.startWhen, `${where} > startWhen`);
     if (step.completesWhen) checkCondition(step.completesWhen, `${where} > completesWhen`);
-    if (!step.actions.length && !step.completesWhen) {
+    if (!step.actions.length && !step.completesWhen && !step.startWhen) {
       add("warning", where, "has no actions and no completesWhen, so it completes as soon as it starts");
     }
     step.actions.forEach((call, ci) => {
@@ -236,6 +236,14 @@ export function validateProject(
       if (!a) return add("error", w, `${block} (${b.def.type}) has no action "${action}" (${b.def.actions.map((x) => x.id).join(", ")})`);
       if (a.needsTarget && to === undefined) add("error", w, `${block}.${action} needs a target: write it as { do: ${block}.${action}, to: <position> }`);
       if (!a.needsTarget && to !== undefined) add("error", w, `${block}.${action} does not take a target`);
+      if (typeof call !== "string" && call.time !== undefined) {
+        const timed = a.phases.filter((ph) => "duration" in ph).length;
+        if (timed !== 1 || a.phases.some((ph) => "move" in ph)) add("error", `${w} > time`, `${block}.${action} does not take a time of its own (only actions that take one set time do)`);
+        else {
+          const p = rangeProblem(toRange(call.time));
+          if (p) add("error", `${w} > time`, p);
+        }
+      }
       if (typeof to === "string") {
         const inst = project.blocks.find((x) => x.id === block)!;
         if (!(to in inst.positions)) add("error", w, `"${to}" is not a named position of ${block}`);

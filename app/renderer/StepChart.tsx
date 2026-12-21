@@ -77,6 +77,7 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
               ▸ {t.block}.{t.action}
               {t.to !== undefined ? ` → ${t.to}` : ""}
               {typeof a === "object" && a.startWhen ? " ⏱" : ""}
+              {typeof a === "object" && a.label ? <span className="muted"> — {a.label}</span> : ""}
             </div>
           );
         })}
@@ -137,6 +138,12 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
     if (stepsView.docId !== docId) stepsView.byScope.clear();
     return stepsView.byScope.get(scope);
   });
+  // after "Arrange": show the top of the chart, readable
+  useEffect(() => {
+    const top = () => void rf.setViewport({ x: 0, y: 0, zoom: 0.75 }, { duration: 200 });
+    window.addEventListener("ats:chart-top", top);
+    return () => window.removeEventListener("ats:chart-top", top);
+  }, [rf]);
   useEffect(() => {
     stepsView.docId = docId;
     stepsView.scope = scope;

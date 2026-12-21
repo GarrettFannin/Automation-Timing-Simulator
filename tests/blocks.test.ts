@@ -10,6 +10,7 @@ describe("installed block library", () => {
       "manual_operation@1",
       "manual_operation@2",
       "pneumatic_cylinder@1",
+      "robot@1",
       "servo_axis@1",
       "shuttle_transfer@1",
       "timed_process@1",

@@ -64,6 +64,8 @@ export interface ActionRecord {
   byRung?: boolean;
   /** A retentive action carried on from this much time kept from before (ms). */
   keptMs?: number;
+  /** What the action did in this step, in words (from the step). */
+  label?: string;
 }
 
 export interface RuleViolation {
@@ -158,6 +160,9 @@ interface Call {
   doneAt?: number;
   stopped?: "stop" | "reset";
   keptMs?: number;
+  /** Time given in the step for this call (ms), and what it does in words. */
+  time?: number;
+  label?: string;
 }
 
 interface StepRT {
@@ -323,12 +328,15 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
         waitedFor: [],
         calls: step.actions.map((call, ci) => {
           const { block, action, to } = callTarget(call);
+          const time = model.callTimes.get(`${step.id}#${ci}`);
           return {
             index: ci,
             block,
             action,
             to,
             cond: typeof call === "string" ? undefined : call.startWhen,
+            ...(time !== undefined ? { time } : {}),
+            ...(typeof call !== "string" && call.label ? { label: call.label } : {}),
             status: "idle" as const,
           };
         }),
@@ -519,6 +527,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       heldBy: call.heldBy,
       ...(call.stopped ? { stopped: call.stopped } : {}),
       ...(call.keptMs ? { keptMs: call.keptMs } : {}),
+      ...(call.label ? { label: call.label } : {}),
       ...(step.index < 0 ? { byRung: true } : {}),
     });
     if (b.run?.call === call) b.run = undefined;
@@ -585,7 +594,8 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     let move: { profile: MoveProfile; phaseStart: number } | undefined;
     for (const phase of action.phases) {
       let dur: number;
-      if ("duration" in phase) dur = typeof phase.duration === "number" ? phase.duration : b.m.num[phase.duration]!;
+      // a time given in the step replaces the device's own value for this call (actions with one timed phase)
+      if ("duration" in phase) dur = call.time ?? (typeof phase.duration === "number" ? phase.duration : b.m.num[phase.duration]!);
       else {
         const profile = planMove(b.pos, target!, b.m.num[phase.move.speed]!, phase.move.accel ? b.m.num[phase.move.accel]! : 0, t);
         move = { profile, phaseStart: t };
@@ -812,6 +822,8 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   const finishStep = (s: StepRT) => {
     s.status = "done";
     s.doneAt = now;
+    doneIn[s.part]!++;
+    while (lo < rt.length && doneIn[lo] === rt[lo]!.length) lo++;
     record(s.part, "step-done", s.step.id);
     if (s.step.putsInto) {
       const h = handoff(s.step.putsInto);
@@ -833,6 +845,12 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
    * Built-in rule: one part at a time per step (a step finishes a cycle before it starts the next one). Otherwise
    * steps start only by their own "starts when" (and Start, for entry steps); the list order does not matter.
    */
+  // Parts to look at in settle(): parts before lo are finished; a part after the last one with a started step
+  // cannot start anything, because each of its steps waits for the same step of the part before it.
+  const doneIn = rt.map((p) => p.filter((s) => s.status === "done").length);
+  let lo = 0;
+  while (lo < rt.length && doneIn[lo] === rt[lo]!.length) lo++;
+  let hi = -1;
   const orderOk = (s: StepRT) => {
     return !(s.part > 0 && rt[s.part - 1]![s.index]!.status !== "done");
   };
@@ -846,8 +864,8 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
         aborted = { status: "limit", message: `logic did not settle at ${fmt(now)} ms (a step may be starting and finishing endlessly)` };
         return;
       }
-      for (const partSteps of rt) {
-        for (const s of partSteps) {
+      for (let pi = lo; pi < rt.length && pi <= hi + 1; pi++) {
+        for (const s of rt[pi]!) {
           if (s.status === "pending" && orderOk(s)) {
             const w = world(s.part, s.seq);
             if (s.readyAt === undefined && (!s.cond || evaluate(s.cond, w, "sequence"))) {
@@ -870,6 +888,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
               }
               claimBuffers(s);
               s.status = "armed";
+              if (s.part > hi) hi = s.part;
               changed = true;
               q.push(now + reactionMs, () => startStep(s));
             }

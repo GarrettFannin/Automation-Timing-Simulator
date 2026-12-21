@@ -199,11 +199,11 @@ function timingChart(report: SimulationReport, project: ProjectFile, c: Chart): 
       const by = a.byRung ? "IN when" : `step "${esc(stepName(run, a.step))}"`;
       const stoppedText = a.stopped ? ` (${a.stopped === "stop" ? "stopped" : "reset"} part-way)` : "";
       out.push(
-        `<rect x="${x1}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5)}" height="16" rx="2" fill="${partColor(a.part)}" opacity="0.85"><title>${esc(b)}.${esc(a.action)}, cycle ${a.part + 1}, ${by}: ${dur(a.doneAt - a.startedAt)}${stoppedText}</title></rect>`,
+        `<rect x="${x1}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5)}" height="16" rx="2" fill="${partColor(a.part)}" opacity="0.85"><title>${esc(b)}.${esc(a.action)}${a.label ? ` (${esc(a.label)})` : ""}, cycle ${a.part + 1}, ${by}: ${dur(a.doneAt - a.startedAt)}${stoppedText}</title></rect>`,
       );
       // a stopped action ends with a dark bar and a cross
       if (a.stopped) out.push(`<rect x="${x2 - 3}" y="${y + 1}" width="3" height="20" class="stopmark"><title>${esc(b)}.${esc(a.action)}${stoppedText}</title></rect><text x="${x2 + 3}" y="${y + 15}" class="stoptext">${a.stopped === "stop" ? "stop" : "reset"}</text>`);
-      if (x2 - x1 > 50) out.push(`<text x="${x1 + 4}" y="${y + 15}" class="bar">${esc(a.action)}</text>`);
+      if (x2 - x1 > 50) out.push(`<text x="${x1 + 4}" y="${y + 15}" class="bar">${esc(a.label ?? a.action)}</text>`);
     }
   }
   y += rowH;
@@ -370,6 +370,8 @@ export function renderHtml(
   findings: Finding[],
   analysis: Analysis | undefined,
   appVersion: string,
+  /** shown in place of the analysis while it is still being worked out */
+  analysisPending?: string,
 ): string {
   const r = report.results;
   const status = (m: Mode) => {
@@ -470,7 +472,9 @@ ${r.typ.steady!.buffers!.length ? `<h3>Buffers</h3><table><tr><th>Buffer</th><th
     : "<p class='muted'>No interlock held an action in steady state.</p>";
   const busy = st ? barChart(st.utilisation.map((u) => ({ label: u.block, value: u.busy, note: `${Math.round(u.busy * 100)}%` })), "#4E79A7") : "";
 
-  let analysisHtml = "<p class='muted'>Not available: the typical case did not reach steady state.</p>";
+  let analysisHtml = analysisPending
+    ? `<p class='muted'>${esc(analysisPending)}</p>`
+    : "<p class='muted'>Not available: the typical case did not reach steady state.</p>";
   if (analysis) {
     const gains = analysis.speedups.filter((s) => s.gainMs > 0.5).slice(0, 12);
     const sp = analysis.spread;

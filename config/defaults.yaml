@@ -51,3 +51,6 @@ blocks:
   timer:
     preset: 1000
     retentive: false
+
+  robot:
+    task_time: 1000

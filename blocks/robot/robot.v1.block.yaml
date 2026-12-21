@@ -1,0 +1,28 @@
+# Robot or any other machine that does one task at a time (robot, camera, conveyor, lifter, fixture sequence).
+# Each step gives the task its own time ("time:" on the action), e.g. measured mission times from a PLC log.
+schema: ats-block/2
+type: robot
+version: 1
+name: Robot / task resource
+category: Motion
+description: Does one task at a time; each step gives the task its time (min / typ / max). move = motion, work = tool active (weld arc, grip, scan, picture).
+
+states: [idle, moving, working]
+initialState: idle
+
+params:
+  - { id: task_time, kind: time, description: Time of a task when the step gives none }
+
+actions:
+  - id: move
+    description: A motion or mission (time given in the step)
+    during: moving
+    endState: idle
+    phases:
+      - { id: task, duration: task_time }
+  - id: work
+    description: Tool or process active, e.g. arc on, scan, picture (time given in the step)
+    during: working
+    endState: idle
+    phases:
+      - { id: task, duration: task_time }

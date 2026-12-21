@@ -376,7 +376,7 @@ function DeviceCard(props: { live: Live; d: LiveDevice; t: number }) {
       {d.kind === "timer" && <TimerBits live={live} d={d} t={t} />}
       {d.kind !== "timer" && act && (
         <div className="small">
-          {act.action}
+          {act.label ?? act.action}
           {act.stopped && t >= act.doneAt - 1 ? ` (${act.stopped})` : ""}
           <div className="prog">
             <div style={{ width: pct(prog), background: cycleColor(act.part) }} />

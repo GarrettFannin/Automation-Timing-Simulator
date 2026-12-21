@@ -37,6 +37,8 @@ export interface MachineModel {
   scanMs: number;
   inputDelayMs: number;
   outputDelayMs: number;
+  /** Times given in steps for single action calls ("time:"), by "stepId#callIndex", ms. */
+  callTimes: Map<string, number>;
 }
 
 /**
@@ -72,6 +74,12 @@ export function buildModel(project: ProjectFile, library: BlockLibrary, mode: Mo
       startPosition: typeof start === "string" ? inst.positions[start]! : (start ?? 0),
     });
   }
+  const callTimes = new Map<string, number>();
+  for (const st of project.steps) {
+    st.actions.forEach((c, ci) => {
+      if (typeof c !== "string" && c.time !== undefined) callTimes.set(`${st.id}#${ci}`, choose(c.time, "time", `${st.id}.${c.do}`));
+    });
+  }
   const plc = project.plc;
   const t = (v: RangeInput | undefined, ref: string) => (v === undefined ? 0 : choose(v, "time", ref));
   return {
@@ -81,5 +89,6 @@ export function buildModel(project: ProjectFile, library: BlockLibrary, mode: Mo
     scanMs: t(plc.scanTime, "plc.scanTime"),
     inputDelayMs: t(plc.inputDelay, "plc.inputDelay"),
     outputDelayMs: t(plc.outputDelay, "plc.outputDelay"),
+    callTimes,
   };
 }

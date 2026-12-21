@@ -86,6 +86,14 @@ blocks:
     resetWhen: { step: unload, is: started }     # optional
 ```
 
+### Robots and other task resources
+
+The **Robot / task resource** block (`robot@1`) is a device that does one task at a time: states `idle`, `moving`
+and `working`, actions `move` (a robot path) and `work` (tool on: arc, scan, picture, clamp). Each step gives the
+time of its own task (see Actions below), because a robot's paths all take different times. Use it for robots,
+weld power sources, cameras, fixtures or any station measured as "this takes 5.5 s". Interlocks can test it, e.g.
+no picture while either weld robot is `working`.
+
 ### Timers and rung-style drive
 
 The **Timer** block (`timer@1`) has states `idle`, `timing` and `done`, PLC bits `en`, `tt` and `dn`, and
@@ -251,6 +259,10 @@ also waits until the previous cycle is complete. On the step chart they hang off
 - `{ do: Carriage3.move, to: work }`: actions that need a target take a named position or a value in mm.
 - `{ do: Slide.extend, startWhen: { after: Clamp.extend.clear_for_motion } }`: an action inside a step
   can wait for its own condition (overlapping motions within a step).
+- `{ do: RB1.move, time: 5500, label: to fixture LH }`: an action that takes one set time (the robot's `move` and
+  `work`, a timed process) can be given **its own time in this step**, in ms or `{ min, typ, max }`. Left out, the
+  device's own value is used. `label` says what the action does here; it is shown on the step box, the timing
+  chart and the Live view. Times given this way are in the speed-up and uncertainty analysis, named by step.
 
 A block does one action at a time. If it is busy (for example with the part ahead), the action waits for it.
 If the block has an interlock on the action, the action is also held until the interlock is on.

@@ -2,6 +2,29 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.19.00
+
+First real-cell test: the TMH mast tilt-knuckle weld cell (2026-12 cycle study) is now an example machine,
+`samples/tmh-mast-cell.atsproj.yaml`. It reproduces the study's own model at 118.2 s per kit.
+
+- **Robot / task resource** block (`robot@1`, under Motion): one task at a time, actions `move` and `work`. For
+  robots, weld power sources, cameras, fixtures: anything measured as a time.
+- **Per-step action time and words**: in a step, an action with one set time (robot move / work, timed process)
+  can have its own min / typ / max time and a short "does" text (to fixture LH, weld, 3 tacks). The text shows on
+  the step box, the timing chart bars and the Live view. These times are in What to speed up and the
+  uncertainty analysis, named by step.
+- **Arrange** (step chart): puts the step boxes in one column per device (in device-list order), rows following
+  the starts-when flow. Only positions change; Undo puts them back.
+- **Results come at once**: the speed-up and spread analysis now runs after the results are shown, with a
+  progress figure, and the app stays usable meanwhile. A new Run or opening a file cancels it.
+- Faster simulation of long runs: finished cycles are no longer re-checked at every event (about 2x on the
+  mast cell). Results are the same.
+- The **Use the names as titles** box is only offered for files saved before 00.18.00. In newer files the name
+  is the description and is meant to stay.
+- A step with no actions that waits for its own start condition (a timed gate such as "8 s after RB1 starts") is
+  no longer warned about.
+- File format: `robot@1` and the action `time` / `label`. Files using them do not open in 00.18.
+
 ## 00.18.01
 
 - Fix (logic checks): to know where each device is when a step's turn comes, the checks applied the earlier steps

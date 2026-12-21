@@ -20,6 +20,8 @@ interface ValueInfo {
   range: Range;
   /** block type + param, to group equal values on several blocks */
   group?: string;
+  /** shown instead of ref */
+  label?: string;
 }
 
 export interface SensitivityItem {
@@ -62,6 +64,8 @@ export interface Analysis {
 
 const UNIT: Record<ParamKind, string> = { time: "ms", fraction: "", distance: "mm", speed: "mm/s", accel: "mm/s²", bool: "" };
 
+const short = (t: string) => (t.length > 24 ? `${t.slice(0, 23).trimEnd()}…` : t);
+
 function collectValues(project: ProjectFile, library: BlockLibrary): ValueInfo[] {
   const out: ValueInfo[] = [];
   for (const b of project.blocks) {
@@ -73,6 +77,16 @@ function collectValues(project: ProjectFile, library: BlockLibrary): ValueInfo[]
       out.push({ ref: `${b.id}.${p.id}`, kind: p.kind, range: toRange(v), group: `${def.type}.${p.id}` });
     }
   }
+  // action times given in a step (robot moves, weld times, ...)
+  const seen = new Set<string>();
+  for (const st of project.steps)
+    for (const c of st.actions) {
+      if (typeof c === "string" || c.time === undefined) continue;
+      const ref = `${st.id}.${c.do}`;
+      if (seen.has(ref)) continue;
+      seen.add(ref);
+      out.push({ ref, kind: "time", range: toRange(c.time), label: `${st.id}: ${short(c.label ?? c.do)}` });
+    }
   for (const key of ["scanTime", "inputDelay", "outputDelay"] as const) {
     const v = project.plc[key];
     if (v !== undefined) out.push({ ref: `plc.${key}`, kind: "time", range: toRange(v) });
@@ -128,9 +142,54 @@ export interface AnalyzeOptions {
 }
 
 export function analyze(project: ProjectFile, library: BlockLibrary, options: AnalyzeOptions = {}): Analysis | undefined {
+  const it = analysisRuns(project, library, options);
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * Same as analyze, but gives the screen a moment between runs so the app stays responsive, and reports progress
+ * (runs done, runs in all). Large machines take many seconds.
+ */
+export async function analyzeAsync(
+  project: ProjectFile,
+  library: BlockLibrary,
+  options: AnalyzeOptions = {},
+  onProgress?: (done: number, total: number) => void,
+  cancelled?: () => boolean,
+): Promise<Analysis | undefined> {
+  const it = analysisRuns(project, library, options);
+  let last = Date.now();
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+    if (cancelled?.()) return undefined;
+    if (Date.now() - last > 40) {
+      onProgress?.(r.value.done, r.value.total);
+      await new Promise((res) => setTimeout(res, 0));
+      last = Date.now();
+    }
+  }
+}
+
+interface Progress {
+  done: number;
+  total: number;
+}
+
+function* analysisRuns(project: ProjectFile, library: BlockLibrary, options: AnalyzeOptions): Generator<Progress, Analysis | undefined> {
   const parts = options.cycles;
   const typPick: Picker = (v, kind) => pick(v, kind, "typ");
-  const base = cycle(project, library, typPick, parts);
+  const progress: Progress = { done: 0, total: 1 };
+  const step = function* (picker: Picker) {
+    const r = cycle(project, library, picker, parts);
+    progress.done++;
+    yield progress;
+    return r;
+  };
+  const base = yield* step(typPick);
   if (base.ms === undefined) return undefined;
   const baseMs = base.ms;
   const values = collectValues(project, library);
@@ -145,7 +204,7 @@ export function analyze(project: ProjectFile, library: BlockLibrary, options: An
     return typ;
   };
   const speedable = values.filter((v) => (v.kind === "time" || v.kind === "speed" || (v.kind === "accel" && v.range.typ > 0)) && v.range.typ > 0);
-  const candidates: { label: string; refs: Set<string> }[] = speedable.map((v) => ({ label: v.ref, refs: new Set([v.ref]) }));
+  const candidates: { label: string; refs: Set<string> }[] = speedable.map((v) => ({ label: v.label ?? v.ref, refs: new Set([v.ref]) }));
   const groups = new Map<string, ValueInfo[]>();
   for (const v of speedable) if (v.group) groups.set(v.group, [...(groups.get(v.group) ?? []), v]);
   for (const [group, members] of groups) {
@@ -153,12 +212,19 @@ export function analyze(project: ProjectFile, library: BlockLibrary, options: An
     const blocks = members.map((m) => m.ref.split(".")[0]).join(" + ");
     candidates.push({ label: `${group.split(".")[1]} on ${blocks}`, refs: new Set(members.map((m) => m.ref)) });
   }
-  const measured = candidates.map((c) => {
-    const r = cycle(project, library, faster(c.refs), parts);
-    if (r.ms === undefined) return { refs: c.refs, item: { label: c.label, gainMs: 0, gainPct: 0, failed: r.failed } };
+  const uncertain = values.filter((v) => v.range.max > v.range.min);
+  const samples = options.samples ?? 200;
+  progress.total = 1 + candidates.length + uncertain.length * 2 + (uncertain.length ? samples : 0);
+  const measured: { refs: Set<string>; item: SpeedupItem }[] = [];
+  for (const c of candidates) {
+    const r = yield* step(faster(c.refs));
+    if (r.ms === undefined) {
+      measured.push({ refs: c.refs, item: { label: c.label, gainMs: 0, gainPct: 0, failed: r.failed } });
+      continue;
+    }
     const gainMs = baseMs - r.ms;
-    return { refs: c.refs, item: { label: c.label, gainMs, gainPct: (gainMs / baseMs) * 100 } as SpeedupItem };
-  });
+    measured.push({ refs: c.refs, item: { label: c.label, gainMs, gainPct: (gainMs / baseMs) * 100 } });
+  }
   // A group (e.g. both swing arms) is only worth listing if speeding all of them gains more than the best one alone.
   const single = new Map(measured.filter((m) => m.refs.size === 1).map((m) => [[...m.refs][0]!, m.item.gainMs]));
   const speedups: SpeedupItem[] = measured
@@ -167,28 +233,26 @@ export function analyze(project: ProjectFile, library: BlockLibrary, options: An
     .sort((a, b) => b.gainMs - a.gainMs);
 
   // ---- 2. sensitivity: each uncertain value from its best to its worst, the rest typical
-  const uncertain = values.filter((v) => v.range.max > v.range.min);
   const only = (ref: string, mode: "min" | "max"): Picker => (v, kind, r) => pick(v, kind, r === ref ? mode : "typ");
-  const sensitivity: SensitivityItem[] = uncertain
-    .map((v) => {
-      const best = cycle(project, library, only(v.ref, "min"), parts);
-      const worst = cycle(project, library, only(v.ref, "max"), parts);
-      const failed = best.failed ?? worst.failed;
-      return {
-        label: v.ref,
-        range: v.range,
-        unit: UNIT[v.kind],
-        cycleAtBestMs: best.ms,
-        cycleAtWorstMs: worst.ms,
-        swingMs: best.ms !== undefined && worst.ms !== undefined ? worst.ms - best.ms : NaN,
-        failed,
-      };
-    })
-    .sort((a, b) => (Number.isNaN(b.swingMs) ? Infinity : Math.abs(b.swingMs)) - (Number.isNaN(a.swingMs) ? Infinity : Math.abs(a.swingMs)));
+  const swings: SensitivityItem[] = [];
+  for (const v of uncertain) {
+    const best = yield* step(only(v.ref, "min"));
+    const worst = yield* step(only(v.ref, "max"));
+    const failed = best.failed ?? worst.failed;
+    swings.push({
+      label: v.label ?? v.ref,
+      range: v.range,
+      unit: UNIT[v.kind],
+      cycleAtBestMs: best.ms,
+      cycleAtWorstMs: worst.ms,
+      swingMs: best.ms !== undefined && worst.ms !== undefined ? worst.ms - best.ms : NaN,
+      failed,
+    });
+  }
+  const sensitivity = swings.sort((a, b) => (Number.isNaN(b.swingMs) ? Infinity : Math.abs(b.swingMs)) - (Number.isNaN(a.swingMs) ? Infinity : Math.abs(a.swingMs)));
 
   // ---- 3. spread: random draws of every uncertain value
   let spread: Spread | undefined;
-  const samples = options.samples ?? 200;
   if (samples > 0 && uncertain.length) {
     const random = rng(options.seed ?? 1);
     const results: number[] = [];
@@ -196,7 +260,7 @@ export function analyze(project: ProjectFile, library: BlockLibrary, options: An
     for (let i = 0; i < samples; i++) {
       const draws = new Map<string, number>();
       for (const v of uncertain) draws.set(v.ref, triangular(v.range, random()));
-      const r = cycle(project, library, (v: RangeInput, kind, ref) => draws.get(ref) ?? pick(v, kind, "typ"), parts);
+      const r = yield* step((v: RangeInput, kind, ref) => draws.get(ref) ?? pick(v, kind, "typ"));
       if (r.ms === undefined) failed++;
       else results.push(r.ms);
     }
