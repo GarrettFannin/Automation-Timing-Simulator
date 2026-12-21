@@ -35,9 +35,19 @@ kit run while the kit before is welded, so cycles overlap. Waits on the kit befo
 | Start of every activity in a steady kit | | same to 0.05 s, except two zero-time "RB1 clear" markers (about 1.2 s later, no effect on anything after them) |
 | Bottleneck | weld cell (pin cell 108 s) | weld cell; What to speed up puts the LH arc first (-3.8 s for 10 %) |
 
-The study's README quotes 107.8 s for the current program (kit 3: 122.3 s). Its own page, run with every option
-off, gives 118.2 s (and 122.3 s for one early kit), and that is what this file reproduces. Worth asking which
-settings the 107.8 s used: the constants may have been retimed after the README table was written.
+A second file, `samples/tmh-mast-cell-program-changes.atsproj.yaml`, has the study's **Program changes** (RB1
+poised above Pitch 2, one camera job per pallet, RH pick when the LH TK is out of the pick area, pre-pick
+pictures during the tool change):
+
+| Steady kit time, U2270 6-rail, cell alone | Study page (12-20) | Simulator | Study README table |
+|---|---|---|---|
+| Current program | 118.2 s (first kit 122.3) | 118.21 s | 107.8 (kit 3: 122.3) |
+| Program changes | 105.4 s, alternating 104.9 / 105.9 (first kit 109.0) | 105.41 s, alternating 104.9 / 105.9 | 101.8 (kit 3: 109.0) |
+
+Both files match the study's page activity by activity. The README's steady values are lower than its own page
+gives today (its first-kit values match); the constants may have been retimed after the table was written.
+With the pin cell at 108 s, the program-changes cell (105.4 s) would in the long run wait for kits; the 3 kits in
+the buffer at the start last the whole 30-kit run, so the file shows the cell alone, as the study does.
 
 ## What the simulator was missing, and what was added (00.19.00)
 

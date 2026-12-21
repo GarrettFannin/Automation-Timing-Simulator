@@ -22,6 +22,8 @@ happen to run fine with today's numbers, and they explain each one as a chain of
 | **Action may be commanded from the wrong state** (would fault) | warning | For the first part, C is extending; extend is allowed from: retracted, retracting |
 | **Block not used by any step** | warning | |
 | **Cycles overlap on a shared device**: the next cycle's first step can start while this cycle still has steps to run on the same device | warning | The next cycle's "Move to 3000" can start while this cycle's "Step 2", "Step 4" may still have to run. They and "Move to 3000" both use ServoAxis |
+| **A step that is both Part loaded and Part complete and does nothing** | warning | Step step_1 is both Part loaded and Part complete, and does nothing |
+| **The cycle can be complete before its part**: with "next cycle starts when this cycle is complete", the cycle-complete step does not wait for the Part complete step | warning | The cycle can be complete before its part: RH_TK_home_kn does not wait for RB1_outfeed |
 
 **Subsystems**: each subsystem is checked as a sequence of its own (titled with its name). Devices of other
 subsystems and their steps change by themselves, so conditions about them are left to the simulation. The machine

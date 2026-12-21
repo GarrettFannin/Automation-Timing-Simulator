@@ -20,7 +20,15 @@ import { cycleInfo, effectiveStart } from "../engine/cycle.js";
  */
 
 export type FindingKind =
-  "deadlock" | "never-starts" | "held-forever" | "never-true" | "unprotected-rule" | "may-fault" | "unused" | "cycles-overlap";
+  | "deadlock"
+  | "never-starts"
+  | "held-forever"
+  | "never-true"
+  | "unprotected-rule"
+  | "may-fault"
+  | "unused"
+  | "cycles-overlap"
+  | "part-markers";
 
 export interface Finding {
   severity: "error" | "warning";
@@ -266,6 +274,40 @@ function checkPart(project: ProjectFile, library: BlockLibrary, mode: "all" | "s
   const mustPath = (a: number, b: number) => mustPathNodes(a, b)?.reasons;
 
   if (mode !== "machine") {
+    // ---- 0a. part markers that make "time to produce" meaningless
+    for (const s of project.steps) {
+      if (s.partLoaded && s.partComplete && !s.actions.length && !s.completesWhen) {
+        findings.push({
+          severity: "warning",
+          kind: "part-markers",
+          title: `Step ${s.id} is both Part loaded and Part complete, and does nothing`,
+          lines: [
+            "A part enters and leaves the machine at the same moment, so the time to produce each part is 0 s and parts out are counted at the wrong time.",
+            "Tick Part loaded on the step where the part comes in and Part complete on the step where it leaves; delete this step if it is the empty first step of a new machine.",
+          ],
+        });
+      }
+    }
+    // ---- 0b. the cycle complete before its part is (the next cycle may start with the part still in the machine)
+    const seq = info.sequences[0];
+    if (seq && seq.nextCycleStarts === "afterCycle") {
+      const cc = stepIndex.get(seq.cycleCompleteStep);
+      for (const s of project.steps) {
+        const pc = stepIndex.get(s.id)!;
+        if (!s.partComplete || cc === undefined || pc === cc || donePreds(cc).has(pc)) continue;
+        if (!s.actions.length && !s.completesWhen && s.partLoaded) continue; // reported above
+        findings.push({
+          severity: "warning",
+          kind: "part-markers",
+          title: `The cycle can be complete before its part: ${seq.cycleCompleteStep} does not wait for ${s.id}`,
+          lines: [
+            `The next cycle starts when ${seq.cycleCompleteStep} is done (Repeat is drawn from it). Nothing makes ${seq.cycleCompleteStep} wait for ${s.id} (Part complete), so a new cycle can start while this part is still in the machine.`,
+            `Set "Cycle complete after" to ${s.id} or a step after it (${project.subsystems.length ? "the subsystem's settings" : "Machine settings"}). If it is left empty, the last step in the list is used.`,
+          ],
+        });
+      }
+    }
+
     // ---- 0. the next cycle starting while this one still uses the same devices
     {
       // previous-cycle steps certainly finished when the next cycle's first step starts

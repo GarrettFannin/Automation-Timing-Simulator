@@ -66,9 +66,9 @@ blocks:
   - id: Camera
     type: robot@1
     params: { task_time: 1000 }
-    label: "knuckle camera (job changes, pre-pick and angle pictures)"
+    label: "knuckle camera: move = job change + confirm, work = picture (pre-pick, angle)"
     interlocks:
-      # no picture while an arc is on (tack or weld), as today without an arc shield
+      # no picture starts while a tack or weld arc is on (no arc shield today); job changes (move) are not held
       - action: work
         requires: { all: [ { not: { block: Weld_LH, is: working } }, { not: { block: Weld_RH, is: working } } ] }
     layout: { x: 200, y: 260 }
@@ -401,7 +401,7 @@ steps:
   - id: CAM_jobL
     subsystem: Cell
     startWhen: { all: [ { step: RH_angle, is: done, part: previous }, { step: IN_index, is: done } ] }
-    actions: [ { do: Camera.work, time: 9500, label: "job change + confirm, LH job (angle check part)" } ]
+    actions: [ { do: Camera.move, time: 9500, label: "job change + confirm, LH job (angle check part)" } ]
     layout: { x: 2040, y: 270 }
   - id: LH_picture
     subsystem: Cell
@@ -431,7 +431,7 @@ steps:
   - id: CAM_jobR
     subsystem: Cell
     startWhen: { step: LH_TK_home_kn, is: done }
-    actions: [ { do: Camera.work, time: 9500, label: "job change + confirm, RH job (RH grant at LH home)" } ]
+    actions: [ { do: Camera.move, time: 9500, label: "job change + confirm, RH job (RH grant at LH home)" } ]
     layout: { x: 2040, y: 990 }
   - id: RH_picture
     subsystem: Cell

@@ -2,6 +2,31 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.20.05
+
+- New example: **TMH mast cell with the study's Program changes** (`tmh-mast-cell-program-changes`): RB1 poised
+  above Pitch 2, one camera job per pallet, RH pick when the LH TK clears the pallet, pre-pick pictures during the
+  tool change. 105.41 s per kit, alternating 104.9 / 105.9 s, as the study's model (105.4 s).
+- No change to the app, file format or results.
+
+## 00.20.04
+
+- Mast cell example: the camera job changes are now Camera **move**, the pictures Camera **work**, so the "no
+  picture while a tack or arc is on" interlock holds only pictures, as in the study (it held job changes too).
+  The cycle is unchanged (118.2 s): in today's cell no job change falls during an arc.
+- No change to the app, file format or results.
+
+## 00.20.03
+
+- Logic check, two new warnings about the part markers:
+  - **A step that is both Part loaded and Part complete and does nothing** (typically the empty first step of a
+    new machine left ticked): every part would enter and leave at the same moment, so time to produce is 0 s.
+  - **The cycle can be complete before its part**: with "next cycle starts when this cycle is complete", the
+    cycle-complete step (where Repeat is drawn from; the last step in the list unless set) does not wait for
+    the Part complete step, so a new cycle could start while the part is still in the machine. The warning
+    names the step to choose in "Cycle complete after".
+- No change to files or results.
+
 ## 00.20.02
 
 - Report, **Time to make all parts**: the two bar sets are now two charts, each on its own scale. Before, the

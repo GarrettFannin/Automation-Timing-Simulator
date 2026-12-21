@@ -65,6 +65,13 @@ describe("TMH mast cell sample (real cell, 2026-12 cycle study)", () => {
     const { steadyState } = await import("../src/engine/results.js");
     expect(steadyState(r)!.cycleMs / 1000).toBeCloseTo(118.2, 1);
   });
+  it("with the study's Program changes: 105.4 s per kit, as the study's model", async () => {
+    const { sample } = await import("./helpers.js");
+    const { steadyState } = await import("../src/engine/results.js");
+    const p = sample("tmh-mast-cell-program-changes");
+    expect(validateProject(p, library, config, APP).filter((i) => i.severity === "error")).toEqual([]);
+    expect(steadyState(simulate(buildModel(p, library, "typ")))!.cycleMs / 1000).toBeCloseTo(105.4, 1);
+  });
 });
 
 describe("Robot handshake bits", () => {
@@ -79,5 +86,25 @@ describe("Robot handshake bits", () => {
     expect(bits("R.busy")).toEqual([[a.startedAt, true], [a.doneAt, false], [b.startedAt, true], [b.doneAt, false]]);
     expect(bits("R.start")).toEqual([[a.startedAt, true], [a.doneAt, false], [b.startedAt, true], [b.doneAt, false]]);
     expect(bits("R.complete")).toEqual([[a.startedAt, false], [a.doneAt, true], [b.startedAt, false], [b.doneAt, true]]);
+  });
+});
+
+describe("Part marker warnings", () => {
+  const steps = (extra: string) => `${header.replace("simulation: { cycles: 1 }", "simulation: { parts: 2, nextCycleStarts: afterCycle }")}steps:\n${extra}`;
+  it("warns when an empty step is both Part loaded and Part complete", async () => {
+    const { checkLogic } = await import("../src/analysis/logic.js");
+    const f = checkLogic(projectFromYaml(steps(`  - { id: step_1, partLoaded: true, partComplete: true, actions: [] }\n  - { id: a, actions: [R.move] }\n`)), library);
+    expect(f.map((x) => x.title)).toContain("Step step_1 is both Part loaded and Part complete, and does nothing");
+  });
+  it("warns when the cycle-complete step does not wait for Part complete", async () => {
+    const { checkLogic } = await import("../src/analysis/logic.js");
+    const yaml = steps(`  - { id: a, partLoaded: true, actions: [R.move] }
+  - { id: out, partComplete: true, startWhen: { step: a, is: done }, actions: [R.work] }
+  - { id: side, startWhen: { step: a, is: started }, actions: [C.extend] }
+`);
+    const f = checkLogic(projectFromYaml(yaml), library);
+    expect(f.map((x) => x.title)).toContain("The cycle can be complete before its part: side does not wait for out");
+    const ok = checkLogic(projectFromYaml(yaml.replace("nextCycleStarts: afterCycle }", "nextCycleStarts: afterCycle, cycleCompleteStep: out }")), library);
+    expect(ok.filter((x) => x.kind === "part-markers")).toEqual([]);
   });
 });
