@@ -85,6 +85,7 @@ describe("HTML report", () => {
     expect(h).toContain("Time to make 12 parts");
     expect(h).toContain("Time to make all parts");
     expect(h.match(/class="pbar"/g)).toHaveLength(12);
+    expect(h.match(/class="prodbar"/g)).toHaveLength(12); // own chart, own scale
   });
 
   it("shows broken rules and stuck steps", () => {

@@ -2,6 +2,14 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.20.02
+
+- Report, **Time to make all parts**: the two bar sets are now two charts, each on its own scale. Before, the
+  time to produce each part (loaded to complete, a few seconds) shared the scale of "part out at" (up to the whole
+  run, thousands of seconds), so its bars were too short to see. Very short bars are drawn at least 2 px high.
+  If no step is marked Part loaded, the report says so instead of leaving the chart empty.
+- No change to files or results.
+
 ## 00.20.01
 
 - **Step table**: a new tab next to Step chart, and **▤ Table** on the step chart to show it under the chart

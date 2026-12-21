@@ -316,42 +316,14 @@ function histogram(a: Analysis): string {
 }
 
 /**
- * Vertical bars per part (typical case): blue = when it came out, from a standing start;
- * orange = how long it took to produce, from loading to complete.
+ * Two bar charts per part (typical case), each on its own scale so neither hides the other:
+ * when each part came out (time since a standing start), and how long each part took from loading to complete.
  */
 function allPartsChart(report: SimulationReport): string {
   const r = report.results;
   const n = report.parts;
   const parts = r.typ.perPart;
   if (!parts.length) return "<p class='muted'>No part came out in the typical case.</p>";
-  const max = Math.max(...parts.map((p) => p.outMs), 1);
-  const yStep = niceStep(max, 5);
-  const top = Math.ceil(max / yStep) * yStep;
-  const left = 56;
-  const H = 220;
-  const W = Math.min(900, Math.max(260, n * 34));
-  const slot = W / n;
-  const bw = Math.max(1.5, Math.min(14, slot * 0.4));
-  const y = (t: number) => 10 + H - (t / top) * H;
-  const out: string[] = [];
-  for (let t = 0; t <= top + 1e-9; t += yStep) {
-    out.push(`<line x1="${left}" x2="${left + W}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${left - 6}" y="${y(t) + 4}" class="tick" text-anchor="end">${(t / 1000).toFixed(yStep < 1000 ? 1 : 0)} s</text>`);
-  }
-  const labelEvery = Math.ceil(n / Math.max(1, Math.floor(W / 28)));
-  for (let k = 0; k < n; k++) {
-    const cx = left + slot * (k + 0.5);
-    const p = parts.find((x) => x.n === k + 1);
-    if (p) {
-      out.push(`<rect x="${cx - bw}" y="${y(p.outMs)}" width="${bw}" height="${10 + H - y(p.outMs)}" class="pbar"><title>Part ${k + 1} out at ${sec(p.outMs)}</title></rect>`);
-      if (p.productionMs !== undefined) {
-        out.push(`<rect x="${cx}" y="${y(p.productionMs)}" width="${bw}" height="${10 + H - y(p.productionMs)}" class="prodbar"><title>Part ${k + 1} took ${sec(p.productionMs)} from loading to complete</title></rect>`);
-      }
-    } else {
-      out.push(`<text x="${cx}" y="${10 + H - 4}" class="tick bad" text-anchor="middle">✕</text>`);
-    }
-    if ((k + 1) % labelEvery === 0 || k === 0) out.push(`<text x="${cx}" y="${10 + H + 14}" class="tick">${k + 1}</text>`);
-  }
-  out.push(`<text x="${left + W / 2}" y="${10 + H + 30}" class="tick">part number</text>`);
   const total = r.typ.allPartsMs;
   const prod = parts.filter((p) => p.productionMs !== undefined).map((p) => p.productionMs!);
   const caption =
@@ -359,9 +331,56 @@ function allPartsChart(report: SimulationReport): string {
       ? `Typical: <b>${sec(total)}</b> to make ${n} parts from a standing start (best case ${sec(r.min.allPartsMs)}, worst case ${sec(r.max.allPartsMs)}).`
       : `<span class="bad">The typical case made ${parts.length} of ${n} parts before it stopped.</span>`;
   const prodText = prod.length ? ` Each part took ${sec(Math.min(...prod))} to ${sec(Math.max(...prod))} from loading to complete.` : "";
-  return `<p class="muted">${caption}${prodText}
-<span class="legend" style="background:#4E79A7"></span>part out at (time since start) <span class="legend" style="background:#8E6BB0"></span>time to produce the part (loaded to complete)</p>
-<svg width="${left + W + 20}" height="${H + 50}">${out.join("")}</svg>`;
+  const outChart = partBars(
+    n,
+    (k) => parts.find((x) => x.n === k + 1)?.outMs,
+    "pbar",
+    (k, v) => `Part ${k + 1} out at ${sec(v)}`,
+  );
+  const prodChart = prod.length
+    ? partBars(
+        n,
+        (k) => parts.find((x) => x.n === k + 1)?.productionMs,
+        "prodbar",
+        (k, v) => `Part ${k + 1} took ${sec(v)} from loading to complete`,
+      )
+    : "";
+  const noProd = !prod.length
+    ? `<p class="muted small">Time from loading to complete is not shown: mark the step where a part enters with <b>Part loaded</b> (it needs to come before the part's <b>Part complete</b> step).</p>`
+    : "";
+  return `<p class="muted">${caption}${prodText}</p>
+<div class="partcharts"><div><h4>Part out at (time since start)</h4>${outChart}</div>${prodChart ? `<div><h4>Time to produce each part (loaded to complete)</h4>${prodChart}</div>` : ""}</div>${noProd}`;
+}
+
+/** Vertical bars, one per part, on a scale of their own; ✕ where a part never came out. */
+function partBars(n: number, value: (k: number) => number | undefined, cls: "pbar" | "prodbar", title: (k: number, v: number) => string): string {
+  const vals = Array.from({ length: n }, (_, k) => value(k));
+  const max = Math.max(...vals.map((v) => v ?? 0), 1);
+  const yStep = niceStep(max, 5);
+  const top = Math.ceil(max / yStep) * yStep;
+  const left = 56;
+  const H = 180;
+  const W = Math.min(560, Math.max(220, n * 26));
+  const slot = W / n;
+  const bw = Math.max(1.5, Math.min(18, slot * 0.6));
+  const y = (t: number) => 10 + H - (t / top) * H;
+  const out: string[] = [];
+  for (let t = 0; t <= top + 1e-9; t += yStep) {
+    out.push(`<line x1="${left}" x2="${left + W}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${left - 6}" y="${y(t) + 4}" class="tick" text-anchor="end">${(t / 1000).toFixed(yStep < 1000 ? 1 : 0)} s</text>`);
+  }
+  const labelEvery = Math.ceil(n / Math.max(1, Math.floor(W / 24)));
+  for (let k = 0; k < n; k++) {
+    const cx = left + slot * (k + 0.5);
+    const v = vals[k];
+    if (v !== undefined) {
+      // at least 2 px, so a part that took very little time still shows
+      const h = Math.max(2, 10 + H - y(v));
+      out.push(`<rect x="${cx - bw / 2}" y="${10 + H - h}" width="${bw}" height="${h}" class="${cls}"><title>${title(k, v)}</title></rect>`);
+    } else out.push(`<text x="${cx}" y="${10 + H - 4}" class="tick bad" text-anchor="middle">✕</text>`);
+    if ((k + 1) % labelEvery === 0 || k === 0) out.push(`<text x="${cx}" y="${10 + H + 14}" class="tick">${k + 1}</text>`);
+  }
+  out.push(`<text x="${left + W / 2}" y="${10 + H + 30}" class="tick">part number</text>`);
+  return `<svg width="${left + W + 20}" height="${H + 50}">${out.join("")}</svg>`;
 }
 
 export function renderHtml(
@@ -499,7 +518,7 @@ table{border-collapse:collapse;font-size:14px}td,th{border:1px solid #ddd;paddin
 svg text{font-size:12px;fill:#333}.label{font-size:12px}.small{font-size:11px}.tick{font-size:10px;fill:#777;text-anchor:middle}.section{font-weight:600;font-size:12px}.bar{fill:#fff;font-size:11px}
 .grid{stroke:#eee}.wave{fill:none;stroke:#1565c0;stroke-width:1.5}.high{fill:#1565c0;fill-opacity:0.15;stroke:none}.base{stroke:#333;stroke-dasharray:3 3}.cursor{stroke:#c62828;stroke-width:1.5}
 .partmark{fill:#2e7d32}.partcount{font-size:10px;fill:#2e7d32;font-weight:600}.partlabel{fill:#2e7d32;font-weight:600}.partbar{stroke:#2e7d32;stroke-width:2}.partkey{color:#2e7d32;font-weight:600}
-.pbar{fill:#4E79A7}.prodbar{fill:#8E6BB0}.loadmark{fill:#1565c0}.loadkey{color:#1565c0;font-weight:600}.legend{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 12px;vertical-align:middle}
+.pbar{fill:#4E79A7}.prodbar{fill:#8E6BB0}.partcharts{display:flex;flex-wrap:wrap;gap:12px 32px}.partcharts h4{margin:6px 0 2px;font-size:13px}.loadmark{fill:#1565c0}.loadkey{color:#1565c0;font-weight:600}.legend{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 12px;vertical-align:middle}
 .chartwrap{display:flex;align-items:flex-start}.chartwrap svg.labels{flex:none;background:#fff}.scroller{overflow-x:auto;flex:1;min-width:0;border-left:1px solid #ddd}.steadymark{fill:none;stroke:#888;stroke-width:1}.wait{fill:#bbb}.wait.stuck{fill:#ef9a9a}.stucktext{fill:#c62828;font-size:11px}.held{fill:#ef6c00}.starved{fill:#c5b3e6}.blocked{fill:#f4a6a6}.level{fill:none;stroke:#4E79A7;stroke-width:1.5}.swatch.starved{background:#c5b3e6}.swatch.blocked{background:#f4a6a6}.stopmark{fill:#333}.stoptext{fill:#333;font-size:10px}.swatch{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}.swatch.wait{background:#bbb}.swatch.held{background:#ef6c00}
 .player{display:flex;gap:12px;align-items:center;margin:8px 0;font-size:14px}.player input[type=range]{width:600px}#readout{font-variant-numeric:tabular-nums;min-width:70px}
 </style></head><body>
