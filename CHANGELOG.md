@@ -2,6 +2,13 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.21.04
+
+- Step chart: the blue lines from **Start** (to the first step, the other entry steps, and "previous cycle
+  complete") are drawn square in the gaps, like the other lines. The line into Repeat and the loop back to Start
+  keep their shape.
+- No change to files or results.
+
 ## 00.21.03
 
 - **Step chart lines are drawn square, in the gaps between boxes**: out of the bottom of a box, along the gap

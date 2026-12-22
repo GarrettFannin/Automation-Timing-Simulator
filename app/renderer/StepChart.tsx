@@ -402,7 +402,8 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
     }
     const lines: RouteLine[] = [];
     for (const e of baseEdges) {
-      if (e.source.startsWith("__") || e.target.startsWith("__")) continue;
+      // lines from Start are routed too; the lines to Repeat and the loop back keep their own shape
+      if ((e.source.startsWith("__") && e.source !== "__start") || e.target.startsWith("__")) continue;
       lines.push({ key: `${e.source}>${e.target}`, from: e.source, to: e.target, kind: e.sourceHandle === "prev-out" ? "side" : "down" });
     }
     const routes = routeAll(lines, boxes);

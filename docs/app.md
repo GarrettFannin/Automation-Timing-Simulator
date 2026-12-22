@@ -111,7 +111,8 @@ importing back without changes changes nothing.
 its row, down the gap beside a column, along the gap above the target's row, into the top of the target. They go
 round boxes they do not join. Several lines leaving (or entering) one box use different points along its edge,
 and lines sharing a gap are spread across it, so they do not lie on top of each other. Previous-cycle lines go
-round the right-hand side. The lines follow the boxes when you drag them.
+round the right-hand side. The blue lines from Start are routed the same way. The lines follow the boxes when you drag
+them.
 
 **▦ Arrange** on the step chart (a subsystem, or a machine without subsystems) moves the step boxes into columns by
 device, with rows following the starts-when flow: a step sits below the steps it waits for. The rules, in order:
