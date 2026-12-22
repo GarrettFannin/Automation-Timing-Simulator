@@ -2,6 +2,26 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.22.00
+
+A big machine can be split into stations that each stay small. Files from this version with these settings need
+00.22 or later.
+
+- **"The same part" between subsystems** (Machine settings → *Steps of other subsystems mean*; in the file
+  `simulation.crossSubsystem: samePart`): a condition on another subsystem's step means that step for the same
+  part, followed through the buffers, so subsystems may work ahead or behind each other. The default, *its newest
+  cycle*, is unchanged, so existing files give the same results. The step table's "Waited for" follows it.
+- **Shared devices** (device panel → *Shared by several subsystems*; `shared: true`): steps of several subsystems
+  may command the device (a robot that picks for one subsystem and places for another). It does one task at a
+  time and is drawn in every subsystem that commands it. "after" moments of a shared device are kept per part.
+- **Mirror a subsystem** (subsystem panel → Mirror…): copies its steps, its own devices and its buffers with one
+  text replaced everywhere (LH → RH).
+- Logic checks: a loop of buffers between two subsystems is no longer called a deadlock when one of them can hand
+  its part on before it takes one (a rail handler that drops a new rail, then picks up the welded one).
+- New samples `tmh-mast-cell-subsystems` and `tmh-mast-cell-subsystems-program-changes`: the mast cell as pin
+  cell, infeed, RB1 rail handler, knuckle supply, LH and RH weld stations. 118.2 s and 105.4 s per kit, the same
+  as the one-sequence samples.
+
 ## 00.21.04
 
 - Step chart: the blue lines from **Start** (to the first step, the other entry steps, and "previous cycle

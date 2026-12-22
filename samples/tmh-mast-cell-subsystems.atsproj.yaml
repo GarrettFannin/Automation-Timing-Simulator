@@ -1,0 +1,481 @@
+format: ats-project
+formatVersion: 1
+savedWith: "00.22.00"
+name: TMH mast tilt-knuckle weld cell, current, U2270 6-rail, by subsystem
+description: >-
+  The TMH mast cell (cycle time study 2026-12-20) split into subsystems: infeed, RB1, LH and RH weld stations
+  and knuckle supply, plus the pin cell. Rails move through one-place buffers; gates between subsystems follow
+  the same kit (crossSubsystem: samePart). The knuckle robots are shared: they pick knuckles for the supply and
+  place and inspect for their station. Same activities and times as the single-subsystem example.
+plc: { scanTime: 1, inputDelay: 0, outputDelay: 0 }
+simulation: { parts: 30, nextCycleStarts: free, crossSubsystem: samePart }
+subsystems:
+  - { id: PinCell, name: "Melton pin cell (supply)", nextCycleStarts: afterCycle }
+  - { id: Infeed, name: "Infeed: pin cell to Pitch 2", nextCycleStarts: free }
+  - { id: RB1, name: "RB1 rail handler", nextCycleStarts: free, cycleCompleteStep: RB1_home }
+  - { id: Knuckles, name: "Knuckle supply: pallet, camera, picks", nextCycleStarts: free }
+  - { id: StationLH, name: "LH weld station", nextCycleStarts: afterCycle, cycleCompleteStep: LH_release }
+  - { id: StationRH, name: "RH weld station", nextCycleStarts: afterCycle, cycleCompleteStep: RH_release }
+buffers:
+  - { id: PinCellKits, name: Kits from the pin cell, capacity: 10, initial: 3 }
+  - { id: P2_outers, name: Outers crowded at Pitch 2, capacity: 1 }
+  - { id: LH_rail, name: Rail in the LH fixture, capacity: 1 }
+  - { id: RH_rail, name: Rail in the RH fixture, capacity: 1 }
+  - { id: LH_welded, name: Welded rail ready in the LH fixture, capacity: 1 }
+  - { id: RH_welded, name: Welded rail ready in the RH fixture, capacity: 1 }
+blocks:
+  - id: PinCell
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "Melton pin cell: one kit every 108 s"
+    layout: { x: -400, y: 0 }
+    subsystem: PinCell
+  - id: Infeed
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "ST1 rail infeed: pin cell to Pitch 1, Pitch 1 to Pitch 2"
+    layout: { x: -100, y: 0 }
+    subsystem: Infeed
+  - id: Crowder
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "Pitch 2 crowder"
+    layout: { x: 200, y: 0 }
+    subsystem: Infeed
+  - id: RB1
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "GP600 rail handler, magnet hands A / B"
+    layout: { x: 500, y: 0 }
+    subsystem: RB1
+  - id: Pallet
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "ST2 knuckle pallet loop lifter"
+    layout: { x: 800, y: 0 }
+    subsystem: Knuckles
+  - id: Camera
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "knuckle camera: move = job change + confirm, work = picture (pre-pick, angle)"
+    interlocks:
+      # no picture starts while a tack or weld arc is on (no arc shield today); job changes (move) are not held
+      - action: work
+        requires: { all: [ { not: { block: Weld_LH, is: working } }, { not: { block: Weld_RH, is: working } } ] }
+    layout: { x: 1100, y: 0 }
+    subsystem: Knuckles
+  - id: TK_LH
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "RB2A GP50 knuckle robot LH: picks knuckles (supply), places and inspects (station)"
+    layout: { x: -400, y: 260 }
+    subsystem: StationLH
+    shared: true
+  - id: TK_RH
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "RB3A GP50 knuckle robot RH: picks knuckles (supply), places and inspects (station)"
+    layout: { x: -100, y: 260 }
+    subsystem: StationRH
+    shared: true
+  - id: Fixture_LH
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "ST3 weld fixture 1 (LH): crowders, datum, prebow"
+    layout: { x: 200, y: 260 }
+    subsystem: StationLH
+  - id: Weld_LH
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "RB2B weld robot LH"
+    layout: { x: 500, y: 260 }
+    subsystem: StationLH
+  - id: Fixture_RH
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "ST3 weld fixture 2 (RH)"
+    layout: { x: 800, y: 260 }
+    subsystem: StationRH
+  - id: Weld_RH
+    type: robot@1
+    params: { task_time: 1000 }
+    label: "RB3B weld robot RH"
+    layout: { x: 1100, y: 260 }
+    subsystem: StationRH
+steps:
+  - id: PC_deliver
+    subsystem: PinCell
+    actions: [ { do: PinCell.move, time: 108000, label: next kit ready } ]
+    putsInto: PinCellKits
+    layout: { x: 40, y: 30 }
+  - id: IN_load
+    subsystem: Infeed
+    startWhen: { step: IN_index, is: done, part: previous }
+    actions: [ { do: Infeed.move, time: 15000, label: "pin cell to Pitch 1 (IP1), after the previous kit left IP1" } ]
+    takesFrom: PinCellKits
+    partLoaded: true
+    layout: { x: 40, y: 30 }
+  - id: IN_index
+    subsystem: Infeed
+    startWhen: { all: [ { step: IN_load, is: done }, { step: IN_p2clear, is: done, part: previous } ] }
+    actions: [ { do: Infeed.move, time: 15000, label: "index Pitch 1 to Pitch 2 (outers + knuckle order at Pitch 2)" } ]
+    layout: { x: 40, y: 303 }
+  - id: IN_crowd
+    subsystem: Infeed
+    startWhen: { step: IN_index, is: done }
+    actions: [ { do: Crowder.move, time: 10100, label: "crowd at Pitch 2" } ]
+    putsInto: P2_outers
+    layout: { x: 40, y: 451 }
+  - id: RB1_out
+    subsystem: RB1
+    startWhen: { all: [ { step: IN_crowd, is: done }, { step: RB1_home, is: done, part: previous } ] }
+    actions: [ { do: RB1.move, time: 7500, label: "outers to weld: leave home, pick outers at Pitch 2" } ]
+    takesFrom: P2_outers
+    layout: { x: 40, y: 30 }
+  - id: RB1_toL
+    subsystem: RB1
+    startWhen: { step: RB1_out, is: done }
+    actions: [ { do: RB1.move, time: 5500, label: "outers to LH drop wait position" } ]
+    layout: { x: 40, y: 178 }
+  - id: RB1_dropL
+    subsystem: RB1
+    startWhen: { all: [ { step: RB1_toL, is: done }, { step: RB1_pickL, is: done, part: previous } ] }
+    actions: [ { do: RB1.move, time: 2000, label: "LH rail: wait position to demag" } ]
+    putsInto: LH_rail
+    layout: { x: 40, y: 326 }
+  - id: RB1_toR
+    subsystem: RB1
+    startWhen: { step: RB1_dropL, is: done }
+    actions: [ { do: RB1.move, time: 4000, label: "to RH wait position" } ]
+    layout: { x: 40, y: 474 }
+  - id: RB1_dropR
+    subsystem: RB1
+    startWhen: { all: [ { step: RB1_toR, is: done }, { step: RB1_pickR, is: done, part: previous } ] }
+    actions: [ { do: RB1.move, time: 1300, label: "RH rail: wait position to demag" } ]
+    putsInto: RH_rail
+    layout: { x: 40, y: 725 }
+  - id: RB1_ohome
+    subsystem: RB1
+    startWhen: { step: RB1_dropR, is: done }
+    actions: [ { do: RB1.move, time: 2400, label: "home" } ]
+    layout: { x: 40, y: 1001 }
+  - id: RB1_mid
+    subsystem: RB1
+    startWhen: { step: RB1_ohome, is: done }
+    actions: [ { do: RB1.move, time: 18400, label: "middles to outfeed" } ]
+    layout: { x: 40, y: 1149 }
+  - id: RB1_inn
+    subsystem: RB1
+    startWhen: { step: RB1_mid, is: done }
+    actions: [ { do: RB1.move, time: 18300, label: "inners to outfeed" } ]
+    layout: { x: 40, y: 1297 }
+  - id: IN_p2clear
+    subsystem: Infeed
+    startWhen: { afterStep: RB1_inn, event: started, delay: 8000 }
+    name: "inners lifted, Pitch 2 clear"
+    actions: []
+    layout: { x: 40, y: 175 }
+  - id: LH_rb1clear
+    subsystem: RB1
+    startWhen: { afterStep: RB1_dropL, event: done, delay: 1200 }
+    name: "RB1 clear of LH fixture"
+    actions: []
+    layout: { x: 40, y: 597 }
+  - id: LH_clamp
+    subsystem: StationLH
+    startWhen: { step: RB1_dropL, is: done }
+    actions: [ { do: Fixture_LH.move, time: 7500, label: "crowd, prebow shift, clamp: ready to tack" } ]
+    takesFrom: LH_rail
+    layout: { x: 304, y: 30 }
+  - id: LH_TK_tocube
+    subsystem: StationLH
+    startWhen: { step: LH_TK_home_kn, is: done }
+    actions: [ { do: TK_LH.move, time: 3500, label: "to fixture with knuckle, wait above until RB1 clear" } ]
+    layout: { x: 40, y: 30 }
+  - id: LH_TK_place
+    subsystem: StationLH
+    startWhen: { all: [ { step: LH_TK_tocube, is: done }, { step: LH_rb1clear, is: done } ] }
+    actions: [ { do: TK_LH.move, time: 4000, label: "into jig cube, place knuckle, tack position" } ]
+    layout: { x: 40, y: 178 }
+  - id: LH_W_tack
+    subsystem: StationLH
+    startWhen: { all: [ { step: LH_TK_place, is: done }, { step: LH_clamp, is: done }, { step: LH_W_home, is: done, part: previous }, { step: RH_angle, is: done } ] }
+    actions: [ { do: Weld_LH.work, time: 6000, label: "3 tacks (1 s tack + 1 s move each)" } ]
+    layout: { x: 304, y: 326 }
+  - id: LH_W_toarc
+    subsystem: StationLH
+    startWhen: { step: LH_W_tack, is: done }
+    actions: [ { do: Weld_LH.move, time: 5800, label: "knuckle released, supports retract, to arc on" } ]
+    layout: { x: 304, y: 474 }
+  - id: LH_W_arc
+    subsystem: StationLH
+    startWhen: { step: LH_W_toarc, is: done }
+    actions: [ { do: Weld_LH.work, time: 38000, label: "weld (arc on)" } ]
+    layout: { x: 304, y: 622 }
+  - id: LH_W_complete
+    subsystem: StationLH
+    startWhen: { step: LH_W_arc, is: done }
+    actions: [ { do: Weld_LH.move, time: 1100, label: "arc off to weld complete" } ]
+    layout: { x: 304, y: 770 }
+  - id: LH_W_home
+    subsystem: StationLH
+    startWhen: { step: LH_W_complete, is: done }
+    actions: [ { do: Weld_LH.move, time: 1000, label: "weld robot home" } ]
+    layout: { x: 304, y: 918 }
+  - id: LH_TK_out
+    subsystem: StationLH
+    startWhen: { step: LH_W_tack, is: done }
+    actions: [ { do: TK_LH.move, time: 4800, label: "ungrip, leave, home" } ]
+    layout: { x: 40, y: 474 }
+  - id: LH_post
+    subsystem: StationLH
+    startWhen: { step: LH_W_complete, is: done }
+    actions: [ { do: Fixture_LH.move, time: 6800, label: "post-weld moves, prebow shift return" } ]
+    layout: { x: 304, y: 1041 }
+  - id: LH_TK_retgrip
+    subsystem: StationLH
+    startWhen: { step: LH_TK_out, is: done }
+    actions: [ { do: TK_LH.move, time: 7600, label: "return gripper" } ]
+    layout: { x: 40, y: 622 }
+  - id: LH_TK_profiler
+    subsystem: StationLH
+    startWhen: { step: LH_TK_retgrip, is: done }
+    actions: [ { do: TK_LH.move, time: 6800, label: "pick profiler" } ]
+    layout: { x: 40, y: 770 }
+  - id: LH_TK_connect
+    subsystem: StationLH
+    startWhen: { step: LH_TK_profiler, is: done }
+    actions: [ { do: TK_LH.work, time: 21000, label: "JOSY camera connecting (25 s from the profiler pick)" } ]
+    layout: { x: 40, y: 918 }
+  - id: LH_TK_inspect
+    subsystem: StationLH
+    startWhen: { all: [ { step: LH_TK_connect, is: done }, { step: LH_W_complete, is: done } ] }
+    actions: [ { do: TK_LH.work, time: 7995.312, label: "inspect weld: leave home, to scan, scan" } ]
+    layout: { x: 40, y: 1189 }
+  - id: LH_release
+    subsystem: StationLH
+    startWhen: { all: [ { step: LH_TK_inspect, is: done }, { step: LH_post, is: done } ] }
+    actions: [ { do: Fixture_LH.move, time: 900, label: "crowder open (rail release)" } ]
+    putsInto: LH_welded
+    layout: { x: 304, y: 1337 }
+  - id: LH_TK_insphome
+    subsystem: StationLH
+    startWhen: { step: LH_TK_inspect, is: done }
+    actions: [ { do: TK_LH.move, time: 3000, label: "home from inspection" } ]
+    layout: { x: 40, y: 1337 }
+  - id: LH_TK_retprof
+    subsystem: StationLH
+    startWhen: { step: LH_TK_insphome, is: done }
+    actions: [ { do: TK_LH.move, time: 8100, label: "return profiler" } ]
+    layout: { x: 40, y: 1485 }
+  - id: RH_rb1clear
+    subsystem: RB1
+    startWhen: { afterStep: RB1_dropR, event: done, delay: 1100 }
+    name: "RB1 clear of RH fixture"
+    actions: []
+    layout: { x: 40, y: 873 }
+  - id: RH_clamp
+    subsystem: StationRH
+    startWhen: { step: RB1_dropR, is: done }
+    actions: [ { do: Fixture_RH.move, time: 7500, label: "crowd, prebow shift, clamp: ready to tack" } ]
+    takesFrom: RH_rail
+    layout: { x: 304, y: 30 }
+  - id: RH_TK_tocube
+    subsystem: StationRH
+    startWhen: { step: RH_TK_home_kn, is: done }
+    actions: [ { do: TK_RH.move, time: 3500, label: "to fixture with knuckle, wait above until RB1 clear" } ]
+    layout: { x: 40, y: 30 }
+  - id: RH_TK_place
+    subsystem: StationRH
+    startWhen: { all: [ { step: RH_TK_tocube, is: done }, { step: RH_rb1clear, is: done } ] }
+    actions: [ { do: TK_RH.move, time: 4000, label: "into jig cube, place knuckle, tack position" } ]
+    layout: { x: 40, y: 178 }
+  - id: RH_W_tack
+    subsystem: StationRH
+    startWhen: { all: [ { step: RH_TK_place, is: done }, { step: RH_clamp, is: done }, { step: RH_W_home, is: done, part: previous } ] }
+    actions: [ { do: Weld_RH.work, time: 6000, label: "3 tacks (1 s tack + 1 s move each)" } ]
+    layout: { x: 304, y: 326 }
+  - id: RH_W_toarc
+    subsystem: StationRH
+    startWhen: { step: RH_W_tack, is: done }
+    actions: [ { do: Weld_RH.move, time: 5300, label: "knuckle released, supports retract, to arc on" } ]
+    layout: { x: 304, y: 474 }
+  - id: RH_W_arc
+    subsystem: StationRH
+    startWhen: { step: RH_W_toarc, is: done }
+    actions: [ { do: Weld_RH.work, time: 39000, label: "weld (arc on)" } ]
+    layout: { x: 304, y: 622 }
+  - id: RH_W_complete
+    subsystem: StationRH
+    startWhen: { step: RH_W_arc, is: done }
+    actions: [ { do: Weld_RH.move, time: 1300, label: "arc off to weld complete" } ]
+    layout: { x: 304, y: 770 }
+  - id: RH_W_home
+    subsystem: StationRH
+    startWhen: { step: RH_W_complete, is: done }
+    actions: [ { do: Weld_RH.move, time: 1000, label: "weld robot home" } ]
+    layout: { x: 304, y: 918 }
+  - id: RH_TK_out
+    subsystem: StationRH
+    startWhen: { step: RH_W_tack, is: done }
+    actions: [ { do: TK_RH.move, time: 4000, label: "ungrip, leave, home" } ]
+    layout: { x: 40, y: 474 }
+  - id: RH_post
+    subsystem: StationRH
+    startWhen: { step: RH_W_complete, is: done }
+    actions: [ { do: Fixture_RH.move, time: 5500, label: "post-weld moves, prebow shift return" } ]
+    layout: { x: 304, y: 1041 }
+  - id: RH_TK_retgrip
+    subsystem: StationRH
+    startWhen: { step: RH_TK_out, is: done }
+    actions: [ { do: TK_RH.move, time: 8100, label: "return gripper" } ]
+    layout: { x: 40, y: 622 }
+  - id: RH_TK_profiler
+    subsystem: StationRH
+    startWhen: { step: RH_TK_retgrip, is: done }
+    actions: [ { do: TK_RH.move, time: 7300, label: "pick profiler" } ]
+    layout: { x: 40, y: 770 }
+  - id: RH_TK_connect
+    subsystem: StationRH
+    startWhen: { step: RH_TK_profiler, is: done }
+    actions: [ { do: TK_RH.work, time: 21000, label: "JOSY camera connecting (25 s from the profiler pick)" } ]
+    layout: { x: 40, y: 918 }
+  - id: RH_TK_inspect
+    subsystem: StationRH
+    startWhen: { all: [ { step: RH_TK_connect, is: done }, { step: RH_W_complete, is: done } ] }
+    actions: [ { do: TK_RH.work, time: 7995.312, label: "inspect weld: leave home, to scan, scan" } ]
+    layout: { x: 40, y: 1189 }
+  - id: RH_release
+    subsystem: StationRH
+    startWhen: { all: [ { step: RH_TK_inspect, is: done }, { step: RH_post, is: done } ] }
+    actions: [ { do: Fixture_RH.move, time: 1400, label: "crowder open (rail release)" } ]
+    putsInto: RH_welded
+    layout: { x: 304, y: 1337 }
+  - id: RH_TK_insphome
+    subsystem: StationRH
+    startWhen: { step: RH_TK_inspect, is: done }
+    actions: [ { do: TK_RH.move, time: 3000, label: "home from inspection" } ]
+    layout: { x: 40, y: 1337 }
+  - id: RH_TK_retprof
+    subsystem: StationRH
+    startWhen: { step: RH_TK_insphome, is: done }
+    actions: [ { do: TK_RH.move, time: 8100, label: "return profiler" } ]
+    layout: { x: 40, y: 1485 }
+  - id: RB1_w
+    subsystem: RB1
+    startWhen: { step: RB1_inn, is: done }
+    actions: [ { do: RB1.move, time: 5100, label: "welded to outfeed: to LH pick wait position" } ]
+    layout: { x: 40, y: 1445 }
+  - id: RB1_pickL
+    subsystem: RB1
+    startWhen: { all: [ { step: RB1_w, is: done }, { step: LH_release, is: done } ] }
+    actions: [ { do: RB1.move, time: 2000, label: "LH magnet on finished rail" } ]
+    takesFrom: LH_welded
+    layout: { x: 40, y: 1593 }
+  - id: RB1_toRf
+    subsystem: RB1
+    startWhen: { step: RB1_pickL, is: done }
+    actions: [ { do: RB1.move, time: 4000, label: "to RH wait position" } ]
+    layout: { x: 40, y: 1741 }
+  - id: RB1_pickR
+    subsystem: RB1
+    startWhen: { all: [ { step: RB1_toRf, is: done }, { step: RH_release, is: done } ] }
+    actions: [ { do: RB1.move, time: 3000, label: "RH magnet on finished rail" } ]
+    takesFrom: RH_welded
+    layout: { x: 40, y: 1889 }
+  - id: RB1_outL
+    subsystem: RB1
+    startWhen: { step: RB1_pickR, is: done }
+    actions: [ { do: RB1.move, time: 10000, label: "to outfeed, LH demag" } ]
+    layout: { x: 40, y: 2037 }
+  - id: RB1_outfeed
+    subsystem: RB1
+    startWhen: { step: RB1_outL, is: done }
+    actions: [ { do: RB1.move, time: 4000, label: "RH demag at outfeed" } ]
+    partComplete: true
+    layout: { x: 40, y: 2185 }
+  - id: RB1_home
+    subsystem: RB1
+    startWhen: { step: RB1_outfeed, is: done }
+    actions: [ { do: RB1.move, time: 2000, label: "home" } ]
+    layout: { x: 40, y: 2355 }
+  - id: PAL_out
+    subsystem: Knuckles
+    startWhen: { step: RH_pickout, is: done, part: previous }
+    actions: [ { do: Pallet.move, time: 8200, label: "empty pallet: Unload to Empty" } ]
+    layout: { x: 40, y: 424 }
+  - id: PAL_in
+    subsystem: Knuckles
+    startWhen: { step: PAL_out, is: done }
+    actions: [ { do: Pallet.move, time: 7100, label: "full pallet: Full to Unload" } ]
+    layout: { x: 40, y: 572 }
+  - id: LH_TK_grip
+    subsystem: Knuckles
+    startWhen: { step: LH_TK_retprof, is: done, part: previous }
+    actions: [ { do: TK_LH.move, time: 7400, label: "pick gripper" } ]
+    layout: { x: 40, y: 30 }
+  - id: RH_TK_grip
+    subsystem: Knuckles
+    startWhen: { step: RH_TK_retprof, is: done, part: previous }
+    actions: [ { do: TK_RH.move, time: 8200, label: "pick gripper" } ]
+    layout: { x: 40, y: 153 }
+  - id: CAM_jobL
+    subsystem: Knuckles
+    startWhen: { all: [ { step: RH_angle, is: done, part: previous }, { step: IN_index, is: done } ] }
+    actions: [ { do: Camera.move, time: 9500, label: "job change + confirm, LH job (angle check part)" } ]
+    layout: { x: 40, y: 276 }
+  - id: LH_picture
+    subsystem: Knuckles
+    startWhen: { all: [ { step: PAL_in, is: done }, { step: RH_pickout, is: done, part: previous }, { step: IN_index, is: done }, { step: CAM_jobL, is: done }, { step: LH_TK_grip, is: done } ] }
+    actions: [ { do: Camera.work, time: 3200, label: "LH pre-pick picture" } ]
+    layout: { x: 40, y: 720 }
+  - id: LH_pick
+    subsystem: Knuckles
+    startWhen: { all: [ { step: LH_picture, is: done }, { step: LH_TK_grip, is: done } ] }
+    actions: [ { do: TK_LH.move, time: 8500, label: "to pallet, grip knuckle, to angle position" } ]
+    layout: { x: 40, y: 868 }
+  - id: LH_angle
+    subsystem: Knuckles
+    startWhen: { step: LH_pick, is: done }
+    actions: [ { do: Camera.work, time: 3100, label: "LH angle picture" } ]
+    layout: { x: 40, y: 1016 }
+  - id: LH_pickout
+    subsystem: Knuckles
+    startWhen: { step: LH_angle, is: done }
+    actions: [ { do: TK_LH.move, time: 1000, label: "out of pick area" } ]
+    layout: { x: 40, y: 1164 }
+  - id: LH_TK_home_kn
+    subsystem: Knuckles
+    startWhen: { step: LH_pickout, is: done }
+    actions: [ { do: TK_LH.move, time: 600, label: "home with knuckle" } ]
+    layout: { x: 40, y: 1312 }
+  - id: CAM_jobR
+    subsystem: Knuckles
+    startWhen: { step: LH_TK_home_kn, is: done }
+    actions: [ { do: Camera.move, time: 9500, label: "job change + confirm, RH job (RH grant at LH home)" } ]
+    layout: { x: 40, y: 1460 }
+  - id: RH_picture
+    subsystem: Knuckles
+    startWhen: { all: [ { step: LH_pickout, is: done }, { step: LH_TK_home_kn, is: done }, { step: CAM_jobR, is: done }, { step: RH_TK_grip, is: done } ] }
+    actions: [ { do: Camera.work, time: 3200, label: "RH pre-pick picture" } ]
+    layout: { x: 40, y: 1608 }
+  - id: RH_pick
+    subsystem: Knuckles
+    startWhen: { all: [ { step: RH_picture, is: done }, { step: RH_TK_grip, is: done } ] }
+    actions: [ { do: TK_RH.move, time: 8600, label: "to pallet, grip knuckle, to angle position" } ]
+    layout: { x: 40, y: 1756 }
+  - id: RH_angle
+    subsystem: Knuckles
+    startWhen: { step: RH_pick, is: done }
+    actions: [ { do: Camera.work, time: 3100, label: "RH angle picture" } ]
+    layout: { x: 40, y: 1904 }
+  - id: RH_pickout
+    subsystem: Knuckles
+    startWhen: { step: RH_angle, is: done }
+    actions: [ { do: TK_RH.move, time: 1000, label: "out of pick area" } ]
+    layout: { x: 40, y: 2052 }
+  - id: RH_TK_home_kn
+    subsystem: Knuckles
+    startWhen: { step: RH_pickout, is: done }
+    actions: [ { do: TK_RH.move, time: 900, label: "home with knuckle" } ]
+    layout: { x: 40, y: 2200 }

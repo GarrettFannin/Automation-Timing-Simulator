@@ -172,6 +172,21 @@ other subsystem, **Ctrl+V**. They keep their ids, so nothing that refers to them
 steps command move with them. **Ctrl+C** / **Ctrl+V** pastes copies with new ids instead. The same works with the
 Copy / Cut buttons in the step and device panels and the 📋 Paste button above the chart.
 
+**Mirroring a subsystem** (LH station → RH station): Mirror… in the subsystem panel makes a copy of its steps, its
+own devices and the buffers it uses, with one piece of text replaced in every id, name and label (LH with RH).
+Conditions on things outside it follow the replacement when that exists (Fixture_LH becomes Fixture_RH); otherwise
+they stay, so check the conditions that name the other side differently (RB1_dropL / RB1_dropR).
+
+**Shared devices**: a device that steps of several subsystems command (a robot serving two stations) is marked
+**Shared** in its device panel. It is drawn in each of those subsystems and does one task at a time.
+
+**Steps of other subsystems mean** (Machine settings): *its newest cycle* (default) or *the same part*. Use
+*the same part* when a machine is split into stations: a condition on another station's step then means that
+step for the same part, followed through the buffers, so stations may work ahead or behind each other.
+
+**Testing one subsystem**: the test bench runs a subsystem on its own, with its buffers fed and emptied and its
+conditions on other subsystems forced on or off, so each station can be checked before the whole machine.
+
 **Deleting a subsystem**: Delete subsystem… asks whether to move its steps to another subsystem or delete them too.
 Deleting the last subsystem turns the machine back into one sequence and keeps its steps.
 

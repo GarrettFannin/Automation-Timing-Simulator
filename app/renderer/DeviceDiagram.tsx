@@ -20,7 +20,7 @@ import { andWith, leaves } from "./conditionOps.js";
 import { interlockShort } from "./interlockText.js";
 import { rangeText } from "./fields.js";
 import { MACHINE, devicesView, useStore } from "./store.js";
-import { deviceOwners } from "../../src/engine/cycle.js";
+import { deviceOwners, deviceUsers } from "../../src/engine/cycle.js";
 import { arrangeDiagram } from "../../src/edit/arrange.js";
 
 type BlockData = { block: BlockInstance; def?: BlockDefinition; foreign?: string };
@@ -34,7 +34,10 @@ function BlockBox({ data, selected }: NodeProps<Node<BlockData, "block">>) {
   const { block, def, foreign } = data;
   const firstParams = (def?.params ?? []).filter((p) => p.kind !== "bool").slice(0, 3);
   return (
-    <div className={`node block cat-${def?.category ?? "Other"} ${selected ? "sel" : ""} ${foreign ? "foreign" : ""}`} data-testid={`block-${block.id}`}>
+    <div
+      className={`node block cat-${def?.category ?? "Other"} ${selected ? "sel" : ""} ${foreign ? "foreign" : ""}`}
+      data-testid={`block-${block.id}`}
+    >
       {foreign && <div className="foreign-banner">belongs to {foreign} (read only here)</div>}
       <Handle type="target" position={Position.Left} />
       <div className="node-head">
@@ -43,7 +46,10 @@ function BlockBox({ data, selected }: NodeProps<Node<BlockData, "block">>) {
       </div>
       {block.label && <div className="node-id">{block.label}</div>}
       <div className="node-body">
-        <div className="muted">starts {block.initialState ?? def?.initialState}{block.startPosition !== undefined ? ` at ${block.startPosition}` : ""}</div>
+        <div className="muted">
+          starts {block.initialState ?? def?.initialState}
+          {block.startPosition !== undefined ? ` at ${block.startPosition}` : ""}
+        </div>
         {firstParams.map((p) => (
           <div key={p.id} className="param">
             {p.id}: {rangeText(block.params[p.id], "")}
@@ -99,7 +105,12 @@ function sources(c: Condition): { id: string; kind: "block" | "signal"; text: st
       const t = describeCondition(x) + (l.direct ? "" : " (in OR/NOT)");
       out.push({ id: `blk:${x.block}`, kind: "block", text: t.replace(`${x.block} `, "") });
       out.push({ id: `blk:${x.distance.to}`, kind: "block", text: t });
-    } else if ("block" in x) out.push({ id: `blk:${x.block}`, kind: "block", text: describeCondition(x).replace(`${x.block} `, "") + (l.direct ? "" : " (in OR/NOT)") });
+    } else if ("block" in x)
+      out.push({
+        id: `blk:${x.block}`,
+        kind: "block",
+        text: describeCondition(x).replace(`${x.block} `, "") + (l.direct ? "" : " (in OR/NOT)"),
+      });
     else if ("after" in x) out.push({ id: `blk:${x.after.split(".")[0]}`, kind: "block", text: describeCondition(x) });
   }
   return out;
@@ -130,14 +141,19 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
   const shown = useMemo(() => {
     if (!scope || scope === MACHINE) return undefined;
     const owners = deviceOwners(project);
-    const own = new Set(project.blocks.filter((b) => (owners.get(b.id) ?? scope) === scope).map((b) => b.id));
+    const users = deviceUsers(project);
+    // a shared device is drawn in every subsystem that commands it
+    const own = new Set(
+      project.blocks.filter((b) => (owners.get(b.id) ?? scope) === scope || (b.shared && users.get(b.id)?.has(scope))).map((b) => b.id),
+    );
     const foreign = new Map<string, string>();
     for (const b of project.blocks) {
       if (!own.has(b.id)) continue;
       for (const il of b.interlocks) {
         for (const src of sources(il.requires)) {
           const id = src.id.slice(4);
-          if (src.id.startsWith("blk:") && !own.has(id)) foreign.set(id, project.subsystems.find((x) => x.id === owners.get(id))?.name ?? owners.get(id) ?? "");
+          if (src.id.startsWith("blk:") && !own.has(id))
+            foreign.set(id, project.subsystems.find((x) => x.id === owners.get(id))?.name ?? owners.get(id) ?? "");
         }
       }
     }
@@ -165,22 +181,27 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
         selected: selection.kind === "signal" && selection.id === name,
       }),
     );
-    project.rules.forEach((r, i) =>
-      relevant(r.never) &&
-      ns.push({
-        id: `rule:${i}`,
-        type: "rule" as const,
-        position: project.diagram?.rules[r.name] ?? { x: rightX, y: 80 + signalNames.length * 120 + i * 140 },
-        data: { name: r.name, text: describeCondition(r.never) },
-        selected: selection.kind === "rule" && selection.index === i,
-      }),
+    project.rules.forEach(
+      (r, i) =>
+        relevant(r.never) &&
+        ns.push({
+          id: `rule:${i}`,
+          type: "rule" as const,
+          position: project.diagram?.rules[r.name] ?? { x: rightX, y: 80 + signalNames.length * 120 + i * 140 },
+          data: { name: r.name, text: describeCondition(r.never) },
+          selected: selection.kind === "rule" && selection.index === i,
+        }),
     );
     return ns;
   }, [project, selection, def, shown]);
   const [nodes, setNodes] = useState<DNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
-  useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as DNode[]), [derived]);
+  useEffect(
+    () =>
+      setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as DNode[]),
+    [derived],
+  );
   // Escape, placing and pasting: exactly these boxes are selected, nothing else
   const { only } = useStore();
   const mountedAt = useRef(only.n);
@@ -212,7 +233,14 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
     signalNames.forEach((name) =>
       sources(project.signals[name]!).forEach((src, j) => {
         if (!known.has(src.id)) return;
-        out.push({ id: `sg:${name}:${j}`, source: src.id, target: `sig:${name}`, label: src.text || undefined, className: "edge-signal", markerEnd: { type: MarkerType.ArrowClosed } });
+        out.push({
+          id: `sg:${name}:${j}`,
+          source: src.id,
+          target: `sig:${name}`,
+          label: src.text || undefined,
+          className: "edge-signal",
+          markerEnd: { type: MarkerType.ArrowClosed },
+        });
       }),
     );
     project.rules.forEach((r, i) =>
@@ -230,7 +258,10 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
   const arrangeRef = useRef<() => void>(() => {});
   arrangeRef.current = () => {
     const list = rf.getNodes().map((n) => ({ id: n.id, w: n.measured?.width ?? 260, h: n.measured?.height ?? 160 }));
-    const r = arrangeDiagram(list, edges.map((e) => ({ from: e.source, to: e.target })));
+    const r = arrangeDiagram(
+      list,
+      edges.map((e) => ({ from: e.source, to: e.target })),
+    );
     update((p) => {
       for (const [id, xy] of r.pos) {
         if (id.startsWith("blk:")) {
@@ -249,7 +280,9 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
       }
     });
     setTimeout(() => void rf.fitView({ padding: 0.1, duration: 200 }), 60);
-    notify(`Arranged ${r.pos.size} boxes.${r.linesThroughBoxes ? ` ${r.linesThroughBoxes} line${r.linesThroughBoxes === 1 ? " still runs" : "s still run"} behind a box.` : " No line runs behind a box."}`);
+    notify(
+      `Arranged ${r.pos.size} boxes.${r.linesThroughBoxes ? ` ${r.linesThroughBoxes} line${r.linesThroughBoxes === 1 ? " still runs" : "s still run"} behind a box.` : " No line runs behind a box."}`,
+    );
   };
   useEffect(() => {
     const go = () => arrangeRef.current();

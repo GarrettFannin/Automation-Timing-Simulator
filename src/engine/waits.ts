@@ -2,7 +2,7 @@ import type { Condition } from "../schema/condition.js";
 import { describeCondition } from "../schema/condition.js";
 import type { ProjectFile } from "../schema/project.js";
 import { toRange } from "../schema/time.js";
-import { cycleInfo, effectiveStart } from "./cycle.js";
+import { cycleInfo, effectiveStart, partOffsets } from "./cycle.js";
 import type { SimRun } from "./simulate.js";
 
 /** One step in one steady cycle of a run: when it started, and what it was the last to wait for. */
@@ -49,7 +49,14 @@ export function stepTimings(project: ProjectFile, run: SimRun): Map<string, Step
     return best;
   };
 
-  info.sequences.forEach((seq) => {
+  // "same part" links: a step of another subsystem is read for the same kit
+  const off = project.simulation.crossSubsystem === "samePart" ? partOffsets(project, info) : undefined;
+  const seqOfId = new Map(project.steps.map((s, i) => [s.id, info.seqOfStep[i]!]));
+  info.sequences.forEach((seq, k) => {
+    const other = (id: string, p: number) => {
+      const o = seqOfId.get(id);
+      return off && o !== undefined && o !== k ? p + off[k]! - off[o]! : p;
+    };
     const ids = seq.indices.map((i) => project.steps[i]!.id);
     const parts = run.steps.filter((s) => ids.includes(s.step)).map((s) => s.part);
     if (!parts.length) return;
@@ -92,15 +99,16 @@ export function stepTimings(project: ProjectFile, run: SimRun): Map<string, Step
         const part = prev ? K - 1 : K;
         const sfx = prev ? " (previous cycle)" : "";
         if ("step" in c) {
-          const g = at(c.step, part);
+          const g = at(c.step, other(c.step, part));
           const t = c.is === "done" ? g?.doneAt : c.is === "started" || c.is === "running" ? g?.startedAt : undefined;
           const isCycle = prev && c.is === "done" && c.step === seq.cycleCompleteStep && !project.steps[i]!.startWhen;
-          if (t !== undefined) gates.push({ text: isCycle ? `previous cycle complete (${c.step})` : `${c.step} ${c.is.replace("_", " ")}${sfx}`, t });
+          if (t !== undefined)
+            gates.push({ text: isCycle ? `previous cycle complete (${c.step})` : `${c.step} ${c.is.replace("_", " ")}${sfx}`, t });
           else if (!(prev && K === 0)) untimed.push(`${c.step} ${c.is.replace("_", " ")}${sfx}`);
           return;
         }
         if ("afterStep" in c) {
-          const g = at(c.afterStep, part);
+          const g = at(c.afterStep, other(c.afterStep, part));
           const base = c.event === "done" ? g?.doneAt : g?.startedAt;
           const d = c.delay === undefined ? 0 : toRange(c.delay).typ;
           if (base !== undefined) gates.push({ text: `${c.afterStep} ${c.event}${d ? ` + ${fmtS(d)}` : ""}${sfx}`, t: base + d });
@@ -143,10 +151,20 @@ export function stepTimings(project: ProjectFile, run: SimRun): Map<string, Step
       for (const a of run.actions.filter((x) => x.step === step.id && x.part === K)) {
         const s1 = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
         if (a.queuedMs > tol) then.push(`${a.block} busy ${s1(a.queuedMs)}`);
-        if (a.heldMs > tol) then.push(`${a.block}.${a.action} held ${s1(a.heldMs)} by its interlock${a.heldBy ? `: ${a.heldBy.replace(/^NOT \((.*)\) is false$/, "$1")}` : ""}`);
+        if (a.heldMs > tol)
+          then.push(
+            `${a.block}.${a.action} held ${s1(a.heldMs)} by its interlock${a.heldBy ? `: ${a.heldBy.replace(/^NOT \((.*)\) is false$/, "$1")}` : ""}`,
+          );
       }
       then.splice(0, then.length, ...new Set(then));
-      out.set(step.id, { cycle: K, startMs: start - t0, doneMs: r.doneAt === undefined ? undefined : r.doneAt - t0, waitedFor, extraMs, then });
+      out.set(step.id, {
+        cycle: K,
+        startMs: start - t0,
+        doneMs: r.doneAt === undefined ? undefined : r.doneAt - t0,
+        waitedFor,
+        extraMs,
+        then,
+      });
     }
   });
   return out;

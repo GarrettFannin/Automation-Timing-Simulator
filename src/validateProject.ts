@@ -134,7 +134,8 @@ export function validateProject(
     });
   };
 
-  const PHYSICAL_ONLY = "can only test device states, positions and signals (not steps or moments), because it describes the machine itself";
+  const PHYSICAL_ONLY =
+    "can only test device states, positions and signals (not steps or moments), because it describes the machine itself";
 
   // ---- signals
   for (const [name, c] of Object.entries(project.signals)) {
@@ -173,7 +174,8 @@ export function validateProject(
       if (!def) return;
       const action = def.actions.find((a) => a.id === il.action);
       if (!action) add("error", w, `${def.type} has no action "${il.action}" (${def.actions.map((a) => a.id).join(", ")})`);
-      else if (il.whenTarget && !action.needsTarget) add("error", `${w} > whenTarget`, `whenTarget only applies to axis moves; ${il.action} is not one`);
+      else if (il.whenTarget && !action.needsTarget)
+        add("error", `${w} > whenTarget`, `whenTarget only applies to axis moves; ${il.action} is not one`);
       if (def?.axis && mentionsOwnCommanded(il.requires, inst.id, project.signals)) {
         add(
           "warning",
@@ -193,13 +195,20 @@ export function validateProject(
       const c = inst[key];
       if (!c) continue;
       checkCondition(c, `${w} > ${key}`);
-      if (def && !def.drive) add("error", `${w} > ${key}`, `${def.name} cannot be driven by a condition (only timers, timed processes and manual operations can)`);
+      if (def && !def.drive)
+        add(
+          "error",
+          `${w} > ${key}`,
+          `${def.name} cannot be driven by a condition (only timers, timed processes and manual operations can)`,
+        );
     }
     if (def?.drive && inst.inWhen) {
-      const stepCalls = project.steps.filter((st) => st.actions.some((c) => {
-        const t = callTarget(c);
-        return t.block === inst.id && t.action === def.drive!.run;
-      }));
+      const stepCalls = project.steps.filter((st) =>
+        st.actions.some((c) => {
+          const t = callTarget(c);
+          return t.block === inst.id && t.action === def.drive!.run;
+        }),
+      );
       if (stepCalls.length) {
         add(
           "warning",
@@ -234,11 +243,13 @@ export function validateProject(
       if (!b.def) return;
       const a = b.def.actions.find((x) => x.id === action);
       if (!a) return add("error", w, `${block} (${b.def.type}) has no action "${action}" (${b.def.actions.map((x) => x.id).join(", ")})`);
-      if (a.needsTarget && to === undefined) add("error", w, `${block}.${action} needs a target: write it as { do: ${block}.${action}, to: <position> }`);
+      if (a.needsTarget && to === undefined)
+        add("error", w, `${block}.${action} needs a target: write it as { do: ${block}.${action}, to: <position> }`);
       if (!a.needsTarget && to !== undefined) add("error", w, `${block}.${action} does not take a target`);
       if (typeof call !== "string" && call.time !== undefined) {
         const timed = a.phases.filter((ph) => "duration" in ph).length;
-        if (timed !== 1 || a.phases.some((ph) => "move" in ph)) add("error", `${w} > time`, `${block}.${action} does not take a time of its own (only actions that take one set time do)`);
+        if (timed !== 1 || a.phases.some((ph) => "move" in ph))
+          add("error", `${w} > time`, `${block}.${action} does not take a time of its own (only actions that take one set time do)`);
         else {
           const p = rangeProblem(toRange(call.time));
           if (p) add("error", `${w} > time`, p);
@@ -264,7 +275,8 @@ export function validateProject(
     add("error", "simulation.cycleCompleteStep", `no step named "${project.simulation.cycleCompleteStep}"`);
   }
   const loadedPerCycle = project.steps.reduce((n, s) => n + (s.partLoaded === undefined ? 0 : s.partLoaded === true ? 1 : s.partLoaded), 0);
-  const completedPerCycle = project.steps.reduce((n, s) => n + (s.partComplete === undefined ? 0 : s.partComplete === true ? 1 : s.partComplete), 0) || 1;
+  const completedPerCycle =
+    project.steps.reduce((n, s) => n + (s.partComplete === undefined ? 0 : s.partComplete === true ? 1 : s.partComplete), 0) || 1;
   const subs = project.subsystems ?? [];
   if (loadedPerCycle && loadedPerCycle !== completedPerCycle && !subs.length) {
     add(
@@ -274,7 +286,11 @@ export function validateProject(
     );
   }
   if (!project.steps.some((s) => s.partComplete !== undefined)) {
-    add("warning", "steps", `no step is marked Part complete, so the last step counts as one part. Tick "Part complete" on the step (or steps) that finish a part`);
+    add(
+      "warning",
+      "steps",
+      `no step is marked Part complete, so the last step counts as one part. Tick "Part complete" on the step (or steps) that finish a part`,
+    );
   }
   // ---- subsystems and buffers
   const subIds = new Set<string>();
@@ -315,15 +331,25 @@ export function validateProject(
       if (b.subsystem && !subIds.has(b.subsystem)) add("error", `${w} > subsystem`, `no subsystem named "${b.subsystem}"`);
       if (!m) return;
       const owners = [...m.keys()];
+      if (b.shared) {
+        if (!owners.some((o) => o !== b.subsystem) && owners.length < 2)
+          add("warning", w, `${b.id} is marked Shared, but only ${subName(owners[0]!)} commands it`);
+        return;
+      }
       if (b.subsystem && owners.some((o) => o !== b.subsystem)) {
         const other = owners.find((o) => o !== b.subsystem)!;
-        add("error", w, `${b.id} belongs to ${subName(b.subsystem)}, but step "${m.get(other)}" in ${subName(other)} commands it. Other subsystems may only read its state`);
+        add(
+          "error",
+          w,
+          `${b.id} belongs to ${subName(b.subsystem)}, but step "${m.get(other)}" in ${subName(other)} commands it. Other subsystems may only read its state, unless the device is marked Shared`,
+        );
       } else if (owners.length > 1) {
         add(
           "error",
           w,
           `${b.id} is commanded by more than one subsystem (${owners.map((o) => `${subName(o)}: "${m.get(o)}"`).join(", ")}). ` +
-            `A device belongs to one subsystem; the others may only read it, or hand the part over through a buffer`,
+            `A device belongs to one subsystem; the others may only read it or hand the part over through a buffer. ` +
+            `If it really serves several (a robot for two stations), mark it Shared`,
         );
       }
     });
@@ -337,7 +363,10 @@ export function validateProject(
     if (bf.initial > bf.capacity) add("error", `buffers[${k}] ${bf.id}`, `starts with ${bf.initial} parts but holds only ${bf.capacity}`);
   });
   project.steps.forEach((st, i) => {
-    for (const [key, list] of [["takesFrom", "takes"], ["putsInto", "puts"]] as const) {
+    for (const [key, list] of [
+      ["takesFrom", "takes"],
+      ["putsInto", "puts"],
+    ] as const) {
       const h = st[key];
       if (!h) continue;
       const { buffer, count } = handoff(h);
@@ -357,10 +386,19 @@ export function validateProject(
   });
   for (const [bid, use] of bufUse) {
     const id = project.buffers.find((x) => x.id === bid)?.name ?? bid;
-    if (use.puts.length && !use.takes.length) add("warning", `buffers ${id}`, `parts are put into ${id} but no step takes them out, so it fills up and the subsystem putting them in stops`);
+    if (use.puts.length && !use.takes.length)
+      add(
+        "warning",
+        `buffers ${id}`,
+        `parts are put into ${id} but no step takes them out, so it fills up and the subsystem putting them in stops`,
+      );
     if (use.takes.length && !use.puts.length) {
       const initial = project.buffers.find((x) => x.id === bid)!.initial;
-      add("warning", `buffers ${id}`, `parts are taken from ${id} but no step puts any in${initial ? ` (it starts with ${initial})` : ""}, so the subsystem taking them runs out`);
+      add(
+        "warning",
+        `buffers ${id}`,
+        `parts are taken from ${id} but no step puts any in${initial ? ` (it starts with ${initial})` : ""}, so the subsystem taking them runs out`,
+      );
     }
     if (!use.takes.length && !use.puts.length) add("warning", `buffers ${id}`, `no step puts parts into ${id} or takes them out`);
     const same = use.puts.find((x) => use.takes.includes(x) && x);

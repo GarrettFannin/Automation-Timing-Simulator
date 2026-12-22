@@ -1,11 +1,31 @@
 import { useEffect, useMemo, useState, useRef } from "react";
-import { ReactFlow, Background, Controls, Handle, Position, MarkerType, type Node, type Edge, type NodeProps, type OnNodesChange } from "@xyflow/react";
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  Handle,
+  Position,
+  MarkerType,
+  type Node,
+  type Edge,
+  type NodeProps,
+  type OnNodesChange,
+} from "@xyflow/react";
 import { forEachLeaf, type Condition } from "../../src/schema/condition.js";
 import { handoff, type ProjectFile } from "../../src/schema/project.js";
-import { cycleInfo, deviceOwners } from "../../src/engine/cycle.js";
+import { cycleInfo, deviceOwners, deviceUsers } from "../../src/engine/cycle.js";
 import { useStore } from "./store.js";
 
-type SubData = { id: string; name: string; steps: number; devices: string[]; oneAtATime: boolean; loads: boolean; completes: boolean; onOpen: () => void };
+type SubData = {
+  id: string;
+  name: string;
+  steps: number;
+  devices: string[];
+  oneAtATime: boolean;
+  loads: boolean;
+  completes: boolean;
+  onOpen: () => void;
+};
 type BufData = { id: string; name: string; capacity: number; initial: number };
 type MNode = Node<SubData, "sub"> | Node<BufData, "buf">;
 
@@ -49,7 +69,10 @@ function BufBox({ data, selected }: NodeProps<Node<BufData, "buf">>) {
         ))}
         {data.capacity > slots && <span className="muted small"> … {data.capacity}</span>}
       </div>
-      <div className="muted small">holds {data.capacity}{data.initial ? `, starts with ${data.initial}` : ""}</div>
+      <div className="muted small">
+        holds {data.capacity}
+        {data.initial ? `, starts with ${data.initial}` : ""}
+      </div>
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
   );
@@ -114,6 +137,7 @@ export function MachineChart() {
   const { project, update, select, selection, setScope } = useStore();
   const info = useMemo(() => cycleInfo(project), [project]);
   const owners = useMemo(() => deviceOwners(project), [project]);
+  const users = useMemo(() => deviceUsers(project), [project]);
 
   const derived: MNode[] = useMemo(() => {
     const ns: MNode[] = project.subsystems.map((sub, i) => {
@@ -127,7 +151,9 @@ export function MachineChart() {
           id: sub.id,
           name: sub.name ?? sub.id,
           steps: steps.length,
-          devices: [...owners].filter(([, o]) => o === sub.id).map(([b]) => b),
+          devices: [...owners]
+            .filter(([b, o]) => o === sub.id || (project.blocks.find((x) => x.id === b)?.shared && users.get(b)?.has(sub.id)))
+            .map(([b]) => b),
           oneAtATime: seq?.nextCycleStarts === "afterCycle",
           loads: steps.some((s) => s.partLoaded !== undefined),
           completes: steps.some((s) => s.partComplete !== undefined),
@@ -146,7 +172,7 @@ export function MachineChart() {
       }),
     );
     return ns;
-  }, [project, info, owners, selection, setScope]);
+  }, [project, info, owners, users, selection, setScope]);
   const [nodes, setNodes] = useState<MNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well
   useEffect(() => setNodes(derived), [derived]);
@@ -168,13 +194,29 @@ export function MachineChart() {
       if (s.putsInto) {
         const b = handoff(s.putsInto).buffer;
         const id = `put:${s.subsystem}:${b}`;
-        if (!seen.has(id)) out.push({ id, source: `sub:${s.subsystem}`, target: `buf:${b}`, label: "puts parts", className: "edge-part", markerEnd: { type: MarkerType.ArrowClosed } });
+        if (!seen.has(id))
+          out.push({
+            id,
+            source: `sub:${s.subsystem}`,
+            target: `buf:${b}`,
+            label: "puts parts",
+            className: "edge-part",
+            markerEnd: { type: MarkerType.ArrowClosed },
+          });
         seen.add(id);
       }
       if (s.takesFrom) {
         const b = handoff(s.takesFrom).buffer;
         const id = `take:${b}:${s.subsystem}`;
-        if (!seen.has(id)) out.push({ id, source: `buf:${b}`, target: `sub:${s.subsystem}`, label: "takes parts", className: "edge-part", markerEnd: { type: MarkerType.ArrowClosed } });
+        if (!seen.has(id))
+          out.push({
+            id,
+            source: `buf:${b}`,
+            target: `sub:${s.subsystem}`,
+            label: "takes parts",
+            className: "edge-part",
+            markerEnd: { type: MarkerType.ArrowClosed },
+          });
         seen.add(id);
       }
     }

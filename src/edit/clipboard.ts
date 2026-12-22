@@ -1,5 +1,6 @@
 import type { BlockInstance, ProjectFile, Step } from "../schema/project.js";
 import { callTarget } from "../validateProject.js";
+import { deviceOwners as deviceOwnersOf } from "../engine/cycle.js";
 import { renameEverywhere, uniqueId } from "./model.js";
 
 /**
@@ -10,8 +11,7 @@ import { renameEverywhere, uniqueId } from "./model.js";
  * between the copied items follow the new ids, references to anything else stay as they were.
  */
 export type Clip =
-  | { kind: "steps"; items: Step[]; cut: boolean; from?: string }
-  | { kind: "blocks"; items: BlockInstance[]; cut: boolean; from?: string };
+  { kind: "steps"; items: Step[]; cut: boolean; from?: string } | { kind: "blocks"; items: BlockInstance[]; cut: boolean; from?: string };
 
 const clone = <T>(x: T): T => structuredClone(x);
 
@@ -80,7 +80,17 @@ export function paste(project: ProjectFile, clip: Clip, subsystem: string | unde
   }
   // references among the pasted items follow their new ids
   const part = renameEverywhere(
-    { ...project, steps, blocks, signals: {}, rules: [], subsystems: [], buffers: [], diagram: undefined, simulation: { ...project.simulation, cycleCompleteStep: undefined } },
+    {
+      ...project,
+      steps,
+      blocks,
+      signals: {},
+      rules: [],
+      subsystems: [],
+      buffers: [],
+      diagram: undefined,
+      simulation: { ...project.simulation, cycleCompleteStep: undefined },
+    },
     { steps: stepMap, blocks: blockMap },
   );
   let out: ProjectFile = { ...project };
@@ -183,7 +193,8 @@ export function deleteSubsystem(
       },
     };
   }
-  if (own.length >= project.steps.length) return { refused: "A machine needs at least one step: move the steps to another subsystem instead." };
+  if (own.length >= project.steps.length)
+    return { refused: "A machine needs at least one step: move the steps to another subsystem instead." };
   if (!rest.length) return { refused: "This is the last subsystem: turn it back into one sequence instead." };
   return {
     project: {
@@ -192,5 +203,111 @@ export function deleteSubsystem(
       steps: project.steps.filter((s) => s.subsystem !== id),
       blocks: project.blocks.map(({ subsystem, ...b }) => (subsystem === id || subsystem === undefined ? b : { ...b, subsystem })),
     },
+  };
+}
+
+export interface MirrorResult {
+  project: ProjectFile;
+  /** The new subsystem's id. */
+  subsystem: string;
+  /** "old -> new" for every copied or re-pointed id. */
+  renamed: string[];
+}
+
+/**
+ * Mirrors a subsystem: a copy of its steps, its own devices and the buffers it uses, with `find` replaced by
+ * `replace` in every id, name and label (LH -> RH). A reference to something outside it follows the
+ * replacement too when that exists (a condition on Fixture_LH becomes Fixture_RH if there is one); otherwise it
+ * stays as it was (both sides wait for the same rail handler step). Shared devices are not copied: the copy
+ * commands the mirrored one if it exists, else the same one.
+ */
+export function mirrorSubsystem(project: ProjectFile, subId: string, find: string, replace: string): MirrorResult | undefined {
+  const sub = project.subsystems.find((x) => x.id === subId);
+  if (!sub || !find) return undefined;
+  const rep = (t: string) => t.split(find).join(replace);
+  const owners = deviceOwnersOf(project);
+  const steps = project.steps.filter((s) => s.subsystem === subId);
+  const blocks = project.blocks.filter((b) => owners.get(b.id) === subId && !b.shared);
+  const stepIds = new Set(steps.map((s) => s.id));
+  const blockIds = new Set(blocks.map((b) => b.id));
+  const takenSteps = project.steps.map((s) => s.id);
+  const takenBlocks = project.blocks.map((b) => b.id);
+  const takenSubs = project.subsystems.map((s) => s.id);
+  const newSub = rep(subId) !== subId && !takenSubs.includes(rep(subId)) ? rep(subId) : uniqueId(`${subId}_2`, takenSubs);
+  const fresh = (id: string, taken: string[]) => {
+    const r = rep(id);
+    const out = r !== id && !taken.includes(r) ? r : copyId(id, taken);
+    taken.push(out);
+    return out;
+  };
+  const stepMap = new Map<string, string>();
+  const blockMap = new Map<string, string>();
+  const bufferMap = new Map<string, string>();
+  for (const s of steps) stepMap.set(s.id, fresh(s.id, takenSteps));
+  for (const b of blocks) blockMap.set(b.id, fresh(b.id, takenBlocks));
+  // references outside the subsystem follow the replacement when the mirrored item exists
+  for (const s of project.steps)
+    if (!stepIds.has(s.id) && rep(s.id) !== s.id && takenSteps.includes(rep(s.id))) stepMap.set(s.id, rep(s.id));
+  for (const b of project.blocks)
+    if (!blockIds.has(b.id) && rep(b.id) !== b.id && project.blocks.some((x) => x.id === rep(b.id))) blockMap.set(b.id, rep(b.id));
+  // buffers this subsystem uses: mirrored (made if missing) when the replacement changes their id
+  const newBuffers: ProjectFile["buffers"] = [];
+  const used = new Set(
+    steps.flatMap((s) => [s.putsInto, s.takesFrom].filter((x): x is string => !!x).map((h) => h.split(/[^A-Za-z0-9_]/)[0]!)),
+  );
+  for (const id of used) {
+    const r = rep(id);
+    if (r === id) continue;
+    bufferMap.set(id, r);
+    const orig = project.buffers.find((b) => b.id === id);
+    if (orig && !project.buffers.some((b) => b.id === r))
+      newBuffers.push({ ...clone(orig), id: r, ...(orig.name ? { name: rep(orig.name) } : {}) });
+  }
+  const mini = renameEverywhere(
+    {
+      ...project,
+      steps: steps.map(clone),
+      blocks: blocks.map(clone),
+      signals: {},
+      rules: [],
+      subsystems: [],
+      buffers: [],
+      diagram: undefined,
+      simulation: { ...project.simulation, cycleCompleteStep: undefined },
+    },
+    { steps: stepMap, blocks: blockMap, buffers: bufferMap },
+  );
+  const text = <T extends { name?: string; label?: string }>(x: T): T => ({
+    ...x,
+    ...(x.name ? { name: rep(x.name) } : {}),
+    ...(x.label ? { label: rep(x.label) } : {}),
+  });
+  const newSteps = mini.steps.map((s) => ({
+    ...text(s),
+    subsystem: newSub,
+    actions: s.actions.map((a) => (typeof a === "string" ? a : text(a))),
+  }));
+  const newBlocks = mini.blocks.map((b) => ({
+    ...text(b),
+    subsystem: newSub,
+    ...(b.layout ? { layout: { x: b.layout.x + 40, y: b.layout.y + 40 } } : {}),
+  }));
+  const subs = [...project.subsystems];
+  subs.splice(subs.indexOf(sub) + 1, 0, {
+    ...clone(sub),
+    id: newSub,
+    ...(sub.name ? { name: rep(sub.name) } : {}),
+    ...(sub.cycleCompleteStep ? { cycleCompleteStep: stepMap.get(sub.cycleCompleteStep) ?? sub.cycleCompleteStep } : {}),
+  });
+  return {
+    project: {
+      ...project,
+      subsystems: subs,
+      steps: [...project.steps, ...newSteps],
+      blocks: [...project.blocks, ...newBlocks],
+      buffers: [...project.buffers, ...newBuffers],
+    },
+    subsystem: newSub,
+    renamed: [[subId, newSub] as const, ...stepMap, ...blockMap, ...bufferMap].map(([a, b]) => `${a} -> ${b}`),
   };
 }

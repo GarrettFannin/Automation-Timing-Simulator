@@ -59,15 +59,16 @@ export function cycleInfo(project: ProjectFile): CycleInfo {
   const subs = project.subsystems ?? [];
 
   // ---- sequences
-  const groups: { id: string; name: string; indices: number[]; nextCycleStarts?: "afterCycle" | "free"; cycleCompleteStep?: string }[] = subs.length
-    ? subs.map((s) => ({
-        id: s.id,
-        name: s.name ?? s.id,
-        indices: steps.flatMap((st, i) => (st.subsystem === s.id ? [i] : [])),
-        nextCycleStarts: s.nextCycleStarts,
-        cycleCompleteStep: s.cycleCompleteStep,
-      }))
-    : [{ id: "", name: project.name, indices: steps.map((_, i) => i), cycleCompleteStep: sim.cycleCompleteStep }];
+  const groups: { id: string; name: string; indices: number[]; nextCycleStarts?: "afterCycle" | "free"; cycleCompleteStep?: string }[] =
+    subs.length
+      ? subs.map((s) => ({
+          id: s.id,
+          name: s.name ?? s.id,
+          indices: steps.flatMap((st, i) => (st.subsystem === s.id ? [i] : [])),
+          nextCycleStarts: s.nextCycleStarts,
+          cycleCompleteStep: s.cycleCompleteStep,
+        }))
+      : [{ id: "", name: project.name, indices: steps.map((_, i) => i), cycleCompleteStep: sim.cycleCompleteStep }];
   // steps whose subsystem is missing or unknown still run, in a sequence of their own (validation reports them)
   const placed = new Set(groups.flatMap((g) => g.indices));
   const loose = steps.flatMap((_, i) => (placed.has(i) ? [] : [i]));
@@ -162,7 +163,8 @@ function isEntry(steps: ProjectFile["steps"], index: number, hasAbove: boolean, 
     else if ("after" in c) {
       const [block, action] = c.after.split(".");
       const call = `${block}.${action}`;
-      if (steps.some((x) => x !== st && seqIds.has(x.id) && x.actions.some((a) => (typeof a === "string" ? a : a.do) === call))) entry = false;
+      if (steps.some((x) => x !== st && seqIds.has(x.id) && x.actions.some((a) => (typeof a === "string" ? a : a.do) === call)))
+        entry = false;
     }
   };
   visit(st.startWhen);
@@ -207,4 +209,60 @@ export function deviceOwners(project: ProjectFile): Map<string, string> {
     }
   }
   return out;
+}
+
+/**
+ * Every subsystem a device is commanded from (a shared device can have several), plus its own `subsystem`.
+ */
+export function deviceUsers(project: ProjectFile): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (b: string, s: string) => out.set(b, (out.get(b) ?? new Set()).add(s));
+  for (const b of project.blocks) if (b.subsystem) add(b.id, b.subsystem);
+  for (const st of project.steps) {
+    if (!st.subsystem) continue;
+    for (const c of st.actions) add(typeof c === "string" ? c.split(".")[0]! : c.do.split(".")[0]!, st.subsystem);
+  }
+  return out;
+}
+
+/**
+ * For "same part" links between subsystems (simulation.crossSubsystem: samePart): the part number of cycle c of
+ * sequence k is c + offset[k]. Parts move through buffers one per cycle, in order: a subsystem that puts into a
+ * buffer holding n parts at the start is n parts ahead of the one taking from it. The subsystem with the Part
+ * complete step counts from 0; subsystems not joined by buffers to it also count from 0.
+ */
+export function partOffsets(project: ProjectFile, info: CycleInfo = cycleInfo(project)): number[] {
+  const off: (number | undefined)[] = info.sequences.map(() => undefined);
+  const seqOf = (stepIndex: number) => info.seqOfStep[stepIndex]!;
+  const links: { from: number; to: number; diff: number }[] = [];
+  for (const buf of project.buffers ?? []) {
+    const put = new Set<number>();
+    const take = new Set<number>();
+    project.steps.forEach((s, i) => {
+      if (s.putsInto === buf.id) put.add(seqOf(i));
+      if (s.takesFrom === buf.id) take.add(seqOf(i));
+    });
+    for (const p of put)
+      for (const t of take) {
+        // offset(producer) = offset(consumer) + initial parts in the buffer
+        links.push({ from: t, to: p, diff: buf.initial ?? 0 });
+        links.push({ from: p, to: t, diff: -(buf.initial ?? 0) });
+      }
+  }
+  const visit = (start: number) => {
+    const queue = [start];
+    while (queue.length) {
+      const k = queue.shift()!;
+      for (const l of links) if (l.from === k && off[l.to] === undefined) ((off[l.to] = off[k]! + l.diff), queue.push(l.to));
+    }
+  };
+  off[info.final] = 0;
+  visit(info.final);
+  off.forEach((o, k) => {
+    if (o === undefined) {
+      off[k] = 0;
+      visit(k);
+    }
+  });
+  return off.map((o) => o ?? 0);
 }

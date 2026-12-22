@@ -300,13 +300,28 @@ steps:
   done (*blocked* while it waits). Several parts at once: `{ buffer: BufA, count: 2 }`.
 - **Devices belong to one subsystem**: the one whose steps command it (or `subsystem:` on the device). A step of
   another subsystem may not command it, but any condition may read it. That is how subsystems hand-shake: a
-  condition on another subsystem's device, step or a signal. Conditions about another subsystem's steps refer to
-  that subsystem's newest cycle ("previous cycle": the one before it).
+  condition on another subsystem's device, step or a signal.
+- **Shared devices** (`shared: true` on the device): steps of several subsystems may command it, for a robot that
+  serves two stations or picks for one subsystem and places for another. It does one task at a time, first come
+  first served. `subsystem:` is where it is drawn first; it is drawn in every subsystem that commands it.
+- **What a condition on another subsystem's step means** (`simulation.crossSubsystem`):
+  - `newest` (default): that subsystem's newest cycle ("previous cycle": the one before it). Fine for a supply
+    that runs on its own.
+  - `samePart`: the cycle of that subsystem working on **the same part**, followed through the buffers. A
+    subsystem that puts into a buffer holding *n* parts at the start is *n* parts ahead of the one taking from it;
+    subsystems not joined by buffers count together. Subsystems may then work ahead or behind each other. Use it
+    when one machine is split into stations: "LH_release is done" in the rail handler then means done for the
+    rail the handler is about to pick, not for whatever the station did last.
+  ```yaml
+  simulation: { parts: 30, nextCycleStarts: free, crossSubsystem: samePart }
+  ```
 - **Parts and run length**: Part loaded / Part complete are marked on steps as before. The machine's cycle is the
   cycle of the subsystem with the Part complete step. Each subsystem runs enough cycles for the parts asked for.
 - Results add, per subsystem, its own cycle time without waiting at buffers (the longest per part is the
   bottleneck) and its share of time working, starved and blocked; and per buffer its average and highest level.
-- One file holds all subsystems.
+- One file holds all subsystems. `samples/tmh-mast-cell-subsystems.atsproj.yaml` is a real cell split into six
+  subsystems (pin cell, infeed, rail handler, knuckle supply, LH and RH weld stations); it gives the same cycle
+  time as the one-sequence `tmh-mast-cell` sample.
 
 ## Editor layout (optional)
 

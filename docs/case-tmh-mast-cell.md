@@ -60,6 +60,28 @@ the buffer at the start last the whole 30-kit run, so the file shows the cell al
 | Step times were not in What to speed up | They are now, named by step |
 | "Use the names as titles" box nagged on a new file | Only for files from before 00.18.00 |
 
+## The same cell by subsystem (00.22)
+
+`samples/tmh-mast-cell-subsystems.atsproj.yaml` (and `-program-changes`) holds the same activities and times split
+into six subsystems, each small enough to read on one screen:
+
+| Subsystem | Steps | Devices |
+|---|---|---|
+| Melton pin cell (supply) | one kit every 108 s | PinCell |
+| Infeed: pin cell to Pitch 2 | load, index, crowd | Infeed, Crowder |
+| RB1 rail handler | every RB1 move, plus the "LH / RH clear of RB1" gates | RB1 |
+| Knuckle supply | pallet, camera, the knuckle picks for both sides | Pallet, Camera |
+| LH weld station | clamp, place, tack, weld, inspect, release | Fixture_LH, Weld_LH, TK_LH (shared) |
+| RH weld station | the mirror of LH | Fixture_RH, Weld_RH, TK_RH (shared) |
+
+- Rails move through one-place buffers: Pitch 2 outers, rail in each fixture, welded rail ready in each fixture.
+- The other gates (camera interlock, TK picks before placing, RB1 clear) are conditions on the other subsystem's
+  steps with **the same part** links, so each refers to the same kit.
+- The knuckle robots are **shared**: they pick for the knuckle supply and place and inspect for their station.
+- The weld stations run one rail at a time, complete at release.
+- Result: 118.2 s per kit (105.4 s with the program changes), the same as the one-sequence file. With
+  "newest cycle" links the split file gets stuck, which is why "the same part" was added.
+
 ## Still missing (for discussion)
 
 1. **Variants**: the study compares options (program changes, arc shield, dress, buffer stands, conveyor,

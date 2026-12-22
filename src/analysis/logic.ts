@@ -111,6 +111,34 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
   // edge: subsystem -> (buffer it takes from, a subsystem that fills it)
   const edges = (k: number) =>
     [...consumers].filter(([, set]) => set.has(k)).flatMap(([buf]) => [...(producers.get(buf) ?? [])].map((p) => ({ buf, to: p })));
+  // A subsystem in a loop is not stuck if it can fill the buffer it hands on before it takes from the one it is
+  // given (a rail handler that drops a new rail in the fixture, then picks up the welded one).
+  const ids = new Map(project.steps.map((s, i) => [s.id, i]));
+  const before = (i: number): Set<number> => {
+    const seen = new Set<number>();
+    const walkCond = (c: unknown): void => {
+      if (!c || typeof c !== "object") return;
+      if (Array.isArray(c)) return c.forEach(walkCond);
+      const o = c as Record<string, unknown>;
+      if (o.part === "previous") return;
+      for (const key of ["step", "afterStep"]) {
+        const j = typeof o[key] === "string" ? ids.get(o[key] as string) : undefined;
+        if (j !== undefined && !seen.has(j) && info.seqOfStep[j] === info.seqOfStep[i])
+          (seen.add(j), walkCond(effectiveStart(project, j, info)));
+      }
+      for (const v of Object.values(o)) walkCond(v);
+    };
+    walkCond(effectiveStart(project, i, info));
+    return seen;
+  };
+  const fillsFirst = (k: number, fills: string, takes: string) =>
+    project.steps.some(
+      (st, i) =>
+        info.seqOfStep[i] === k &&
+        st.putsInto &&
+        handoff(st.putsInto).buffer === fills &&
+        ![...before(i), i].some((j) => project.steps[j]!.takesFrom && handoff(project.steps[j]!.takesFrom!).buffer === takes),
+    );
   const seenLoops = new Set<string>();
   const walk = (start: number, at: number, path: { sub: number; buf: string }[]) => {
     for (const e of edges(at)) {
@@ -122,7 +150,9 @@ export function checkLogic(project: ProjectFile, library: BlockLibrary): Finding
         if (seenLoops.has(key)) continue;
         seenLoops.add(key);
         const empty = next.every((x) => (project.buffers.find((b) => b.id === x.buf)?.initial ?? 0) === 0);
-        if (empty) {
+        // next[j].sub takes from next[j].buf; it fills next[j-1].buf
+        const canStart = next.some((x, j) => fillsFirst(x.sub, next[(j - 1 + next.length) % next.length]!.buf, x.buf));
+        if (empty && !canStart) {
           out.push({
             severity: "error",
             kind: "deadlock",
@@ -444,12 +474,14 @@ function checkPart(project: ProjectFile, library: BlockLibrary, mode: "all" | "s
           kind: what === "start" ? "never-starts" : "held-forever",
           title: what === "start" ? `Step ${label(i)} can never start` : `${what.held} in step ${label(i)} is held forever`,
           lines: [
-          `${subject}.`,
-          `When its turn comes, ${describeDevice(leaf, st)}, and no step that can still run makes that true.`,
-          ...("is" in leaf && leaf.is === "idle" && st.get(leaf.block)?.state === "done"
-            ? [`${leaf.block} stays done until it is reset. To test that it is not running, use NOT (${leaf.block} is running / working / timing) instead.`]
-            : []),
-        ],
+            `${subject}.`,
+            `When its turn comes, ${describeDevice(leaf, st)}, and no step that can still run makes that true.`,
+            ...("is" in leaf && leaf.is === "idle" && st.get(leaf.block)?.state === "done"
+              ? [
+                  `${leaf.block} stays done until it is reset. To test that it is not running, use NOT (${leaf.block} is running / working / timing) instead.`,
+                ]
+              : []),
+          ],
         });
         return;
       }

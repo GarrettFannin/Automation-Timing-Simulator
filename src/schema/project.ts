@@ -69,6 +69,11 @@ export const BlockInstance = z.strictObject({
   resetWhen: Condition.optional(),
   /** The subsystem that owns this device (optional: by default, the one whose steps command it). */
   subsystem: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "a subsystem id").optional(),
+  /**
+   * Shared by several subsystems (a robot serving two stations, one camera for both sides): steps of any subsystem
+   * may command it; it does one task at a time, first come first served. `subsystem` is where it is drawn first.
+   */
+  shared: z.boolean().optional(),
 });
 export type BlockInstance = z.infer<typeof BlockInstance>;
 
@@ -179,6 +184,12 @@ const ProjectFileShape = z.strictObject({
       nextCycleStarts: z.enum(["afterCycle", "free"]).default("free"),
       /** The step that completes a cycle (default: the last step). Repeat goes from here back to the start. */
       cycleCompleteStep: StepId.optional(),
+      /**
+       * What a condition on another subsystem's step means (machines with subsystems).
+       * newest (default): that subsystem's newest cycle. samePart: the cycle of that subsystem working on the same
+       * part, followed through the buffers (one part per cycle, in order), so subsystems may work ahead or behind.
+       */
+      crossSubsystem: z.enum(["newest", "samePart"]).optional(),
     })
     .refine((s) => s.cycles === undefined || s.parts === undefined, "give cycles or parts, not both")
     .default({ nextCycleStarts: "free" }),

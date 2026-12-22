@@ -6,7 +6,7 @@ import { callTarget } from "../validateProject.js";
 import { type ConditionWorld, type StepStatus, evaluate, unmet } from "./conditions.js";
 import { type MachineModel, type BlockModel, pick } from "./model.js";
 import { type MoveProfile, planMove, positionAt, timeAtPosition } from "./motion.js";
-import { cycleInfo, effectiveStart, sequenceCycles } from "./cycle.js";
+import { cycleInfo, effectiveStart, partOffsets, sequenceCycles } from "./cycle.js";
 import { handoff } from "../schema/project.js";
 
 /**
@@ -398,7 +398,10 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   const wakeOnDistance = (moved: string) => {
     for (const { a, d } of distanceTests) {
       if (a !== moved && d.to !== moved) continue;
-      const ends = [a, d.to].map((id) => blocks.get(id)!.motion).filter((m) => m !== undefined).map((m) => m!.t0 + m!.durationMs);
+      const ends = [a, d.to]
+        .map((id) => blocks.get(id)!.motion)
+        .filter((m) => m !== undefined)
+        .map((m) => m!.t0 + m!.durationMs);
       const tEnd = Math.max(now, ...ends);
       if (tEnd <= now) continue;
       const gap = (t: number) => Math.abs(posOf(a, t) - (posOf(d.to, t) + (d.offset ?? 0)));
@@ -450,8 +453,21 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
    * Conditions name cycles relative to the step's own ("this cycle", "previous cycle"). Steps and devices of another
    * subsystem run their own cycles: for them, "this cycle" means that subsystem's newest cycle.
    */
+  // "same part" links: follow the part through the buffers (simulation.crossSubsystem: samePart)
+  const samePart = project.simulation.crossSubsystem === "samePart";
+  const offsets = samePart ? partOffsets(project, info) : [];
   const remap = (seq: number, part: number, otherSeq: number | undefined, p: number) =>
-    !multi || otherSeq === undefined || otherSeq === seq ? p : currentCycle(otherSeq) - (part - p);
+    !multi || otherSeq === undefined || otherSeq === seq
+      ? p
+      : samePart
+        ? p + offsets[seq]! - offsets[otherSeq]!
+        : currentCycle(otherSeq) - (part - p);
+  // A shared device's moments ("after RB1.done") are kept in its own subsystem's cycle numbers, whichever subsystem
+  // commanded it, so they are read back for the right part.
+  const momentPart = (b: BlockRT, seq: number, part: number) => {
+    const home = blockSeq.get(b.m.id);
+    return home === undefined || home === seq ? part : remap(seq, part, home, part);
+  };
   const seqOfMoment = (key: string) =>
     key.startsWith("step:") ? info.seqOfStep[stepIndex.get(key.slice(5, key.lastIndexOf(".")))!] : blockSeq.get(key.split(".")[0]!);
 
@@ -468,7 +484,8 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     stepStatus: (id, p) => {
       const i = stepIndex.get(id)!;
       const q = remap(seq, part, info.seqOfStep[i], p);
-      return q < 0 ? "none" : rt[q]![i]!.status;
+      // a cycle the other subsystem has not got to (beyond its run): not started
+      return q < 0 ? "none" : (rt[q]?.[i]?.status ?? "pending");
     },
     momentTime: (key, p) => moments.get(`${key}#${remap(seq, part, seqOfMoment(key), p)}`),
     delayMs,
@@ -538,6 +555,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
   const runAction = (b: BlockRT, step: StepRT, call: Call) => {
     const action = b.m.def.actions.find((a) => a.id === call.action)!;
     const part = step.part;
+    const mpart = momentPart(b, step.seq, part);
     const target = call.to === undefined ? undefined : typeof call.to === "number" ? call.to : b.m.positions[call.to]!;
     call.status = "running";
     call.startedAt = now;
@@ -547,7 +565,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       b.commanded = target;
       record(part, "state", `${b.m.id}.commanded`, target);
     }
-    moment(`${key}.started`, part);
+    moment(`${key}.started`, mpart);
 
     const alreadyThere =
       (action.skipWhen === "inEndState" && b.state === action.endState) ||
@@ -565,8 +583,8 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       }
     }
     if (alreadyThere) {
-      for (const e of action.events) moment(`${key}.${e.id}`, part);
-      moment(`${key}.done`, part);
+      for (const e of action.events) moment(`${key}.${e.id}`, mpart);
+      moment(`${key}.done`, mpart);
       finishCall(b, step, call);
       return;
     }
@@ -585,9 +603,10 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     const t0 = now - keptMs;
     const runId = ++b.runId;
     /** Schedules fn unless this action is stopped first. Times already passed (kept time) happen now. */
-    const at = (t: number, fn: () => void) => q.push(Math.max(t, now), () => {
-      if (b.runId === runId) fn();
-    });
+    const at = (t: number, fn: () => void) =>
+      q.push(Math.max(t, now), () => {
+        if (b.runId === runId) fn();
+      });
     b.run = { step, call, action: action.id, t0 };
     const phaseTimes = new Map<string, [number, number]>();
     let t = t0;
@@ -627,7 +646,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       });
     }
     for (const e of action.events) {
-      at(atTime(e.at, action, t0, phaseTimes, tEnd, b), () => moment(`${key}.${e.id}`, part));
+      at(atTime(e.at, action, t0, phaseTimes, tEnd, b), () => moment(`${key}.${e.id}`, mpart));
     }
     for (const s of action.io) {
       at(atTime(s.at, action, t0, phaseTimes, tEnd, b), () => {
@@ -638,7 +657,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     at(tEnd, () => {
       if (action.endState) setState(b, action.endState, part);
       else if (action.during) setState(b, stateBefore, part);
-      moment(`${key}.done`, part);
+      moment(`${key}.done`, mpart);
       finishCall(b, step, call);
     });
   };
@@ -700,6 +719,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
    * Reset: also clears the kept time, and always applies its end state and outputs.
    */
   const actNow = (b: BlockRT, act: Action, part: number, step?: StepRT, call?: Call) => {
+    const mpart = step ? momentPart(b, step.seq, part) : part;
     const target = (act.stops ?? act.resets)!;
     const runDef = b.m.def.actions.find((a) => a.id === target)!;
     const retain = runDef.retainWhen ? b.m.bool[runDef.retainWhen] === true : false;
@@ -709,7 +729,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       call.startedAt = now;
     }
     record(part, "action-start", key);
-    moment(`${key}.started`, part);
+    moment(`${key}.started`, mpart);
     const running = b.run && b.run.action === target ? b.run : undefined;
     if (running) {
       b.runId++;
@@ -731,7 +751,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
       }
     }
     record(part, "action-done", key);
-    moment(`${key}.done`, part);
+    moment(`${key}.done`, mpart);
     if (call && step) {
       call.status = "done";
       call.doneAt = now;
@@ -765,7 +785,10 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
 
   // ---- buffers: part handoff between subsystems
   const buffers = new Map(
-    (project.buffers ?? []).map((bf) => [bf.id, { def: bf, count: bf.initial, reserved: 0, levels: [[0, bf.initial]] as [number, number][] }]),
+    (project.buffers ?? []).map((bf) => [
+      bf.id,
+      { def: bf, count: bf.initial, reserved: 0, levels: [[0, bf.initial]] as [number, number][] },
+    ]),
   );
   type BufRT = typeof buffers extends Map<string, infer V> ? V : never;
   const seqWaits: SubsystemRun["waits"][] = info.sequences.map(() => []);
@@ -883,7 +906,14 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
                 continue;
               }
               if (s.bufferWait) {
-                seqWaits[s.seq]!.push({ kind: s.bufferWait.kind, buffer: s.bufferWait.buffer, step: s.step.id, cycle: s.part, from: s.bufferWait.from, to: now });
+                seqWaits[s.seq]!.push({
+                  kind: s.bufferWait.kind,
+                  buffer: s.bufferWait.buffer,
+                  step: s.step.id,
+                  cycle: s.part,
+                  from: s.bufferWait.from,
+                  to: now,
+                });
                 s.bufferWait = undefined;
               }
               claimBuffers(s);
@@ -901,9 +931,7 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
                 changed = true;
               }
             }
-            const complete = s.step.completesWhen
-              ? evaluate(s.step.completesWhen, w)
-              : s.calls.every((c) => c.status === "done");
+            const complete = s.step.completesWhen ? evaluate(s.step.completesWhen, w) : s.calls.every((c) => c.status === "done");
             if (complete) {
               if (s.step.completesWhen && now === s.startedAt && s.calls.some((c) => c.status !== "done")) {
                 const w2 = `instant#${s.step.id}`;
@@ -1050,18 +1078,19 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     partsOut,
     partsIn,
     steps: rt.flatMap((p) =>
-      p.filter((s) => !s.extra).map((s) => ({
-        ...(multi ? { subsystem: info.sequences[s.seq]!.id } : {}),
-        step: s.step.id,
-        name: s.step.id,
-        part: s.part,
-        readyAt: s.readyAt,
-        startedAt: s.startedAt,
-        doneAt: s.doneAt,
-        waitMs:
-          s.readyAt !== undefined && s.startedAt !== undefined ? Math.max(0, s.startedAt - s.readyAt - reactionMs) : 0,
-        waitedFor: s.waitedFor,
-      })),
+      p
+        .filter((s) => !s.extra)
+        .map((s) => ({
+          ...(multi ? { subsystem: info.sequences[s.seq]!.id } : {}),
+          step: s.step.id,
+          name: s.step.id,
+          part: s.part,
+          readyAt: s.readyAt,
+          startedAt: s.startedAt,
+          doneAt: s.doneAt,
+          waitMs: s.readyAt !== undefined && s.startedAt !== undefined ? Math.max(0, s.startedAt - s.readyAt - reactionMs) : 0,
+          waitedFor: s.waitedFor,
+        })),
     ),
     actions,
     trace,
@@ -1077,12 +1106,25 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
           waits: [
             ...seqWaits[k]!,
             ...rt.flatMap((p) =>
-              p.filter((x) => x.seq === k && x.bufferWait).map((x) => ({ kind: x.bufferWait!.kind, buffer: x.bufferWait!.buffer, step: x.step.id, cycle: x.part, from: x.bufferWait!.from })),
+              p
+                .filter((x) => x.seq === k && x.bufferWait)
+                .map((x) => ({
+                  kind: x.bufferWait!.kind,
+                  buffer: x.bufferWait!.buffer,
+                  step: x.step.id,
+                  cycle: x.part,
+                  from: x.bufferWait!.from,
+                })),
             ),
           ].sort((a, b) => a.from - b.from),
         }))
       : [],
-    buffers: [...buffers.values()].map((bf) => ({ id: bf.def.id, name: bf.def.name ?? bf.def.id, capacity: bf.def.capacity, levels: bf.levels })),
+    buffers: [...buffers.values()].map((bf) => ({
+      id: bf.def.id,
+      name: bf.def.name ?? bf.def.id,
+      capacity: bf.def.capacity,
+      levels: bf.levels,
+    })),
   };
   if (result.status === "stuck") {
     result.stuck = explainStuck();
@@ -1118,7 +1160,8 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
         } else if (s.status === "running") {
           const w = world(s.part, s.seq);
           for (const call of s.calls) {
-            if (call.status === "wait") lines.push(`${label}: ${call.block}.${call.action} waiting for: ${unmet(call.cond!, w).join("; ")}`);
+            if (call.status === "wait")
+              lines.push(`${label}: ${call.block}.${call.action} waiting for: ${unmet(call.cond!, w).join("; ")}`);
             if (call.status === "queued" && call.heldSince !== undefined) {
               lines.push(`${label}: ${call.block}.${call.action} held by interlock: ${call.heldBy}`);
             } else if (call.status === "queued") {
@@ -1138,7 +1181,6 @@ export function simulate(model: MachineModel, options: SimulateOptions = {}): Si
     }
     return { at: now, lines };
   }
-
 }
 
 function mentionsStep(c: Condition, pick: (id: string) => boolean): boolean {
