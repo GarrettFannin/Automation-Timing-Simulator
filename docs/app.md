@@ -112,11 +112,11 @@ device, with rows following the starts-when flow: a step sits below the steps it
 
 1. **Boxes never overlap or touch.** Columns and rows take the real size of each box as shown.
 2. **Lines are kept out of boxes where possible.** Where a line would run behind a box, Arrange tries, and keeps
-   only what helps: putting a box beside the other one of its column, moving a box one row down (still below
+   only what helps: moving a box one row down (still below
    everything it waits for), swapping neighbouring columns, and a wider space between two columns.
 3. **Fewer, narrower columns.** A device's steps share a column, and **a column holds at least 5 boxes**: a
    smaller one joins the neighbour it clashes with least (where both have a box in the same row, one sits above
-   the other). Neighbouring columns are also joined when their steps are in different rows (e.g. "Infeed /
+   the other). Every box of a column is in one straight line: no box steps out beside its column. Neighbouring columns are also joined when their steps are in different rows (e.g. "Infeed /
    Crowder"), and columns are packed close (28 px apart). Narrow wins over a few lines behind boxes. Steps with no
    device (timed gates) go into the column of the step they wait for. A machine whose steps run one after the other
    ends up as one column.

@@ -71,8 +71,7 @@ export function stepLines(project: ProjectFile, indices: number[]): Line[] {
  * Lays the step boxes out as a swim-lane chart: one column per device (the device of its first action, in device
  * list order; steps without one on the left), rows following the starts-when flow. Boxes never overlap: rows and
  * columns take the real size of the boxes (`sizes`, as measured on the chart; estimated otherwise). Where a line would
- * run through a box, the box (or the line's end) steps aside into a second place in its column, if that removes
- * crossings, or moves one row down (still below everything it waits for). Only box positions change. `only`: the subsystems to arrange (all when not given).
+ * run through a box, the box moves one row down (still below everything it waits for). Only box positions change. `only`: the subsystems to arrange (all when not given).
  */
 export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Sizes): ArrangeResult {
   const info = cycleInfo(project);
@@ -227,8 +226,8 @@ export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Size
           value: c.hits * 1000 + c.length * 0.05 + wide * 60 + down * 80 + moved * 150 + width * 0.6,
         };
       };
-      // two boxes of one column in one row: the second goes beside the first, not under it
-      // two boxes of one column in one row start one above the other; the search may put one beside it
+      // two boxes of one column in one row sit one above the other. (Placing a box beside its column, in a second
+      // place, is no longer tried: those half-columns looked like extra columns.)
       let best = score();
       // step aside where that takes lines out of boxes (a few passes; each keeps only what helps)
       for (let pass = 0; pass < 6; pass++) {
@@ -238,7 +237,7 @@ export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Size
         const rnd = () => (r = (r * 48271) % 2147483647) / 2147483647;
         const visit = seed ? [...order].sort(() => rnd() - 0.5) : order;
         for (const i of visit) {
-          for (const m of [side, lower]) {
+          for (const m of [lower]) {
             m.set(i, m.get(i) === 1 ? 0 : 1);
             const s = score();
             if (s.value < best.value - 1e-6) {

@@ -38,11 +38,16 @@ steps:
     // A's two steps share a column; the gate (no device) has no row of its own to take, so it joins a column
     expect(at("s1").x).toBe(at("s3").x);
     expect(r.lanes.length).toBeLessThanOrEqual(2);
-    expect(at("s2").y).toBe(at("s3").y);
+    // s2 and s3 are in the same row; in one column they stack, in two they sit level
+    expect(at("s3").y).toBeGreaterThan(at("s1").y);
     expect(at("s2").y).toBeGreaterThan(at("s1").y);
     expect(at("gate").y).toBeGreaterThan(at("s2").y);
+    // every box of a column is in one straight line
+    expect(new Set(r.project.steps.map((x) => x.layout!.x)).size).toBe(r.lanes.length);
     expect(r.project.steps.map(({ layout, ...s }) => s)).toEqual(p.steps.map(({ layout, ...s }) => s));
-    expect(check(r.project)).toEqual({ hits: 0, overlaps: 0 });
+    // 4 steps: one column (fewer than 5 boxes never get a column of their own); one line passes s2
+    expect(check(r.project).overlaps).toBe(0);
+    expect(r.lanes).toHaveLength(1);
   });
 
   it("no boxes overlap; on the small examples lines run behind far fewer boxes", () => {

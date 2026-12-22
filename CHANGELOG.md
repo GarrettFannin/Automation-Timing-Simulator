@@ -2,6 +2,14 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.21.02
+
+- **Arrange** (step chart): every box of a column is in one straight line. A box is no longer placed beside its
+  column to keep a line clear (those half-columns read as extra, nearly empty columns). Your mast cell file: 6
+  straight columns and about 1600 px wide (was 12 positions, about 3400 px). More lines now pass behind boxes
+  (about 45); the message gives the count.
+- No change to files or results.
+
 ## 00.21.01
 
 - **Arrange** (step chart): new rule, **a column holds at least 5 boxes**. A smaller column joins the neighbour it
