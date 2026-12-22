@@ -107,12 +107,18 @@ importing back without changes changes nothing.
 
 ## Arranging the step chart and the device diagram
 
+**Lines on the step chart** are drawn square and run in the gaps: out of the bottom of a box, along the gap under
+its row, down the gap beside a column, along the gap above the target's row, into the top of the target. They go
+round boxes they do not join. Several lines leaving (or entering) one box use different points along its edge,
+and lines sharing a gap are spread across it, so they do not lie on top of each other. Previous-cycle lines go
+round the right-hand side. The lines follow the boxes when you drag them.
+
 **▦ Arrange** on the step chart (a subsystem, or a machine without subsystems) moves the step boxes into columns by
 device, with rows following the starts-when flow: a step sits below the steps it waits for. The rules, in order:
 
 1. **Boxes never overlap or touch.** Columns and rows take the real size of each box as shown.
-2. **Lines are kept out of boxes where possible.** Where a line would run behind a box, Arrange tries, and keeps
-   only what helps: moving a box one row down (still below
+2. **Lines are kept out of boxes, and off each other, where possible**, as the chart draws them. Arrange tries,
+   and keeps only what helps: moving a box one row down (still below
    everything it waits for), swapping neighbouring columns, and a wider space between two columns.
 3. **Fewer, narrower columns.** A device's steps share a column, and **a column holds at least 5 boxes**: a
    smaller one joins the neighbour it clashes with least (where both have a box in the same row, one sits above

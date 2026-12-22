@@ -4,9 +4,29 @@ import { cycleInfo } from "../engine/cycle.js";
 import { callTarget } from "../validateProject.js";
 import { flowLevels } from "./flowNumbers.js";
 import { type Box, type Line, layoutCost } from "./layout.js";
+import { overlappingRuns, routeAll, routeHits } from "./route.js";
+
+/**
+ * How a step chart layout looks with its lines drawn as the chart draws them (square, in the gaps): lines through
+ * boxes they do not join, lines lying on top of each other, and total line length.
+ */
+export function stepLayoutCost(boxes: Map<string, Box>, lines: Line[]): { hits: number; overlaps: number; length: number } {
+  const rl = lines.map((l) => ({ key: `${l.from}>${l.to}`, from: l.from, to: l.to, kind: l.kind === "side" ? ("side" as const) : ("down" as const) }));
+  const routes = routeAll(rl, boxes);
+  let hits = 0;
+  let length = 0;
+  for (const l of rl) {
+    const pts = routes.get(l.key);
+    if (!pts) continue;
+    const others = [...boxes].filter(([id]) => id !== l.from && id !== l.to).map(([, b]) => b);
+    hits += routeHits(pts, others);
+    for (let k = 1; k < pts.length; k++) length += Math.abs(pts[k]!.x - pts[k - 1]!.x) + Math.abs(pts[k]!.y - pts[k - 1]!.y);
+  }
+  return { hits, overlaps: overlappingRuns([...routes.values()]), length };
+}
 
 /** Space between device columns and between rows, px. */
-export const GAP_X = 28;
+export const GAP_X = 44;
 /** A wider space between two columns, used only where it takes lines out of boxes. */
 const GAP_X_WIDE = 50;
 /** A column holds at least this many boxes (unless the subsystem has fewer). */
@@ -212,7 +232,7 @@ export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Size
       };
       const score = () => {
         const boxes = place();
-        const c = layoutCost(boxes, lines);
+        const c = stepLayoutCost(boxes, lines);
         const wide = [...side.values()].filter((v) => v === 1).length;
         const down = [...lower.values()].filter((v) => v === 1).length;
         // columns out of device-list order cost a little, so they move only to take lines out of boxes
@@ -223,7 +243,7 @@ export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Size
         return {
           boxes,
           hits: c.hits,
-          value: c.hits * 1000 + c.length * 0.05 + wide * 60 + down * 80 + moved * 150 + width * 0.6,
+          value: c.hits * 1000 + c.overlaps * 250 + c.length * 0.05 + wide * 60 + down * 80 + moved * 150 + width * 1,
         };
       };
       // two boxes of one column in one row sit one above the other. (Placing a box beside its column, in a second
@@ -298,7 +318,7 @@ export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Size
       return { best, lanes: [...lanes], order };
     };
     // small charts can afford more starts
-    const starts = seq.indices.length > 40 ? 2 : 4;
+    const starts = seq.indices.length > 40 ? 1 : 3;
     const tries = ([0, 1, 2] as const).flatMap((v) => Array.from({ length: starts }, (_, k) => attempt(v, k)));
     // compare all on the same terms: lines behind boxes first, then width
     const fair = (t: (typeof tries)[number]) => t.best.hits * 1000 + Math.max(...[...t.best.boxes.values()].map((b) => b.x + b.w)) * 2;

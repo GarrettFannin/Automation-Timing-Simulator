@@ -13,7 +13,12 @@ import {
   type NodeProps,
   type OnNodesChange,
   type Connection,
+  type EdgeProps,
+  BaseEdge,
+  BezierEdge,
 } from "@xyflow/react";
+import { labelPoint, roundedPath, routeAll, type RouteLine } from "../../src/edit/route.js";
+import type { Box, Pt } from "../../src/edit/layout.js";
 import { describeCondition } from "../../src/schema/condition.js";
 import { type Step, handoff } from "../../src/schema/project.js";
 import { cycleInfo } from "../../src/engine/cycle.js";
@@ -129,6 +134,31 @@ function EndBox({ data, selected }: NodeProps<EndNode>) {
 }
 
 const nodeTypes = { step: StepBox, end: EndBox };
+
+/** A line drawn square through the gaps between boxes (points worked out from the boxes, see src/edit/route.ts). */
+function RoutedEdge(props: EdgeProps) {
+  const pts = (props.data as { points?: Pt[] } | undefined)?.points;
+  if (!pts || pts.length < 2) return <BezierEdge {...props} />;
+  const at = labelPoint(pts);
+  return (
+    <BaseEdge
+      id={props.id}
+      path={roundedPath(pts)}
+      markerEnd={props.markerEnd}
+      style={props.style}
+      interactionWidth={14}
+      label={props.label}
+      labelX={at.x}
+      labelY={at.y}
+      labelStyle={props.labelStyle}
+      labelShowBg={props.labelShowBg ?? true}
+      labelBgStyle={props.labelBgStyle}
+      labelBgPadding={props.labelBgPadding ?? [3, 1]}
+      labelBgBorderRadius={props.labelBgBorderRadius ?? 3}
+    />
+  );
+}
+const edgeTypes = { routed: RoutedEdge };
 
 export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
   const { project, update, select, selection, notify, scope, docId } = useStore();
@@ -260,7 +290,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
     return Math.max(40, loopX - minX + 50);
   }, [list, seq]);
 
-  const edges: (Edge | BuiltInEdge)[] = useMemo(() => {
+  const baseEdges: (Edge | BuiltInEdge)[] = useMemo(() => {
     const out: (Edge | BuiltInEdge)[] = [
       { id: "__start-edge", source: "__start", target: list[0]!.id, className: "edge-cycle", markerEnd: { type: MarkerType.ArrowClosed } },
       // the other entry steps (they wait for no step of the same cycle) also start from Start
@@ -362,6 +392,26 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
     return out;
   }, [list, inList, selection, seq, loopOffset, project.steps]);
 
+  // lines between steps drawn square in the gaps, worked out from where the boxes are now (also while dragging)
+  const edges: (Edge | BuiltInEdge)[] = useMemo(() => {
+    const boxes = new Map<string, Box>();
+    for (const n of nodes) {
+      const w = n.measured?.width;
+      const h = n.measured?.height;
+      if (w && h) boxes.set(n.id, { x: n.position.x, y: n.position.y, w, h });
+    }
+    const lines: RouteLine[] = [];
+    for (const e of baseEdges) {
+      if (e.source.startsWith("__") || e.target.startsWith("__")) continue;
+      lines.push({ key: `${e.source}>${e.target}`, from: e.source, to: e.target, kind: e.sourceHandle === "prev-out" ? "side" : "down" });
+    }
+    const routes = routeAll(lines, boxes);
+    return baseEdges.map((e) => {
+      const pts = routes.get(`${e.source}>${e.target}`);
+      return pts ? ({ ...e, type: "routed", data: { ...(e.data ?? {}), points: pts } } as Edge) : e;
+    });
+  }, [baseEdges, nodes]);
+
   const onNodesChange: OnNodesChange<ChartNode> = (changes) => setNodes((ns) => changes.applyTo(ns));
 
   const onConnect = (c: Connection) => {
@@ -397,6 +447,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       onNodesChange={onNodesChange}
       onConnect={onConnect}
       onNodeDragStop={(_e, _n, dragged) =>

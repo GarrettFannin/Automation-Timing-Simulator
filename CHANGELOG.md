@@ -2,6 +2,18 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.21.03
+
+- **Step chart lines are drawn square, in the gaps between boxes**: out of the bottom of a box, along the gap
+  under its row, down the gap beside a column, along the gap above the target's row, into the top of the target.
+  They go round boxes they do not join. Lines leaving or entering one box use different points along its edge,
+  and lines sharing a gap are spread across it. Previous-cycle lines go round the right-hand side. They follow
+  the boxes while you drag.
+- **Arrange** scores layouts with the lines as drawn: lines through boxes they do not join first, then lines
+  lying on top of each other, then width. Columns are 44 px apart to leave room for the lines. Your mast cell
+  file: 5 columns, about 1300 px wide, no line through a box.
+- No change to files or results.
+
 ## 00.21.02
 
 - **Arrange** (step chart): every box of a column is in one straight line. A box is no longer placed beside its

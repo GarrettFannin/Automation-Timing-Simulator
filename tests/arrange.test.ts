@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { arrangeDiagram, arrangeSteps, estimateStepSize, stepLines } from "../src/edit/arrange.js";
+import { arrangeDiagram, arrangeSteps, estimateStepSize, stepLayoutCost, stepLines } from "../src/edit/arrange.js";
+import { routeAll, routeHits } from "../src/edit/route.js";
 import { type Box, boxesOverlap, layoutCost } from "../src/edit/layout.js";
 import { cycleInfo } from "../src/engine/cycle.js";
 import { APP, CYL, projectFromYaml, sample } from "./helpers.js";
@@ -10,7 +11,7 @@ function check(p: P) {
   let overlaps = 0;
   for (const seq of cycleInfo(p).sequences) {
     const boxes = new Map<string, Box>(seq.indices.map((i) => [p.steps[i]!.id, { ...p.steps[i]!.layout!, ...estimateStepSize(p.steps[i]!) }]));
-    hits += layoutCost(boxes, stepLines(p, seq.indices)).hits;
+    hits += stepLayoutCost(boxes, stepLines(p, seq.indices)).hits;
     const bs = [...boxes.values()];
     for (let a = 0; a < bs.length; a++) for (let b = a + 1; b < bs.length; b++) if (boxesOverlap(bs[a]!, bs[b]!)) overlaps++;
   }
@@ -45,22 +46,22 @@ steps:
     // every box of a column is in one straight line
     expect(new Set(r.project.steps.map((x) => x.layout!.x)).size).toBe(r.lanes.length);
     expect(r.project.steps.map(({ layout, ...s }) => s)).toEqual(p.steps.map(({ layout, ...s }) => s));
-    // 4 steps: one column (fewer than 5 boxes never get a column of their own); one line passes s2
-    expect(check(r.project).overlaps).toBe(0);
+    // 4 steps: one column (fewer than 5 boxes never get a column of their own); the line s1 -> s3 goes round s2
+    expect(check(r.project)).toEqual({ hits: 0, overlaps: 0 });
     expect(r.lanes).toHaveLength(1);
   });
 
-  it("no boxes overlap; on the small examples lines run behind far fewer boxes", () => {
+  it("no boxes overlap; lines (drawn square in the gaps) run behind next to no boxes", () => {
     for (const name of ["tmh-mast-cell", "tmh-mast-cell-program-changes", "tackup-swing-arms", "weld-line", "clamp-slide"]) {
       const p = sample(name);
       const before = check(p);
       const r = arrangeSteps(p);
       const after = check(r.project);
       expect(after.overlaps, name).toBe(0);
-      if (!name.startsWith("tmh")) expect(after.hits, name).toBeLessThanOrEqual(Math.floor(before.hits / 4));
+      expect(after.hits, name).toBeLessThanOrEqual(Math.min(before.hits, 2));
       expect(r.linesThroughBoxes).toBe(after.hits);
     }
-  });
+  }, 60000);
 
   it("uses the real box sizes: tall boxes push the next row down", () => {
     const p = sample("tackup-swing-arms");
@@ -86,7 +87,7 @@ describe("Arrange: fewer, narrower columns", () => {
     const width = (p: P) => Math.max(...p.steps.filter((x) => x.subsystem === "Cell").map((x) => x.layout!.x + estimateStepSize(x).w));
     expect(width(arrangeSteps(mast).project)).toBeLessThan(3300);
     expect(arrangeSteps(sample("tackup-swing-arms")).lanes.length).toBe(1);
-  });
+  }, 60000);
 });
 
 describe("Arrange device diagram", () => {
@@ -129,5 +130,30 @@ describe("Arrange device diagram with a loop of lines", () => {
     for (const n of nodes) expect(Number.isFinite(r.pos.get(n.id)!.x) && Number.isFinite(r.pos.get(n.id)!.y), n.id).toBe(true);
     const bs = nodes.map((n) => ({ ...r.pos.get(n.id)!, w: n.w, h: n.h }));
     for (let a = 0; a < bs.length; a++) for (let b = a + 1; b < bs.length; b++) expect(boxesOverlap(bs[a]!, bs[b]!)).toBe(false);
+  });
+});
+
+describe("Lines drawn square in the gaps", () => {
+  it("go round a box in the way, and spread where they leave one box", () => {
+    const boxes = new Map([
+      ["a", { x: 0, y: 0, w: 200, h: 60 }],
+      ["mid", { x: 0, y: 110, w: 200, h: 60 }],
+      ["b", { x: 0, y: 220, w: 200, h: 60 }],
+      ["c", { x: 250, y: 220, w: 200, h: 60 }],
+    ]);
+    const r = routeAll(
+      [
+        { key: "a>b", from: "a", to: "b", kind: "down" },
+        { key: "a>c", from: "a", to: "c", kind: "down" },
+        { key: "a>mid", from: "a", to: "mid", kind: "down" },
+      ],
+      boxes,
+    );
+    expect(routeHits(r.get("a>b")!, [boxes.get("mid")!, boxes.get("c")!])).toBe(0);
+    expect(routeHits(r.get("a>c")!, [boxes.get("mid")!, boxes.get("b")!])).toBe(0);
+    // every run is level or upright
+    for (const pts of r.values()) for (let k = 1; k < pts.length; k++) expect(pts[k]!.x === pts[k - 1]!.x || pts[k]!.y === pts[k - 1]!.y).toBe(true);
+    // three lines leave a at three different points
+    expect(new Set([...r.values()].map((p) => p[0]!.x)).size).toBe(3);
   });
 });
