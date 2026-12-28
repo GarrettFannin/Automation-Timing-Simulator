@@ -2,6 +2,45 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.22.07
+
+Display only; files and results are unchanged.
+
+- **Step table like the step boxes**: the step's row is shaded as its header; a step's other actions are
+  indented under it (↳), and every Device cell has the device type's colour stripe.
+- Two columns from the last run, next to Time (s): **Ran (s)**, how long the action ran, and **Late (s)**, how
+  long after its step it started (hover for why). Shown only after a run, grey after an edit, not exported.
+  Hover on Start (s) shows how long the step took.
+- New example **Weld fixture, several actions per step**: locate and clamp (three cylinders, the clamps after
+  the locating pin is clear), a check gate, weld with gas purge and fume extraction, cool while the robot goes
+  home, unclamp then pull the pin.
+
+## 00.22.06
+
+Display only; files and results are unchanged.
+
+- **Step boxes as a header and its actions.** The header is the step: number, title, its time in the last run,
+  and the conditions on other subsystems or signals. Under it, indented, one line per action: a stripe in the
+  device type's colour (Motion, Process, Operator, ...), Device.action, what it does, and its time: the time it is
+  set to before a run (≈ where it depends on travel), the time it ran after a run, with "+1.8" when it started
+  late (hover for why: device busy with which step, or held by its interlock). Times turn grey when the machine
+  has changed since the run.
+- A step with no actions says "Gate: no time". A step with its own completion condition says "Ends when: ...".
+- Long texts stay on one line ("…"; the whole text on hover), so most boxes are shorter than before.
+- **⊟ Collapse all** on the step chart: each step on one line (title, devices, time). Box positions stay.
+
+## 00.22.05
+
+Excel only; project files and results are unchanged.
+
+- **Renaming in Excel**: a hidden *Key (do not edit)* column on the Steps and Devices sheets keeps each title as
+  exported. A title changed in Excel is imported as a rename, everywhere (lines, interlocks, other subsystems,
+  Starts when cells still using the old name), not as a new step plus a missing one. Swaps work; a rename onto an
+  existing name is refused and that step is not offered for deletion; a copied row is a new step.
+- **The Devices sheet is read back**: Description, Subsystem, Shared, Positions (`home=0; work=2500`) and Settings
+  (`extend_time=900/1000/1200`), and new devices of any type. Bad values are listed and not imported.
+- The Devices sheet exports positions with their values, the Shared flag and all settings.
+
 ## 00.22.04
 
 Arrange only; files and results are unchanged.

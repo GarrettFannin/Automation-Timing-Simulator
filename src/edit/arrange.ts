@@ -62,11 +62,10 @@ export function laneOf(step: Step): string {
 
 /** Box size when the chart has not measured it: about what the step box shows. */
 export function estimateStepSize(step: Step): { w: number; h: number } {
-  const labelled = step.actions.filter((a) => typeof a !== "string" && a.label).length;
-  return {
-    w: 220,
-    h: 62 + 20 * step.actions.length + 16 * labelled + (step.name ? 16 : 0) + (step.partLoaded || step.partComplete ? 22 : 0),
-  };
+  // header (number, title) + one line per action (or the gate line), each on one line since 00.22.06
+  const lines = Math.max(1, step.actions.length) + (step.name ? 1 : 0);
+  const banners = (step.partLoaded ? 1 : 0) + (step.partComplete ? 1 : 0) + (step.takesFrom ? 1 : 0) + (step.putsInto ? 1 : 0);
+  return { w: 220, h: 40 + 18 * lines + 20 * banners };
 }
 
 /** The lines the step chart draws between steps of one sequence. */

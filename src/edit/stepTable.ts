@@ -15,7 +15,26 @@ import { type Cell, type SheetOut, writeXlsx } from "../io/xlsx.js";
  * Excel and by Excel import / export. Every function returns a new project; nothing is changed in place.
  */
 
-export type ColKey = "no" | "start" | "waited" | "subsystem" | "id" | "description" | "device" | "action" | "to" | "time" | "min" | "max" | "does" | "startsWhen" | "notes";
+export type ColKey =
+  | "no"
+  | "start"
+  | "waited"
+  | "subsystem"
+  | "id"
+  | "description"
+  | "device"
+  | "action"
+  | "to"
+  | "time"
+  | "ran"
+  | "late"
+  | "min"
+  | "max"
+  | "does"
+  | "startsWhen"
+  | "notes";
+/** Columns from the last run (shown only after a run; not exported, not read back). */
+export const RUN_COLUMNS: ColKey[] = ["start", "waited", "ran", "late"];
 
 export interface Column {
   key: ColKey;
@@ -57,6 +76,16 @@ export const COLUMNS: Column[] = [
   { key: "action", title: "Action", step: false, px: 90, xl: 11, hint: "One of the device's actions (move, work, extend...)" },
   { key: "to", title: "To", step: false, px: 70, xl: 9, hint: "Moves: a named position or mm" },
   { key: "time", title: "Time (s)", step: false, px: 70, xl: 9, hint: "This action's time in this step, seconds (typical). Empty: the device's own value" },
+  { key: "ran", title: "Ran (s)", step: false, readOnly: true, px: 62, xl: 8, hint: "From the last run: how long this action ran in a steady cycle" },
+  {
+    key: "late",
+    title: "Late (s)",
+    step: false,
+    readOnly: true,
+    px: 62,
+    xl: 8,
+    hint: "From the last run: how long after its step started the action began (device busy, held by an interlock, or its own start condition). Hover for why",
+  },
   { key: "min", title: "Min (s)", step: false, px: 62, xl: 8, hint: "Optional: shortest time, seconds" },
   { key: "max", title: "Max (s)", step: false, px: 62, xl: 8, hint: "Optional: longest time, seconds" },
   { key: "does", title: "Does", step: false, px: 190, xl: 32, hint: "What the action does here, in words" },
@@ -79,6 +108,8 @@ export interface Row {
   needsTarget: boolean;
   /** the device's own time, seconds, shown greyed when the step gives none */
   defaultTime?: string;
+  /** the device type's category (Motion, Process, Operator...), for its colour */
+  cat?: string;
 }
 
 // ------------------------------------------------------------------ numbers
@@ -275,12 +306,15 @@ export function tableRows(project: ProjectFile, library: BlockLibrary, stepIds?:
         timed: !!info?.timed,
         needsTarget: !!info?.needsTarget,
         defaultTime: info?.defaultTime,
+        ...(info?.def ? { cat: info.def.category } : {}),
         cells: {
           ...(a === 0 ? stepCells : blank),
           device: info?.t.block ?? "",
           action: info?.t.action ?? "",
           to: info?.t.to !== undefined ? String(info.t.to) : "",
           time: r ? secText(r.typ) : "",
+          ran: "",
+          late: "",
           min: r && (r.min !== r.typ || r.max !== r.typ) ? secText(r.min) : "",
           max: r && (r.min !== r.typ || r.max !== r.typ) ? secText(r.max) : "",
           does: c?.label ?? "",
@@ -573,6 +607,47 @@ export function pasteCells(
 
 export const SHEET_STEPS = "Steps";
 const CODE_TITLE = "Condition (do not edit)";
+/** Hidden column: the step's (device's) title when exported, so a title changed in Excel is read as a rename. */
+const KEY_TITLE = "Key (do not edit)";
+export const SHEET_DEVICES = "Devices";
+const DEVICE_HEADER = ["Device", "Type", "Actions", "Positions", "Description", "Subsystem", "Shared", "Settings", KEY_TITLE];
+
+/** A device's settings as text: "task_time=1000; extend_time=900/1000/1200; cushion=yes" (as in the app: ms, mm). */
+export function settingsText(params: Record<string, RangeInput | boolean>): string {
+  return Object.entries(params)
+    .map(([k, v]) => `${k}=${typeof v === "boolean" ? (v ? "yes" : "no") : typeof v === "number" ? v : v.min === v.typ && v.typ === v.max ? v.typ : `${v.min}/${v.typ}/${v.max}`}`)
+    .join("; ");
+}
+/** Named positions as text: "home=0; work=2500" (mm). */
+export function positionsText(positions: Record<string, number>): string {
+  return Object.entries(positions)
+    .map(([k, v]) => `${k}=${v}`)
+    .join("; ");
+}
+/** "a=1; b=2/3/4" into pairs; an error names the part it could not read. */
+function pairs(text: string): { pairs: [string, string][]; error?: string } {
+  const out: [string, string][] = [];
+  for (const part of text.split(/[;\n]/).map((x) => x.trim()).filter(Boolean)) {
+    const m = /^([A-Za-z][A-Za-z0-9_]*)\s*[=:]\s*(.+)$/.exec(part);
+    if (!m) return { pairs: out, error: `"${part}" is not name=value` };
+    out.push([m[1]!, m[2]!.trim()]);
+  }
+  return { pairs: out };
+}
+/** "1000", "900/1000/1200" (min/typ/max) into a value; undefined if not numbers in order. */
+function rangeFrom(text: string): RangeInput | undefined {
+  const n = text.split("/").map((x) => Number(x.trim()));
+  if (!n.every((x) => Number.isFinite(x) && x >= 0)) return undefined;
+  if (n.length === 1) return n[0]!;
+  if (n.length === 3 && n[0]! <= n[1]! && n[1]! <= n[2]!) return { min: n[0]!, typ: n[1]!, max: n[2]! };
+  return undefined;
+}
+/** Replaces whole ids in a text (Starts when typed with the old titles). */
+function renameInText(text: string, renames: Map<string, string>): string {
+  if (!renames.size) return text;
+  const re = new RegExp(`(?<![A-Za-z0-9_])(${[...renames.keys()].map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![A-Za-z0-9_])`, "g");
+  return text.replace(re, (m) => renames.get(m) ?? m);
+}
 
 /** The whole machine as an Excel workbook: Steps (one row per action, in list order), Devices, and a Help sheet. */
 export function exportWorkbook(project: ProjectFile, library: BlockLibrary, appVersion: string): Uint8Array {
@@ -582,24 +657,35 @@ export function exportWorkbook(project: ProjectFile, library: BlockLibrary, appV
   for (const s of project.steps) if (!order.includes(s.id)) order.push(s.id);
   const rows = tableRows(project, library, order);
   // Start / Waited for come from a run, not from the machine: not exported
-  const cols = COLUMNS.filter((c) => c.key !== "start" && c.key !== "waited" && (c.key !== "subsystem" || project.subsystems.length));
-  const header: Cell[] = [...cols.map((c) => c.title), CODE_TITLE];
+  const cols = COLUMNS.filter((c) => !RUN_COLUMNS.includes(c.key) && (c.key !== "subsystem" || project.subsystems.length));
+  const header: Cell[] = [...cols.map((c) => c.title), CODE_TITLE, KEY_TITLE];
   const num = (k: ColKey, v: string): Cell => (["time", "min", "max"].includes(k) && v !== "" && Number.isFinite(Number(v)) ? Number(v) : v);
   const body: Cell[][] = rows.map((r) => {
     const s = project.steps[r.stepIndex]!;
-    return [...cols.map((c) => num(c.key, r.cells[c.key])), r.first && r.complexStart && s.startWhen ? JSON.stringify(s.startWhen) : ""];
+    return [...cols.map((c) => num(c.key, r.cells[c.key])), r.first && r.complexStart && s.startWhen ? JSON.stringify(s.startWhen) : "", r.first ? s.id : ""];
   });
   const devices = project.blocks.map((b) => {
     const def = definitionFor(library, b.type);
-    return [b.id, def?.name ?? b.type, (def?.actions ?? []).map((a) => a.id).join(", "), Object.keys(b.positions ?? {}).join(", "), b.label ?? "", b.subsystem ?? ""];
+    return [
+      b.id,
+      def?.name ?? b.type,
+      (def?.actions ?? []).map((a) => a.id).join(", "),
+      positionsText(b.positions ?? {}),
+      b.label ?? "",
+      b.subsystem ?? "",
+      b.shared ? "yes" : "",
+      settingsText(b.params),
+      b.id,
+    ];
   });
   const col = (k: ColKey) => cols.findIndex((c) => c.key === k);
   const steps: SheetOut = {
     name: SHEET_STEPS,
     header: true,
     rows: [header, ...body],
-    widths: [...cols.map((c) => c.xl), 30],
+    widths: [...cols.map((c) => c.xl), 30, 14],
     greyCols: [col("no"), cols.length],
+    hiddenCols: [cols.length + 1],
     lists: [
       ...(project.blocks.length ? [{ col: col("device"), source: `Devices!$A$2:$A$${project.blocks.length + 1}` }] : []),
       ...(project.subsystems.length ? [{ col: col("subsystem"), source: project.subsystems.map((s) => s.id) }] : []),
@@ -611,6 +697,8 @@ export function exportWorkbook(project: ProjectFile, library: BlockLibrary, appV
     ["How to use this sheet"],
     ["One row per action. A step with several actions has more rows: leave Step empty on the extra rows."],
     ["Import it back with Step table > Import from Excel. Steps are matched by Step: changed ones are updated, new ones added."],
+    ["Renaming: type a new title in Step (or Device on the Devices sheet). A hidden column keeps the old one, so the import renames it everywhere, also in Starts when."],
+    ["Devices sheet: Description, Subsystem, Shared (yes / empty), Positions (home=0; work=2500, mm) and Settings (task_time=1000; extend_time=900/1000/1200, ms) are read back. A new row with a Type (as in the Type column) adds a device. Actions is for reference only."],
     ["Columns you delete from the sheet are left as they are in the machine. Steps missing from the sheet are kept unless you choose to delete them."],
     ["Times are in seconds. Empty Time: the device's own value. Min / Max are optional."],
     ["Device: a device from the Devices sheet. A new name becomes a new Robot / task resource on import."],
@@ -629,14 +717,22 @@ export function exportWorkbook(project: ProjectFile, library: BlockLibrary, appV
   ];
   return writeXlsx([
     steps,
-    { name: "Devices", header: true, rows: [["Device", "Type", "Actions", "Positions", "Description", "Subsystem"], ...devices], widths: [18, 24, 30, 24, 40, 14] },
+    {
+      name: SHEET_DEVICES,
+      header: true,
+      rows: [DEVICE_HEADER, ...devices],
+      widths: [18, 24, 30, 24, 40, 14, 8, 60, 14],
+      greyCols: [2],
+      hiddenCols: [8],
+      ...(project.subsystems.length ? { lists: [{ col: 5, source: project.subsystems.map((x) => x.id) }] } : {}),
+    },
     { name: "Help", rows: help, widths: [40, 60] },
   ]);
 }
 
 // ------------------------------------------------------------------ Excel import
 
-const HEADER_ALIASES: Record<string, ColKey | "code"> = {
+const HEADER_ALIASES: Record<string, ColKey | "code" | "key"> = {
   no: "no",
   "#": "no",
   number: "no",
@@ -672,6 +768,8 @@ const HEADER_ALIASES: Record<string, ColKey | "code"> = {
   note: "notes",
   "condition do not edit": "code",
   condition: "code",
+  "key do not edit": "key",
+  key: "key",
 };
 const normHeader = (h: string) =>
   h
@@ -688,10 +786,12 @@ export interface ImportResult {
   /** steps of the machine not in the sheet (kept) */
   missing: string[];
   problems: string[];
+  /** steps renamed in the sheet, "old -> new" */
+  renamed: string[];
 }
 
 /** The columns a header row names, or an error if it has no Step column. */
-export function headerColumns(header: string[]): { cols: (ColKey | "code" | undefined)[]; error?: string } {
+export function headerColumns(header: string[]): { cols: (ColKey | "code" | "key" | undefined)[]; error?: string } {
   const cols = header.map((h) => HEADER_ALIASES[normHeader(h)]);
   if (!cols.includes("id")) return { cols, error: 'No "Step" column found. The first row of the sheet must have the column titles (Step, Device, Action, Time (s), Starts when...).' };
   return { cols };
@@ -702,19 +802,34 @@ export function headerColumns(header: string[]): { cols: (ColKey | "code" | unde
  * added after the step above them in the sheet. Only the columns in the sheet are changed. Devices not in the
  * machine become Robot / task resources. Steps not in the sheet are listed in `missing` and kept.
  */
-export function importRows(project: ProjectFile, library: BlockLibrary, config: DefaultsFile | undefined, rows: string[][]): ImportResult {
+export function importRows(
+  project: ProjectFile,
+  library: BlockLibrary,
+  config: DefaultsFile | undefined,
+  rows: string[][],
+  /** devices renamed on the Devices sheet (read first): old names in Device and Starts when cells follow */
+  deviceRenames: Map<string, string> = new Map(),
+): ImportResult {
   const problems: string[] = [];
   const created: string[] = [];
   const updated: string[] = [];
   const newDevices: string[] = [];
   const hi = rows.findIndex((r) => r.some((c) => c.trim()));
-  if (hi < 0) return { project, created, updated, newDevices, missing: [], problems: ["The sheet is empty."] };
+  if (hi < 0) return { project, created, updated, newDevices, missing: [], problems: ["The sheet is empty."], renamed: [] };
   const { cols, error } = headerColumns(rows[hi]!);
-  if (error) return { project, created, updated, newDevices, missing: [], problems: [error] };
-  const has = (k: ColKey | "code") => cols.includes(k);
-  const val = (r: string[], k: ColKey | "code") => {
+  if (error) return { project, created, updated, newDevices, missing: [], problems: [error], renamed: [] };
+  const has = (k: ColKey | "code" | "key") => cols.includes(k);
+  const rawVal = (r: string[], k: ColKey | "code" | "key") => {
     const i = cols.indexOf(k);
     return i >= 0 ? (r[i] ?? "").trim() : undefined;
+  };
+  // names typed with the old titles of renamed things follow the rename (filled in below for steps)
+  const textRenames = new Map(deviceRenames);
+  const val = (r: string[], k: ColKey | "code" | "key") => {
+    const v = rawVal(r, k);
+    if (v === undefined || !textRenames.size) return v;
+    if (k === "device") return [...deviceRenames].find(([o]) => o.toLowerCase() === v.toLowerCase())?.[1] ?? v;
+    return k === "startsWhen" ? renameInText(v, textRenames) : v;
   };
   // group lines into steps: a line with a Step starts one, a line without Step but with action cells adds an action
   interface SheetStep {
@@ -741,6 +856,41 @@ export function importRows(project: ProjectFile, library: BlockLibrary, config: 
   }
 
   let p = clone(project);
+  // renamed steps: the hidden Key column holds the title the step had when exported
+  const renamed: string[] = [];
+  const skip = new Set<SheetStep>();
+  if (has("key")) {
+    const exists = (id: string) => p.steps.some((x) => x.id === id);
+    const claimed = new Set<string>();
+    for (const s of sheet) if (val(s.first, "key") === cleanId(s.id, "step")) claimed.add(cleanId(s.id, "step"));
+    const wanted = new Map<string, string>();
+    for (const s of sheet) {
+      const k = val(s.first, "key") ?? "";
+      const t = cleanId(s.id, "step");
+      // a copied row (its key already taken) is a new step
+      if (!k || !t || k === t || claimed.has(k) || !exists(k)) continue;
+      claimed.add(k);
+      wanted.set(k, t);
+    }
+    const targets = new Map<string, string>();
+    for (const [k, t] of wanted) {
+      const s = sheet.find((x) => val(x.first, "key") === k && cleanId(x.id, "step") === t)!;
+      if ((exists(t) && !wanted.has(t)) || targets.has(t)) {
+        problems.push(`Row ${s.line}: cannot rename step "${k}" to "${t}": there is already a step "${t}". Row skipped.`);
+        skip.add(s);
+        continue;
+      }
+      targets.set(t, k);
+    }
+    const map = new Map([...targets].map(([t, k]) => [k, t]));
+    if (map.size) {
+      p = renameEverywhere(p, { steps: map });
+      for (const [k, t] of map) {
+        renamed.push(`${k} -> ${t}`);
+        textRenames.set(k, t);
+      }
+    }
+  }
   // devices the machine does not have yet: Robot / task resources
   const robot = [...library.blocks.values()].filter((d) => d.type === "robot").sort((a, b) => b.version - a.version)[0];
   for (const s of sheet)
@@ -770,6 +920,7 @@ export function importRows(project: ProjectFile, library: BlockLibrary, config: 
     else p = r.project;
   };
   for (const s of sheet) {
+    if (skip.has(s)) continue;
     const id = cleanId(s.id, "step");
     if (!id) {
       problems.push(`Row ${s.line}: "${s.id}" cannot be a step title; skipped.`);
@@ -866,12 +1017,14 @@ export function importRows(project: ProjectFile, library: BlockLibrary, config: 
         if (!(cur && describeCondition(cur) === sw)) problems.push(`Row ${s.line} (${id}), Starts when: ${parsed.error} Kept as it was.`);
       }
     }
-    if (!created.includes(id) && JSON.stringify(p.steps.find((x) => x.id === id)) !== before) updated.push(id);
+    if (!created.includes(id) && before !== undefined && JSON.stringify(p.steps.find((x) => x.id === id)) !== before) updated.push(id);
     prev = id;
   }
   const inSheet = new Set(sheet.map((s) => cleanId(s.id, "step")));
+  // a step whose rename was refused is still in the sheet: not offered for deletion
+  for (const s of skip) inSheet.add(val(s.first, "key") ?? "");
   const missing = p.steps.filter((s) => !inSheet.has(s.id)).map((s) => s.id);
-  return { project: p, created, updated, newDevices, missing, problems };
+  return { project: p, created, updated, newDevices, missing, problems, renamed };
 }
 
 /** Removes steps (after an import, the ones not in the sheet, when asked). */
@@ -879,3 +1032,188 @@ export function removeSteps(project: ProjectFile, ids: string[]): ProjectFile {
   return { ...project, steps: project.steps.filter((s) => !ids.includes(s.id)) };
 }
 
+
+// ------------------------------------------------------------------ Excel import: Devices sheet
+
+export interface DeviceImportResult {
+  project: ProjectFile;
+  /** old name -> new name */
+  renames: Map<string, string>;
+  created: string[];
+  updated: string[];
+  /** devices of the machine not on the sheet (kept) */
+  missing: string[];
+  problems: string[];
+}
+
+/**
+ * The Devices sheet back into the machine. Devices are matched by the hidden Key column (the name they had when
+ * exported), else by Device: a changed Device is a rename (everywhere). Description, Subsystem, Shared, Positions and
+ * Settings are read when their column is there; Type and Actions are not changed. A new row adds a device of its Type.
+ */
+export function importDevices(project: ProjectFile, library: BlockLibrary, config: DefaultsFile | undefined, rows: string[][]): DeviceImportResult {
+  const problems: string[] = [];
+  const created: string[] = [];
+  const updated: string[] = [];
+  const renames = new Map<string, string>();
+  const hi = rows.findIndex((r) => r.some((c) => c.trim()));
+  const none = { project, renames, created, updated, missing: [], problems };
+  if (hi < 0) return none;
+  const norm = (h: string) => normHeader(h);
+  const head = rows[hi]!.map(norm);
+  const ix = (name: string) => head.indexOf(norm(name));
+  if (ix("Device") < 0) return { ...none, problems: ['Devices sheet: no "Device" column; not read.'] };
+  const get = (r: string[], name: string) => (ix(name) >= 0 ? (r[ix(name)] ?? "").trim() : undefined);
+  let p = clone(project);
+  const byLower = (id: string) => p.blocks.find((b) => b.id.toLowerCase() === id.toLowerCase());
+  const lines = rows
+    .slice(hi + 1)
+    .map((r, k) => ({ r, line: hi + 2 + k }))
+    .filter(({ r }) => r.some((c) => (c ?? "").trim()));
+  // ---- renames first (all at once, so two devices may swap names)
+  const claimed = new Set<string>();
+  for (const { r } of lines) {
+    const key = get(r, "Key") ?? "";
+    if (key && key === cleanId(get(r, "Device") ?? "", "block")) claimed.add(key);
+  }
+  const wanted = new Map<string, { to: string; line: number }>();
+  for (const { r, line } of lines) {
+    const key = get(r, "Key") ?? "";
+    const to = cleanId(get(r, "Device") ?? "", "block");
+    if (!key || !to || key === to || claimed.has(key) || !p.blocks.some((b) => b.id === key)) continue;
+    claimed.add(key);
+    wanted.set(key, { to, line });
+  }
+  const taken = new Set<string>();
+  const refused = new Set<string>();
+  for (const [key, { to, line }] of [...wanted]) {
+    const clash = p.blocks.some((b) => b.id === to) && !wanted.has(to);
+    if (clash || taken.has(to)) {
+      problems.push(`Devices row ${line}: cannot rename "${key}" to "${to}": there is already a device "${to}". Kept as "${key}".`);
+      wanted.delete(key);
+      refused.add(key);
+      continue;
+    }
+    taken.add(to);
+  }
+  for (const [key, { to }] of wanted) renames.set(key, to);
+  if (renames.size) p = renameEverywhere(p, { blocks: renames });
+  // ---- each row: the device it names (after renames), or a new one
+  const seen = new Set<string>();
+  for (const { r, line } of lines) {
+    const key = get(r, "Key") ?? "";
+    const name = cleanId(get(r, "Device") ?? "", "block");
+    if (!name) {
+      problems.push(`Devices row ${line}: "${get(r, "Device")}" cannot be a device name; skipped.`);
+      continue;
+    }
+    // the rename was refused: leave this row alone
+    if (key && key !== name && refused.has(key)) continue;
+    let b = byLower(name);
+    if (seen.has(name.toLowerCase())) {
+      problems.push(`Devices row ${line}: device "${name}" is on the sheet twice; the first row counts.`);
+      continue;
+    }
+    seen.add(name.toLowerCase());
+    const before = b ? JSON.stringify(b) : undefined;
+    if (!b) {
+      const typeText = (get(r, "Type") ?? "").toLowerCase();
+      const defs = [...library.blocks.values()];
+      const def =
+        defs.filter((d) => d.name.toLowerCase() === typeText || d.type.toLowerCase() === typeText || `${d.type}@${d.version}` === typeText).sort((a, b2) => b2.version - a.version)[0] ??
+        (typeText ? undefined : defs.filter((d) => d.type === "robot").sort((a, b2) => b2.version - a.version)[0]);
+      if (!def) {
+        problems.push(`Devices row ${line}: type "${get(r, "Type")}" is not a device type here; "${name}" not added.`);
+        continue;
+      }
+      b = placeBlock(def, config, p.blocks.map((x) => x.id));
+      b.id = name;
+      const last = p.blocks[p.blocks.length - 1]?.layout;
+      b.layout = { x: (last?.x ?? -300) + 300, y: last?.y ?? 0 };
+      p.blocks.push(b);
+      created.push(name);
+    } else if (get(r, "Type") && definitionFor(library, b.type) && ![definitionFor(library, b.type)!.name.toLowerCase(), b.type.toLowerCase()].includes(get(r, "Type")!.toLowerCase())) {
+      problems.push(`Devices row ${line} (${b.id}): the Type cannot be changed by import; kept as ${definitionFor(library, b.type)!.name}.`);
+    }
+    const def = definitionFor(library, b.type);
+    const desc = get(r, "Description");
+    if (desc !== undefined) {
+      if (desc) b.label = desc;
+      else delete b.label;
+    }
+    const sub = get(r, "Subsystem");
+    if (sub !== undefined && p.subsystems.length) {
+      const s = p.subsystems.find((x) => x.id.toLowerCase() === sub.toLowerCase() || (x.name ?? "").toLowerCase() === sub.toLowerCase());
+      if (!sub) delete b.subsystem;
+      else if (s) b.subsystem = s.id;
+      else problems.push(`Devices row ${line} (${b.id}): no subsystem "${sub}"; kept as it was.`);
+    }
+    const shared = get(r, "Shared");
+    if (shared !== undefined) {
+      if (/^(yes|y|true|1|x)$/i.test(shared)) b.shared = true;
+      else if (!shared || /^(no|n|false|0)$/i.test(shared)) delete b.shared;
+      else problems.push(`Devices row ${line} (${b.id}), Shared: "${shared}" is not yes or no; kept as it was.`);
+    }
+    const pos = get(r, "Positions");
+    if (pos !== undefined) {
+      const pr = pairs(pos);
+      const vals = pr.pairs.map(([k, v]) => [k, Number(v)] as const);
+      const bad = vals.find(([, v]) => !Number.isFinite(v));
+      if (pr.error || bad) problems.push(`Devices row ${line} (${b.id}), Positions: ${pr.error ?? `"${bad![0]}" is not a number of mm`}; kept as they were.`);
+      else if (pos.includes("=") || pos.includes(":") || !pos) b.positions = Object.fromEntries(vals);
+      // (an older sheet lists names only: "home, work"; left as it is)
+    }
+    const set = get(r, "Settings");
+    if (set !== undefined && set) {
+      const pr = pairs(set);
+      if (pr.error) problems.push(`Devices row ${line} (${b.id}), Settings: ${pr.error}; kept as they were.`);
+      else
+        for (const [k, v] of pr.pairs) {
+          const pd = def?.params.find((x) => x.id === k);
+          if (!pd) {
+            problems.push(`Devices row ${line} (${b.id}), Settings: "${k}" is not a setting of ${def?.name ?? b.type}.`);
+            continue;
+          }
+          if (pd.kind === "bool") {
+            if (/^(yes|true|1|on)$/i.test(v)) b.params[k] = true;
+            else if (/^(no|false|0|off)$/i.test(v)) b.params[k] = false;
+            else problems.push(`Devices row ${line} (${b.id}), Settings: ${k} must be yes or no.`);
+            continue;
+          }
+          const rv = rangeFrom(v);
+          if (rv === undefined) problems.push(`Devices row ${line} (${b.id}), Settings: ${k}=${v} is not a number or min/typ/max in order.`);
+          else b.params[k] = rv;
+        }
+    }
+    if (before !== undefined && JSON.stringify(b) !== before) updated.push(b.id);
+  }
+  const onSheet = new Set(lines.map(({ r }) => cleanId(get(r, "Device") ?? "", "block").toLowerCase()));
+  for (const { r } of lines) if (get(r, "Key")) onSheet.add(get(r, "Key")!.toLowerCase());
+  const missing = p.blocks.filter((b) => !onSheet.has(b.id.toLowerCase())).map((b) => b.id);
+  return { project: p, renames, created, updated, missing, problems };
+}
+
+export interface WorkbookImportResult extends ImportResult {
+  devices?: DeviceImportResult;
+}
+
+/**
+ * A workbook back into the machine: the Devices sheet first (renames, settings, new devices), then the Steps sheet
+ * (or the first sheet with a Step column).
+ */
+export function importWorkbook(
+  project: ProjectFile,
+  library: BlockLibrary,
+  config: DefaultsFile | undefined,
+  sheets: { name: string; rows: string[][] }[],
+): WorkbookImportResult {
+  const devSheet = sheets.find((x) => x.name === SHEET_DEVICES);
+  const devices = devSheet ? importDevices(project, library, config, devSheet.rows) : undefined;
+  const stepsSheet =
+    sheets.find((x) => x.name === SHEET_STEPS) ?? sheets.find((x) => x !== devSheet && !headerColumns(x.rows.find((r) => r.some((c) => c.trim())) ?? []).error);
+  const base = devices?.project ?? project;
+  const steps = stepsSheet
+    ? importRows(base, library, config, stepsSheet.rows, devices?.renames)
+    : { project: base, created: [], updated: [], newDevices: [], missing: [], problems: ["No Steps sheet (a sheet with a Step column) found."], renamed: [] };
+  return { ...steps, ...(devices ? { devices, problems: [...devices.problems, ...steps.problems] } : {}) };
+}

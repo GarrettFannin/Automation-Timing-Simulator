@@ -133,3 +133,24 @@ describe("Start and Waited for (step table)", () => {
     expect(t.then.join()).toMatch(/Camera.work held 8\.6 s by its interlock: Weld_RH is working/);
   });
 });
+
+describe("Action times on the step boxes (00.22.06)", () => {
+  it("gives each action its run time and the wait after the step started, with the reason", async () => {
+    const { sample } = await import("./helpers.js");
+    const { simulateAllModes } = await import("../src/engine/results.js");
+    const { stepTimings } = await import("../src/engine/waits.js");
+    const p = sample("tackup-swing-arms");
+    const t = stepTimings(p, simulateAllModes(p, library).results.typ.run);
+    const arms = t.get("arms_in")!;
+    expect(arms.actions.map((a) => `${a.block}.${a.action}`)).toEqual(["SwingArmL.extend", "SwingArmR.extend"]);
+    for (const a of arms.actions) {
+      expect(a.runMs! / 1000).toBeCloseTo(1, 1);
+      expect(a.waitMs / 1000).toBeGreaterThan(1);
+      expect(a.why).toMatch(/interlock/);
+    }
+    const m = sample("tmh-mast-cell");
+    const tm = stepTimings(m, simulateAllModes(m, library).results.typ.run);
+    const pick = tm.get("LH_pick")!;
+    expect(pick.actions[0]!.runMs! / 1000).toBeCloseTo((pick.doneMs! - pick.startMs) / 1000, 1);
+  });
+});

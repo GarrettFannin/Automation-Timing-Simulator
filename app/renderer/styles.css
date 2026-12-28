@@ -326,3 +326,40 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .steptable .st-toggle.disabled { color: #a0a7b2; cursor: default; }
 .st-scroll td .stale { color: #a0a7b2; }
 .st-scroll td.waited { color: #374151; }
+
+/* step boxes: the step (header: when) and its actions (indented: what) */
+.node.step .step-head { background: #f3f5f8; border-radius: 7px 7px 0 0; padding-bottom: 3px; }
+.node.step .step-head .node-head { padding-top: 5px; }
+.node.step .step-head .wait { padding: 0 8px; font-size: 11px; }
+.node.step .step-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node .one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node.step .step-total { margin-left: auto; color: #334155; font-size: 11px; white-space: nowrap; }
+.node.step .tag + .step-total { margin-left: 4px; }
+.node.step .stale { color: #9ca3af !important; }
+.node.step .step-acts { padding: 2px 6px 5px 14px; }
+.node.step .act-row { display: flex; align-items: center; gap: 6px; min-height: 18px; }
+.node.step .act-stripe { flex: none; width: 4px; align-self: stretch; margin: 2px 0; }
+.node.step .act-text { flex: 1; min-width: 0; color: #1e3a8a; }
+.node.step .act-time { flex: none; color: #334155; font-size: 11px; white-space: nowrap; }
+.node.step .act-wait { color: #b45309; }
+.node.step .gate-line, .node.step .step-sum { color: #64748b; font-style: italic; padding: 3px 8px 5px 14px; font-size: 11px; }
+.node.step .ends-when { color: #64748b; font-size: 11px; }
+.c-Motion { background: #2563eb; }
+.c-Transfer { background: #7c3aed; }
+.c-Operator { background: #db2777; }
+.c-Process { background: #ea580c; }
+.c-Sensor { background: #0891b2; }
+.c-Other { background: #94a3b8; }
+.node.step .step-devs { color: #64748b; font-size: 11px; min-width: 0; flex: 1; }
+.node.step .step-devs + .step-total, .node.step .step-devs + .tag { margin-left: 4px; }
+
+/* step table: the step row as a header, its other actions indented under it */
+.st-scroll tr.first td.no, .st-scroll tr.first td.start, .st-scroll tr.first td.id, .st-scroll tr.first td.description,
+.st-scroll tr.first td.startsWhen, .st-scroll tr.first td.waited, .st-scroll tr.first td.subsystem, .st-scroll tr.first td.notes { background: #f3f5f8; }
+.st-scroll tr.more td.device { padding-left: 18px; }
+.st-scroll tr.more td.device::before { content: "↳"; color: #a0a7b2; position: absolute; margin-left: -13px; }
+.st-scroll td.device { position: relative; }
+.st-scroll .dev-cell { display: inline-flex; align-items: center; gap: 6px; height: 100%; }
+.st-scroll .dev-cell .act-stripe { display: inline-block; width: 4px; height: 15px; }
+.st-scroll td.ran, .st-scroll td.late { text-align: right; }
+.st-scroll td .late { color: #b45309; }

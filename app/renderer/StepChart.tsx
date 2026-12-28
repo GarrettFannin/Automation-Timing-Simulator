@@ -18,6 +18,8 @@ import { boxesOf, routeEdges, routedEdgeTypes } from "./RoutedEdge.js";
 import { describeCondition } from "../../src/schema/condition.js";
 import { type Step, handoff } from "../../src/schema/project.js";
 import { cycleInfo } from "../../src/engine/cycle.js";
+import { toRange } from "../../src/schema/time.js";
+import type { TableTimings } from "./StepTable.js";
 import { callTarget } from "../../src/validateProject.js";
 import { andWith, leaves, same } from "./conditionOps.js";
 import { flowNumbers } from "../../src/edit/flowNumbers.js";
@@ -35,6 +37,27 @@ type StepNodeData = {
   cycleComplete: boolean;
   waits: string[];
   others: string[];
+  /** the action rows: device type (colour), text, time */
+  acts: ActRow[];
+  /** "Ends when ..." when the step has its own completion condition */
+  endsWhen?: string;
+  /** the step's time in the last run (steady cycle), s */
+  total?: string;
+  /** the run's numbers are from before the last edit */
+  stale: boolean;
+  collapsed: boolean;
+};
+type ActRow = {
+  cat: string;
+  text: string;
+  label?: string;
+  /** "4.2 s", "≈" (depends on travel), "" (unknown) */
+  time: string;
+  /** "+1.7" after a run, when it waited after the step started */
+  wait?: string;
+  /** hover text: device type, planned time, why it waited */
+  tip: string;
+  own?: string;
 };
 type StepNode = Node<StepNodeData, "step">;
 type EndData = { kind: "start" | "repeat"; text: string };
@@ -90,42 +113,84 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
           {take.count > 1 ? ` × ${take.count}` : ""}
         </div>
       )}
-      <div className="node-head">
-        <span className="badge" title="Step number in the starts-when flow (3_1, 3_2: steps that can run side by side)">
-          {number}
-        </span>
-        <b>{step.id}</b>
-        {cycleComplete && (
-          <span className="tag" title="The cycle is complete when this step is done; Repeat goes from here">
-            cycle complete
+      <div className="step-head">
+        <div className="node-head">
+          <span className="badge" title="Step number in the starts-when flow (3_1, 3_2: steps that can run side by side)">
+            {number}
           </span>
+          <b className="step-title">{step.id}</b>
+          {data.collapsed && (
+            <span
+              className="step-devs one-line"
+              title={data.acts.map((a) => a.text + (a.label ? ` — ${a.label}` : "")).join("\n") || "Gate: no actions, no time"}
+            >
+              {data.acts.length ? [...new Set(data.acts.map((a) => a.text.split(".")[0]))].join(", ") : "gate"}
+            </span>
+          )}
+          {cycleComplete && (
+            <span className="tag" title="The cycle is complete when this step is done; Repeat goes from here">
+              cycle complete
+            </span>
+          )}
+          {data.total !== undefined && (
+            <span
+              className={`step-total ${data.stale ? "stale" : ""}`}
+              title={
+                data.stale
+                  ? "From the last run; the machine has changed since. Run again (F5)."
+                  : "The step's time in a steady cycle of the last run"
+              }
+            >
+              {data.total}
+            </span>
+          )}
+        </div>
+        {!data.collapsed && step.name && (
+          <div className="node-id one-line" title={step.name}>
+            {step.name}
+          </div>
         )}
-      </div>
-      {step.name && <div className="node-id">{step.name}</div>}
-      <div className="node-body">
-        {step.actions.length === 0 && <div className="muted">no actions</div>}
-        {step.actions.map((a, i) => {
-          const t = callTarget(a);
-          return (
-            <div key={i} className="act">
-              ▸ {t.block}.{t.action}
-              {t.to !== undefined ? ` → ${t.to}` : ""}
-              {typeof a === "object" && a.startWhen ? " ⏱" : ""}
-              {typeof a === "object" && a.label ? <span className="muted"> — {a.label}</span> : ""}
+        {!data.collapsed &&
+          waits.map((w, i) => (
+            <div key={`w${i}`} className="wait one-line" title={`Also waits for: ${w}`}>
+              ⧗ {w}
             </div>
-          );
-        })}
-        {waits.map((w, i) => (
-          <div key={`w${i}`} className="wait" title="Also waits for this (not a step)">
-            ⧗ {w}
-          </div>
-        ))}
-        {others.map((w, i) => (
-          <div key={`o${i}`} className="wait handshake" title="Waits for a step of another subsystem (a handshake)">
-            ⇄ {w}
-          </div>
-        ))}
+          ))}
+        {!data.collapsed &&
+          others.map((w, i) => (
+            <div key={`o${i}`} className="wait handshake one-line" title={`Waits for a step of another subsystem: ${w}`}>
+              ⇄ {w}
+            </div>
+          ))}
       </div>
+      {data.collapsed ? null : (
+        <div className="step-acts">
+          {data.acts.length === 0 && (
+            <div className="gate-line" title="A step with no actions: it only waits for its start condition and takes no time">
+              Gate: no time
+            </div>
+          )}
+          {data.acts.map((a, i) => (
+            <div key={i} className="act-row" title={a.tip}>
+              <span className={`act-stripe c-${a.cat}`} />
+              <span className="act-text one-line">
+                {a.text}
+                {a.own ? " ⏱" : ""}
+                {a.label ? <span className="muted"> — {a.label}</span> : null}
+              </span>
+              <span className={`act-time ${data.stale ? "stale" : ""}`}>
+                {a.time}
+                {a.wait ? <span className="act-wait"> {a.wait}</span> : null}
+              </span>
+            </div>
+          ))}
+          {data.endsWhen && (
+            <div className="ends-when one-line" title={data.endsWhen}>
+              Ends when: {data.endsWhen}
+            </div>
+          )}
+        </div>
+      )}
       {put && (
         <div
           className="buf-banner put"
@@ -169,8 +234,11 @@ const nodeTypes = { step: StepBox, end: EndBox };
 
 const edgeTypes = routedEdgeTypes;
 
-export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
-  const { project, update, select, selection, notify, scope, docId } = useStore();
+/** Seconds as the boxes show them: 4.2 s, 0.35 s, 38 s. */
+const secs = (ms: number) => `${ms >= 10000 ? Math.round(ms / 1000) : ms >= 100 ? Math.round(ms / 100) / 10 : Math.round(ms / 10) / 100} s`;
+
+export function StepChart(props: { onSelectionIds: (ids: string[]) => void; timings?: TableTimings; collapsed?: boolean }) {
+  const { project, update, select, selection, notify, scope, docId, def } = useStore();
   // remember where the chart is looking, to place new steps and to come back to the same view
   const rf = useReactFlow();
   const [restore] = useState(() => {
@@ -238,6 +306,59 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
         .map((l) => describeCondition(l.leaf, nameOfStep));
       const parts = info.partSteps.find((p) => p.id === s.id)?.count ?? 0;
       const loads = info.loadSteps.find((p) => p.id === s.id)?.count ?? 0;
+      const tm = props.timings?.map.get(s.id);
+      const acts: ActRow[] = s.actions.map((call, k) => {
+        const t = callTarget(call);
+        const c = typeof call === "string" ? undefined : call;
+        const b = project.blocks.find((x) => x.id === t.block);
+        const d = b ? def(b.type) : undefined;
+        // the time it is set to: this step's own time, else the sum of the device's timed phases (travel: ≈)
+        let planned: number | undefined;
+        let travel = false;
+        if (c?.time !== undefined) planned = toRange(c.time).typ;
+        else {
+          const phases = d?.actions.find((x) => x.id === t.action)?.phases ?? [];
+          if (phases.length) planned = 0;
+          for (const ph of phases) {
+            if ("move" in ph) travel = true;
+            else if (typeof ph.duration === "number") planned! += ph.duration;
+            else {
+              const v = b?.params[ph.duration];
+              if (v === undefined || typeof v === "boolean") planned = undefined;
+              else if (planned !== undefined) planned += toRange(v).typ;
+            }
+          }
+        }
+        const run = tm?.actions[k];
+        const ran = run?.runMs !== undefined;
+        const time = ran ? secs(run.runMs!) : travel ? (planned ? `≈${secs(planned)}+` : "≈") : planned !== undefined ? secs(planned) : "";
+        const wait = ran && run.waitMs >= 50 ? `+${(run.waitMs / 1000).toFixed(1)}` : undefined;
+        const tip = [
+          `${t.block}.${t.action}${t.to !== undefined ? ` to ${t.to}` : ""}${d ? ` (${d.name})` : ""}`,
+          c?.label ? `Does: ${c.label}` : "",
+          planned !== undefined
+            ? `Set to ${secs(planned)}${travel ? " plus travel" : ""}${c?.time !== undefined ? " in this step" : ""}`
+            : travel
+              ? "Time depends on the travel"
+              : "",
+          ran
+            ? `Last run: ran ${secs(run.runMs!)}${wait ? `, started ${secs(run.waitMs)} after the step: ${run.why ?? ""}` : ""}${props.timings?.stale ? " (before the last edit)" : ""}`
+            : "",
+          c?.startWhen ? `Starts when (inside the step): ${describeCondition(c.startWhen)}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        return {
+          cat: d?.category ?? "Other",
+          text: `${t.block}.${t.action}${t.to !== undefined ? ` → ${t.to}` : ""}`,
+          ...(c?.label ? { label: c.label } : {}),
+          time,
+          ...(wait ? { wait } : {}),
+          tip,
+          ...(c?.startWhen ? { own: describeCondition(c.startWhen) } : {}),
+        };
+      });
+      const total = tm?.doneMs !== undefined ? secs(tm.doneMs - tm.startMs) : undefined;
       return {
         id: s.id,
         type: "step" as const,
@@ -254,6 +375,11 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
           cycleComplete: s.id === seq.cycleCompleteStep,
           waits,
           others,
+          acts,
+          ...(s.completesWhen ? { endsWhen: describeCondition(s.completesWhen) } : {}),
+          ...(total !== undefined ? { total } : {}),
+          stale: !!props.timings?.stale,
+          collapsed: !!props.collapsed,
         },
         selected: selection.kind === "step" && selection.id === s.id,
       };
@@ -280,7 +406,21 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       selected: selection.kind === "start",
     });
     return ns;
-  }, [list, inList, info, seq, marked, loadMarked, selection, project.buffers, numbers]);
+  }, [
+    list,
+    inList,
+    info,
+    seq,
+    marked,
+    loadMarked,
+    selection,
+    project.buffers,
+    numbers,
+    props.timings,
+    props.collapsed,
+    project.blocks,
+    def,
+  ]);
   const [nodes, setNodes] = useState<ChartNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight

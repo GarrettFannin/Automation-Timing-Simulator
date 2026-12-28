@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readXlsx, writeXlsx } from "../src/io/xlsx.js";
-import { COLUMNS, exportWorkbook, importRows, parseStart, parseTsv, pasteCells, setCell, startText, tableRows, toTsv } from "../src/edit/stepTable.js";
+import { COLUMNS, exportWorkbook, importRows, importWorkbook, parseStart, parseTsv, pasteCells, setCell, startText, tableRows, toTsv } from "../src/edit/stepTable.js";
 import { validateProject } from "../src/validateProject.js";
 import { buildModel } from "../src/engine/model.js";
 import { simulate } from "../src/engine/simulate.js";
@@ -76,7 +76,7 @@ describe("table cells", () => {
     const p0 = sample("tmh-mast-cell");
     const ids = p0.steps.filter((s) => s.subsystem === "Cell").map((s) => s.id);
     const rows = tableRows(p0, library, ids);
-    const cols = COLUMNS.map((c) => c.key);
+    const cols = COLUMNS.map((c) => c.key).filter((k) => k !== "ran" && k !== "late");
     // Step, Description, Starts when, Waited for (read only), Device, Action, To, Time, Min, Max, Does
     const text = toTsv([
       ["New_A", "first new", "RB1_home done", "", "RB1", "move", "", "3.5", "", "", "to somewhere"],
@@ -138,5 +138,145 @@ describe("Excel export and import", () => {
   it("explains a sheet with no Step column", () => {
     const r = importRows(sample("tmh-mast-cell"), library, config, [["Name", "Seconds"], ["x", "1"]]);
     expect(r.problems[0]).toMatch(/No "Step" column/);
+  });
+});
+
+describe("Excel round trip: renames and the Devices sheet (00.22.05)", () => {
+  const book = (name: string) => {
+    const p = sample(name);
+    const sheets = readXlsx(exportWorkbook(p, library, APP));
+    return { p, sheets, steps: sheets[0]!.rows, devices: sheets[1]!.rows };
+  };
+  const colOf = (rows: string[][], title: string) => rows[0]!.indexOf(title);
+
+  it("exporting and importing the whole workbook back changes nothing (mast cell, split cell, Tack Up)", () => {
+    for (const name of ["tmh-mast-cell", "tmh-mast-cell-subsystems", "tackup-swing-arms"]) {
+      const { p, sheets } = book(name);
+      const r = importWorkbook(p, library, config, sheets);
+      expect(r.problems).toEqual([]);
+      expect([r.created, r.updated, r.missing, r.renamed]).toEqual([[], [], [], []]);
+      expect([r.devices!.created, r.devices!.updated, r.devices!.missing, [...r.devices!.renames]]).toEqual([[], [], [], []]);
+      expect(r.project).toEqual(p);
+    }
+  });
+
+  it("the key column is hidden in Excel", () => {
+    const { p } = book("tmh-mast-cell");
+    const sheets = readXlsx(exportWorkbook(p, library, APP));
+    expect(sheets[0]!.rows[0]).toContain("Key (do not edit)");
+    expect(sheets[1]!.rows[0]).toContain("Key (do not edit)");
+  });
+
+  it("a step renamed in Excel is renamed everywhere, not added as a new step", () => {
+    const { p, sheets, steps } = book("tmh-mast-cell");
+    const row = steps.findIndex((r) => r[colOf(steps, "Step")] === "LH_W_arc");
+    steps[row]![colOf(steps, "Step")] = "LH_weld_arc";
+    const r = importWorkbook(p, library, config, sheets);
+    expect(r.problems).toEqual([]);
+    expect(r.renamed).toEqual(["LH_W_arc -> LH_weld_arc"]);
+    expect([r.created, r.missing]).toEqual([[], []]);
+    expect(r.project.steps.some((s) => s.id === "LH_W_arc")).toBe(false);
+    // the step that waited for it (typed "LH_W_arc done" in the sheet) now waits for the new name
+    expect(JSON.stringify(r.project.steps)).not.toContain('"LH_W_arc"');
+    expect(JSON.stringify(r.project.steps)).toContain('"LH_weld_arc"');
+    expect(r.project.steps.length).toBe(p.steps.length);
+  });
+
+  it("two steps can swap names; a rename onto an existing step is refused and that step is not offered for deletion", () => {
+    const { p, sheets, steps } = book("tmh-mast-cell");
+    const c = colOf(steps, "Step");
+    const a = steps.findIndex((r) => r[c] === "LH_W_arc");
+    const b = steps.findIndex((r) => r[c] === "RH_W_arc");
+    steps[a]![c] = "RH_W_arc";
+    steps[b]![c] = "LH_W_arc";
+    const r = importWorkbook(p, library, config, sheets);
+    expect(r.problems).toEqual([]);
+    expect(r.renamed.sort()).toEqual(["LH_W_arc -> RH_W_arc", "RH_W_arc -> LH_W_arc"]);
+    expect(r.project.steps.find((s) => s.id === "RH_W_arc")!.actions).toEqual(p.steps.find((s) => s.id === "LH_W_arc")!.actions);
+
+    const two = book("tmh-mast-cell");
+    const x = two.steps.findIndex((r) => r[c] === "LH_W_arc");
+    two.steps[x]![c] = "RH_W_tack";
+    const r2 = importWorkbook(two.p, library, config, two.sheets);
+    expect(r2.problems.join(" ")).toMatch(/cannot rename step "LH_W_arc" to "RH_W_tack"/);
+    expect(r2.missing).toEqual([]);
+    expect(r2.project.steps.find((s) => s.id === "LH_W_arc")).toEqual(two.p.steps.find((s) => s.id === "LH_W_arc"));
+  });
+
+  it("a copied row (same key) is a new step; the original keeps its name", () => {
+    const { p, sheets, steps } = book("tmh-mast-cell");
+    const c = colOf(steps, "Step");
+    const a = steps.findIndex((r) => r[c] === "LH_W_arc");
+    const copy = [...steps[a]!];
+    copy[c] = "LH_W_arc2";
+    steps.splice(a + 1, 0, copy);
+    const r = importWorkbook(p, library, config, sheets);
+    expect(r.renamed).toEqual([]);
+    expect(r.created).toEqual(["LH_W_arc2"]);
+    expect(r.project.steps.some((s) => s.id === "LH_W_arc")).toBe(true);
+  });
+
+  it("Devices sheet: rename, description, settings, positions, shared, subsystem; new device of a type", () => {
+    const { p, sheets, devices, steps } = book("tackup-swing-arms");
+    const d = (t: string) => colOf(devices, t);
+    const arm = devices.findIndex((r) => r[d("Device")] === "SwingArmL");
+    devices[arm]![d("Device")] = "ArmLeft";
+    devices[arm]![d("Description")] = "left swing arm, valve V12";
+    expect(devices[arm]![d("Settings")]).toContain("extend_time=900/1000/1200");
+    devices[arm]![d("Settings")] = devices[arm]![d("Settings")]!.replace("extend_time=900/1000/1200", "extend_time=800/950/1100");
+    const car = devices.findIndex((r) => r[d("Device")] === "Carriage3");
+    expect(devices[car]![d("Positions")]).toMatch(/=/);
+    devices[car]![d("Positions")] = devices[car]![d("Positions")] + "; park=100";
+    const row = devices[0]!.map(() => "");
+    row[d("Device")] = "Gripper1";
+    row[d("Type")] = "Pneumatic cylinder";
+    row[d("Description")] = "new gripper";
+    devices.push(row);
+    const r = importWorkbook(p, library, config, sheets);
+    expect(r.problems).toEqual([]);
+    expect([...r.devices!.renames]).toEqual([["SwingArmL", "ArmLeft"]]);
+    expect(r.devices!.created).toEqual(["Gripper1"]);
+    const L = r.project.blocks.find((b) => b.id === "ArmLeft")!;
+    expect(L.label).toBe("left swing arm, valve V12");
+    expect(L.params.extend_time).toEqual({ min: 800, typ: 950, max: 1100 });
+    expect(r.project.blocks.find((b) => b.id === "Carriage3")!.positions.park).toBe(100);
+    expect(r.project.blocks.find((b) => b.id === "Gripper1")!.type).toMatch(/^pneumatic_cylinder@/);
+    // the Steps sheet still says SwingArmL: it follows the rename, in Device cells and in Starts when
+    expect(steps.some((x) => x.includes("SwingArmL"))).toBe(true);
+    expect(JSON.stringify(r.project)).not.toContain("SwingArmL");
+    expect(r.created).toEqual([]);
+    expect(r.newDevices).toEqual([]);
+  });
+
+  it("Devices sheet: bad settings and a rename onto an existing device are reported, not imported", () => {
+    const { p, sheets, devices } = book("tackup-swing-arms");
+    const d = (t: string) => colOf(devices, t);
+    const arm = devices.findIndex((r) => r[d("Device")] === "SwingArmL");
+    devices[arm]![d("Settings")] = "extend_time=1200/1000/900; colour=red";
+    const armR = devices.findIndex((r) => r[d("Device")] === "SwingArmR");
+    devices[armR]![d("Device")] = "Carriage3";
+    const r = importWorkbook(p, library, config, sheets);
+    expect(r.problems.join("\n")).toMatch(/extend_time=1200\/1000\/900 is not a number or min\/typ\/max in order/);
+    expect(r.problems.join("\n")).toMatch(/"colour" is not a setting/);
+    expect(r.problems.join("\n")).toMatch(/cannot rename "SwingArmR" to "Carriage3"/);
+    expect(r.project.blocks.find((b) => b.id === "SwingArmL")!.params).toEqual(p.blocks.find((b) => b.id === "SwingArmL")!.params);
+    expect(r.project.blocks.some((b) => b.id === "SwingArmR")).toBe(true);
+  });
+});
+
+describe("Step table: the step row and its actions (00.22.07)", () => {
+  it("rows carry the device type for the colour; Ran / Late are not exported", () => {
+    const p = sample("weld-fixture-actions");
+    const rows = tableRows(p, library);
+    const weld = rows.filter((r) => r.step === "weld");
+    expect(weld.map((r) => [r.first, r.cells.device, r.cat])).toEqual([
+      [true, "Robot", "Motion"],
+      [false, "Purge", "Process"],
+      [false, "Robot", "Motion"],
+      [false, "Fume", "Process"],
+    ]);
+    const head = readXlsx(exportWorkbook(p, library, APP))[0]!.rows[0]!;
+    expect(head).not.toContain("Ran (s)");
+    expect(head).not.toContain("Late (s)");
   });
 });

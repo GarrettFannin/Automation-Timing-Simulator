@@ -18,6 +18,19 @@ export interface StepTiming {
   extraMs: number;
   /** After the step started: its actions waiting for a busy device or held by an interlock. */
   then: string[];
+  /** Each action of the step (in the step's order): how long it ran, and how long after the step started it began. */
+  actions: ActionTiming[];
+}
+
+export interface ActionTiming {
+  block: string;
+  action: string;
+  /** started -> done, ms (undefined: not done in the run) */
+  runMs?: number;
+  /** step started -> action started, ms (0 when it started with the step) */
+  waitMs: number;
+  /** why it waited, in words ("TK_LH busy with LH_TK_home_kn", "held by its interlock: ...", "its own start condition") */
+  why?: string;
 }
 
 const fmtS = (ms: number) => `${Math.round(ms) / 1000} s`;
@@ -157,6 +170,35 @@ export function stepTimings(project: ProjectFile, run: SimRun): Map<string, Step
           );
       }
       then.splice(0, then.length, ...new Set(then));
+      // each action, matched to the step's list in order (same device.action)
+      const recs = run.actions.filter((x) => x.step === step.id && x.part === K);
+      const used = new Set<number>();
+      const actions: ActionTiming[] = step.actions.map((call) => {
+        const [block = "", action = ""] = (typeof call === "string" ? call : call.do).split(".");
+        const t = { block, action };
+        const j = recs.findIndex((x, n) => !used.has(n) && x.block === t.block && x.action === t.action);
+        if (j < 0) return { block: t.block, action: t.action, waitMs: 0 };
+        used.add(j);
+        const a = recs[j]!;
+        const waitMs = Math.max(0, a.startedAt - start);
+        let why: string | undefined;
+        if (waitMs > tol) {
+          const parts: string[] = [];
+          if (a.queuedMs > tol) {
+            const before = run.actions
+              .filter((x) => x.block === a.block && x !== a && x.doneAt <= a.startedAt + tol)
+              .sort((p, q) => q.doneAt - p.doneAt)[0];
+            parts.push(`${a.block} busy${before ? ` with ${before.step}` : ""} ${(a.queuedMs / 1000).toFixed(1)} s`);
+          }
+          if (a.heldMs > tol)
+            parts.push(
+              `held ${(a.heldMs / 1000).toFixed(1)} s by its interlock${a.heldBy ? `: ${a.heldBy.replace(/^NOT \((.*)\) is false$/, "$1")}` : ""}`,
+            );
+          if (typeof call !== "string" && call.startWhen && a.requestedAt - start > tol) parts.push("its own start condition");
+          why = parts.join("; ") || "PLC reaction";
+        }
+        return { block: a.block, action: a.action, runMs: a.doneAt - a.startedAt, waitMs, why };
+      });
       out.set(step.id, {
         cycle: K,
         startMs: start - t0,
@@ -164,6 +206,7 @@ export function stepTimings(project: ProjectFile, run: SimRun): Map<string, Step
         waitedFor,
         extraMs,
         then,
+        actions,
       });
     }
   });

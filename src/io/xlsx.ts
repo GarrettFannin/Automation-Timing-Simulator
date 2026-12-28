@@ -19,6 +19,8 @@ export interface SheetOut {
   lists?: { col: number; source: string | string[] }[];
   /** columns shown in grey italics (for reference, not read back) */
   greyCols?: number[];
+  /** hidden columns (keys the import reads back; Excel keeps them when rows are moved, sorted or copied) */
+  hiddenCols?: number[];
 }
 
 export interface SheetIn {
@@ -108,7 +110,10 @@ export function writeXlsx(sheets: SheetOut[]): Uint8Array {
     const views = s.header
       ? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
       : "";
-    const cols = s.widths?.length ? `<cols>${s.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>` : "";
+    const hidden = new Set(s.hiddenCols ?? []);
+    const cols = s.widths?.length
+      ? `<cols>${s.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"${hidden.has(i) ? ' hidden="1"' : ""}/>`).join("")}</cols>`
+      : "";
     const lastRow = Math.max(s.rows.length, 1);
     const filter = s.header && s.rows.length ? `<autoFilter ref="A1:${colName(ncols - 1)}${lastRow}"/>` : "";
     const lists = (s.lists ?? [])

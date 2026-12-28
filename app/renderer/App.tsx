@@ -26,7 +26,7 @@ import { MachineChart, bufPos, subPos } from "./MachineChart.js";
 import { LiveView } from "./LiveView.js";
 import { StepTable, type TableTimings } from "./StepTable.js";
 import { stepTimings } from "../../src/engine/waits.js";
-import { exportWorkbook, importRows, removeSteps, SHEET_STEPS, headerColumns } from "../../src/edit/stepTable.js";
+import { exportWorkbook, importWorkbook, removeSteps } from "../../src/edit/stepTable.js";
 import { readXlsx } from "../../src/io/xlsx.js";
 import { useClipOps } from "./clipOps.js";
 
@@ -50,13 +50,32 @@ interface RunResult {
   findings: Finding[];
 }
 
-const fileStem = (name: string) => name.replace(/[^A-Za-z0-9 _.-]/g, "").trim().replace(/\s+/g, "-") || "machine";
+const fileStem = (name: string) =>
+  name
+    .replace(/[^A-Za-z0-9 _.-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-") || "machine";
 
 export function App() {
   const store = useStore();
   const { env, project, update, select, notify, load, markSaved, path, dirty, scope, setScope } = store;
   const [tab, setTab] = useState<Tab>("steps");
   /** step table under the step chart (remembered between sessions) */
+  // step boxes collapsed to their header (big charts)
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("ats.collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("ats.collapsed", collapsed ? "1" : "0");
+    } catch {
+      /* not kept */
+    }
+  }, [collapsed]);
   const [tableBelow, setTableBelow] = useState(() => {
     try {
       return localStorage.getItem("ats.tableBelow") === "1";
@@ -127,7 +146,8 @@ export function App() {
     }
     return { issues, findings };
   }, [deferred, env]);
-  const errorCount = problems.issues.filter((i) => i.severity === "error").length + problems.findings.filter((f) => f.severity === "error").length;
+  const errorCount =
+    problems.issues.filter((i) => i.severity === "error").length + problems.findings.filter((f) => f.severity === "error").length;
   const warnCount = problems.issues.length + problems.findings.length - errorCount;
 
   // ------------------------------------------------------------ files
@@ -160,13 +180,17 @@ export function App() {
       try {
         decision = canOpenFile(env.appVersion, savedWith);
       } catch {
-        decision = { canOpen: false, message: `The file says it was saved with "${savedWith}", which is not a version this app understands.` };
+        decision = {
+          canOpen: false,
+          message: `The file says it was saved with "${savedWith}", which is not a version this app understands.`,
+        };
       }
       if (!decision.canOpen) {
         await ask({ title: "Newer file", body: decision.message, buttons: [{ label: "OK", value: "ok", primary: true }] });
         return;
       }
-      if (decision.fileIsNewerRevision) notify(`This file was saved with v${savedWith}, a newer revision of this app. It opens normally.`, "warn");
+      if (decision.fileIsNewerRevision)
+        notify(`This file was saved with v${savedWith}, a newer revision of this app. It opens normally.`, "warn");
     }
     const parsed = ProjectFile.safeParse(data);
     if (!parsed.success) {
@@ -236,12 +260,20 @@ export function App() {
     let at: { x: number; y: number };
     if (corner) {
       // a box already there: step down and right until the spot is free
-      at = freeSpot(corner, project.blocks.map((b, i) => blockPos(b, i)));
+      at = freeSpot(
+        corner,
+        project.blocks.map((b, i) => blockPos(b, i)),
+      );
     } else {
       const bottom = project.blocks.reduce((m, b, i) => Math.max(m, blockPos(b, i).y + 230), 40);
       at = { x: 40, y: project.blocks.length ? bottom : 40 };
     }
-    const b = placeBlock(d, env.config, project.blocks.map((x) => x.id), at);
+    const b = placeBlock(
+      d,
+      env.config,
+      project.blocks.map((x) => x.id),
+      at,
+    );
     update((p) => void p.blocks.push(b));
     setTab("devices");
     store.selectOnly([`blk:${b.id}`], { kind: "block", id: b.id });
@@ -261,7 +293,10 @@ export function App() {
     // the top-left corner of that step chart as it is (or was) panned and zoomed; never shown yet: below the others
     const corner = paneTopLeft(stepsView, store.docId, target ?? "");
     const at = corner
-      ? freeSpot(corner, peers.map((x, i) => stepPos(x, i)))
+      ? freeSpot(
+          corner,
+          peers.map((x, i) => stepPos(x, i)),
+        )
       : { x: 40, y: peers.reduce((m, x, i) => Math.max(m, stepPos(x, i).y + 130), 30) };
     const s = { ...newStep(project, at), ...(target ? { subsystem: target } : {}) };
     update((p) => void p.steps.push(s));
@@ -293,7 +328,9 @@ export function App() {
     setTimeout(() => window.dispatchEvent(new Event("ats:chart-top")), 50);
     notify(
       `Steps arranged in ${r.lanes.length} column${r.lanes.length === 1 ? "" : "s"}: ${r.lanes.join(", ")}.` +
-        (r.linesThroughBoxes ? ` ${r.linesThroughBoxes} line${r.linesThroughBoxes === 1 ? " still runs" : "s still run"} behind a box; drag a box to clear ${r.linesThroughBoxes === 1 ? "it" : "them"}.` : " No line runs behind a box."),
+        (r.linesThroughBoxes
+          ? ` ${r.linesThroughBoxes} line${r.linesThroughBoxes === 1 ? " still runs" : "s still run"} behind a box; drag a box to clear ${r.linesThroughBoxes === 1 ? "it" : "them"}.`
+          : " No line runs behind a box."),
     );
   };
   const arrangeDevices = async () => {
@@ -354,7 +391,12 @@ export function App() {
       body: (
         <div>
           <p>
-            Steps are now listed {choice.button === "rows" ? "across each row, then down" : choice.button === "flow" ? "in the starts-when flow" : "down each column, then to the right"}
+            Steps are now listed{" "}
+            {choice.button === "rows"
+              ? "across each row, then down"
+              : choice.button === "flow"
+                ? "in the starts-when flow"
+                : "down each column, then to the right"}
             {only ? " in this subsystem" : ""}. Names and ids are unchanged.
           </p>
           {lines.map((l, i) => (
@@ -364,8 +406,8 @@ export function App() {
           ))}
           {!same && (
             <p className="warn">
-              The typical cycle time changed from {((before ?? 0) / 1000).toFixed(2)} s to {after === undefined ? "not finishing" : `${(after / 1000).toFixed(2)} s`}. Undo
-              (Ctrl+Z) to go back.
+              The typical cycle time changed from {((before ?? 0) / 1000).toFixed(2)} s to{" "}
+              {after === undefined ? "not finishing" : `${(after / 1000).toFixed(2)} s`}. Undo (Ctrl+Z) to go back.
             </p>
           )}
         </div>
@@ -414,7 +456,10 @@ export function App() {
   };
 
   const addBuffer = () => {
-    const id = uniqueId("Buffer", project.buffers.map((b) => b.id));
+    const id = uniqueId(
+      "Buffer",
+      project.buffers.map((b) => b.id),
+    );
     update((p) => void p.buffers.push({ id, name: id.replace("_", " "), capacity: 2, initial: 0, layout: bufPos(p.buffers.length) }));
     setTab("steps");
     setScope(MACHINE);
@@ -434,7 +479,10 @@ export function App() {
   const addRule = () => {
     const b = project.blocks[0];
     if (!b) return notify("Place a device first: a rule is built from device states and positions.", "warn");
-    const name = uniqueId("Rule", project.rules.map((r) => r.name));
+    const name = uniqueId(
+      "Rule",
+      project.rules.map((r) => r.name),
+    );
     update((p) => void p.rules.push({ name, never: { block: b.id, is: store.def(b.type)?.initialState ?? "state" } }));
     setTab("devices");
     store.selectOnly([`rule:${project.rules.length}`], { kind: "rule", index: project.rules.length });
@@ -493,7 +541,9 @@ export function App() {
     const before = new Set(project.steps.map((x) => x.id));
     const added = result.project.steps.filter((x) => !before.has(x.id)).map((x) => x.id);
     store.selectOnly(added, added.length === 1 ? { kind: "step", id: added[0]! } : { kind: "project" });
-    notify(result.renamed.length ? `Inserted ${tpl.name}. Renamed to avoid clashes: ${result.renamed.join(", ")}` : `Inserted ${tpl.name}.`);
+    notify(
+      result.renamed.length ? `Inserted ${tpl.name}. Renamed to avoid clashes: ${result.renamed.join(", ")}` : `Inserted ${tpl.name}.`,
+    );
   };
 
   // ------------------------------------------------------------ Excel import / export of the steps
@@ -514,17 +564,22 @@ export function App() {
       return notify(`Could not open the file: ${(e as Error).message}`, "error");
     }
     if (!opened) return;
-    let rows: string[][];
+    let sheets: ReturnType<typeof readXlsx>;
     try {
-      const sheets = readXlsx(opened.data);
-      const pick = sheets.find((x) => x.name === SHEET_STEPS) ?? sheets.find((x) => !headerColumns(x.rows.find((r) => r.some((c) => c.trim())) ?? []).error) ?? sheets[0]!;
-      rows = pick.rows;
+      sheets = readXlsx(opened.data);
     } catch (e) {
       return notify((e as Error).message, "error");
     }
-    const r = importRows(project, env.library, env.config, rows);
-    if (r.problems.length && !r.created.length && !r.updated.length && r.project === project) {
-      return void ask({ title: "Nothing imported", body: <ProblemList items={r.problems} />, buttons: [{ label: "OK", value: "ok", primary: true }] });
+    // the Devices sheet first (renames, settings, new devices), then the Steps sheet
+    const r = importWorkbook(project, env.library, env.config, sheets);
+    const d = r.devices;
+    const devChanges = (d?.updated.length ?? 0) + (d?.created.length ?? 0) + (d?.renames.size ?? 0);
+    if (r.problems.length && !r.created.length && !r.updated.length && !r.renamed.length && !devChanges && r.project === project) {
+      return void ask({
+        title: "Nothing imported",
+        body: <ProblemList items={r.problems} />,
+        buttons: [{ label: "OK", value: "ok", primary: true }],
+      });
     }
     let result = r.project;
     let deleted: string[] = [];
@@ -536,7 +591,10 @@ export function App() {
             <p>
               {r.missing.length} step{r.missing.length === 1 ? " is" : "s are"} in the machine but not in the sheet:
             </p>
-            <p className="small">{r.missing.slice(0, 40).join(", ")}{r.missing.length > 40 ? " …" : ""}</p>
+            <p className="small">
+              {r.missing.slice(0, 40).join(", ")}
+              {r.missing.length > 40 ? " …" : ""}
+            </p>
           </div>
         ),
         buttons: [
@@ -558,10 +616,21 @@ export function App() {
         <div>
           <p className="small">{opened.path}</p>
           <p>
-            {r.updated.length} step{r.updated.length === 1 ? "" : "s"} changed, {r.created.length} added{deleted.length ? `, ${deleted.length} deleted` : ""}
-            {r.newDevices.length ? `, ${r.newDevices.length} new device${r.newDevices.length === 1 ? "" : "s"} (Robot / task resource): ${r.newDevices.join(", ")}` : ""}.
-            {r.created.length ? " New steps are placed under the step they follow; ▦ Arrange tidies the chart." : ""} Undo with Ctrl+Z.
+            {r.updated.length} step{r.updated.length === 1 ? "" : "s"} changed, {r.created.length} added
+            {deleted.length ? `, ${deleted.length} deleted` : ""}
+            {r.newDevices.length
+              ? `, ${r.newDevices.length} new device${r.newDevices.length === 1 ? "" : "s"} (Robot / task resource): ${r.newDevices.join(", ")}`
+              : ""}
+            .{r.created.length ? " New steps are placed under the step they follow; ▦ Arrange tidies the chart." : ""} Undo with Ctrl+Z.
           </p>
+          {r.renamed.length > 0 && <p className="small">Steps renamed (everywhere): {r.renamed.join(", ")}</p>}
+          {d && devChanges > 0 && (
+            <p className="small">
+              Devices: {d.updated.length} changed, {d.created.length} added{d.created.length ? ` (${d.created.join(", ")})` : ""}
+              {d.renames.size ? `, renamed: ${[...d.renames].map(([a, b]) => `${a} -> ${b}`).join(", ")}` : ""}.
+            </p>
+          )}
+          {d && d.missing.length > 0 && <p className="small">Devices not on the Devices sheet (kept): {d.missing.join(", ")}</p>}
           {r.problems.length > 0 && (
             <>
               <p>Not imported:</p>
@@ -590,7 +659,15 @@ export function App() {
       try {
         const report = simulateAllModes(snapshot, env.library);
         const findings = checkLogic(snapshot, env.library);
-        const html = renderHtml(snapshot, env.library, report, findings, undefined, env.appVersion, "Working out what to speed up and the spread… (the rest of the report is ready)");
+        const html = renderHtml(
+          snapshot,
+          env.library,
+          report,
+          findings,
+          undefined,
+          env.appVersion,
+          "Working out what to speed up and the spread… (the rest of the report is ready)",
+        );
         first = { id, html, forProject: snapshot, report, findings };
         setRun(first);
         setLiveTime(0);
@@ -603,7 +680,13 @@ export function App() {
       // 2. the speed-up and spread analysis: many runs, done in the background so the app stays usable
       setAnalysing(0);
       try {
-        const analysis = await analyzeAsync(snapshot, env.library, { samples: 200 }, (done, total) => runCount.current === id && setAnalysing(Math.round((done / total) * 100)), () => runCount.current !== id);
+        const analysis = await analyzeAsync(
+          snapshot,
+          env.library,
+          { samples: 200 },
+          (done, total) => runCount.current === id && setAnalysing(Math.round((done / total) * 100)),
+          () => runCount.current !== id,
+        );
         if (runCount.current !== id) return;
         const html = renderHtml(snapshot, env.library, first.report, first.findings, analysis, env.appVersion);
         setRun({ ...first, html });
@@ -731,7 +814,9 @@ export function App() {
     setSelectedBlocks([]);
     const n = what.ids.length;
     const noun = what.kind === "steps" ? `step${n > 1 ? "s" : ""}` : `device${n > 1 ? "s" : ""}`;
-    notify(`Deleted ${n > 3 ? `${n} ${noun}` : `${noun} ${what.ids.join(", ")}`}. Anything that used ${n > 1 ? "them" : "it"} is listed under Problems. Undo with Ctrl+Z.`);
+    notify(
+      `Deleted ${n > 3 ? `${n} ${noun}` : `${noun} ${what.ids.join(", ")}`}. Anything that used ${n > 1 ? "them" : "it"} is listed under Problems. Undo with Ctrl+Z.`,
+    );
   };
   useEffect(() => {
     const onDel = (e: KeyboardEvent) => {
@@ -759,7 +844,7 @@ export function App() {
       return undefined;
     }
   }, [run?.id]);
-  const timings: TableTimings | undefined = timingMap ? { map: timingMap, stale: !!stale } : undefined;
+  const timings: TableTimings | undefined = useMemo(() => (timingMap ? { map: timingMap, stale: !!stale } : undefined), [timingMap, stale]);
   const categories = useMemo(() => {
     const m = new Map<string, BlockDefinition[]>();
     // only the newest version of each block is offered; machines keep the version they were built with
@@ -811,7 +896,13 @@ export function App() {
           <div key={cat}>
             <h4>{cat}</h4>
             {defs.map((d) => (
-              <button key={`${d.type}@${d.version}`} className={`pal cat-${cat}`} title={d.description} onClick={() => addBlock(d)} data-testid={`palette-${d.type}`}>
+              <button
+                key={`${d.type}@${d.version}`}
+                className={`pal cat-${cat}`}
+                title={d.description}
+                onClick={() => addBlock(d)}
+                data-testid={`palette-${d.type}`}
+              >
                 {d.name}
               </button>
             ))}
@@ -830,7 +921,15 @@ export function App() {
         <nav className="tabs">
           {(["steps", "table", "devices", "results", "live"] as Tab[]).map((t) => (
             <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)} data-testid={`tab-${t}`}>
-              {t === "steps" ? "Step chart" : t === "table" ? "Step table" : t === "devices" ? "Devices & interlocks" : t === "live" ? "▶ Live" : `Results${stale ? " (out of date)" : ""}`}
+              {t === "steps"
+                ? "Step chart"
+                : t === "table"
+                  ? "Step table"
+                  : t === "devices"
+                    ? "Devices & interlocks"
+                    : t === "live"
+                      ? "▶ Live"
+                      : `Results${stale ? " (out of date)" : ""}`}
             </button>
           ))}
         </nav>
@@ -849,27 +948,70 @@ export function App() {
                   ))}
                   <span className="grow" />
                   {tab === "devices" && (
-                    <button onClick={arrangeDevices} data-testid="arrange-devices" title="Lay out the device diagram: no overlaps, lines kept out of boxes">
+                    <button
+                      onClick={arrangeDevices}
+                      data-testid="arrange-devices"
+                      title="Lay out the device diagram: no overlaps, lines kept out of boxes"
+                    >
                       ▦ Arrange
                     </button>
                   )}
                   {tab === "steps" && scope !== MACHINE && (
-                    <button className={tableBelow ? "on" : ""} onClick={() => setTableBelow((v) => !v)} data-testid="table-below" title="Show the step table under the chart">
+                    <button
+                      className={collapsed ? "on" : ""}
+                      onClick={() => setCollapsed((v) => !v)}
+                      data-testid="collapse-all"
+                      title={
+                        collapsed
+                          ? "Show each step's actions again"
+                          : "Show each step as its header only, with a one-line summary (big charts)"
+                      }
+                    >
+                      {collapsed ? "⊞ Expand all" : "⊟ Collapse all"}
+                    </button>
+                  )}
+                  {tab === "steps" && scope !== MACHINE && (
+                    <button
+                      className={tableBelow ? "on" : ""}
+                      onClick={() => setTableBelow((v) => !v)}
+                      data-testid="table-below"
+                      title="Show the step table under the chart"
+                    >
                       ▤ Table
                     </button>
                   )}
                   {tab === "steps" && scope !== MACHINE && (
-                    <button onClick={arrange} data-testid="arrange" title="Put the step boxes in one column per device, rows following the flow">
+                    <button
+                      onClick={arrange}
+                      data-testid="arrange"
+                      title="Put the step boxes in one column per device, rows following the flow"
+                    >
                       ▦ Arrange
                     </button>
                   )}
                   {tab === "steps" && (
-                    <button onClick={renumber} data-testid="renumber" title={scope === MACHINE ? "Renumber the steps of every subsystem in chart order" : "Renumber this subsystem's steps in chart order"}>
+                    <button
+                      onClick={renumber}
+                      data-testid="renumber"
+                      title={
+                        scope === MACHINE
+                          ? "Renumber the steps of every subsystem in chart order"
+                          : "Renumber this subsystem's steps in chart order"
+                      }
+                    >
                       ⇅ Renumber steps
                     </button>
                   )}
                   <PasteButton onPasted={(k) => setTab(k === "steps" ? "steps" : "devices")} />
-                  <button onClick={subsystemButton} data-testid="add-subsystem" title={tab === "steps" && scope === MACHINE ? "Add a subsystem" : "Open the machine overview (click again there to add a subsystem)"}>
+                  <button
+                    onClick={subsystemButton}
+                    data-testid="add-subsystem"
+                    title={
+                      tab === "steps" && scope === MACHINE
+                        ? "Add a subsystem"
+                        : "Open the machine overview (click again there to add a subsystem)"
+                    }
+                  >
                     + Subsystem
                   </button>
                   <button onClick={addBuffer} data-testid="add-buffer">
@@ -886,17 +1028,44 @@ export function App() {
                   </button>
                   <span className="grow" />
                   {tab === "devices" && (
-                    <button onClick={arrangeDevices} data-testid="arrange-devices" title="Lay out the device diagram: no overlaps, lines kept out of boxes">
+                    <button
+                      onClick={arrangeDevices}
+                      data-testid="arrange-devices"
+                      title="Lay out the device diagram: no overlaps, lines kept out of boxes"
+                    >
                       ▦ Arrange
                     </button>
                   )}
                   {tab === "steps" && scope !== MACHINE && (
-                    <button className={tableBelow ? "on" : ""} onClick={() => setTableBelow((v) => !v)} data-testid="table-below" title="Show the step table under the chart">
+                    <button
+                      className={collapsed ? "on" : ""}
+                      onClick={() => setCollapsed((v) => !v)}
+                      data-testid="collapse-all"
+                      title={
+                        collapsed
+                          ? "Show each step's actions again"
+                          : "Show each step as its header only, with a one-line summary (big charts)"
+                      }
+                    >
+                      {collapsed ? "⊞ Expand all" : "⊟ Collapse all"}
+                    </button>
+                  )}
+                  {tab === "steps" && scope !== MACHINE && (
+                    <button
+                      className={tableBelow ? "on" : ""}
+                      onClick={() => setTableBelow((v) => !v)}
+                      data-testid="table-below"
+                      title="Show the step table under the chart"
+                    >
                       ▤ Table
                     </button>
                   )}
                   {tab === "steps" && scope !== MACHINE && (
-                    <button onClick={arrange} data-testid="arrange" title="Put the step boxes in one column per device, rows following the flow">
+                    <button
+                      onClick={arrange}
+                      data-testid="arrange"
+                      title="Put the step boxes in one column per device, rows following the flow"
+                    >
                       ▦ Arrange
                     </button>
                   )}
@@ -929,12 +1098,16 @@ export function App() {
           {tab === "steps" && scope === MACHINE && !project.subsystems.length && (
             <div className="banner" data-testid="machine-empty">
               <p>
-                <b>Machine overview.</b> This machine is one sequence of {project.steps.length} step{project.steps.length === 1 ? "" : "s"}, with no
-                subsystems.
+                <b>Machine overview.</b> This machine is one sequence of {project.steps.length} step{project.steps.length === 1 ? "" : "s"},
+                with no subsystems.
               </p>
               <p className="small">
-                Press <b>+ Subsystem</b> again to split it: the steps so far become subsystem "Main", and a new subsystem is added that runs at the
-                same time. Parts move between subsystems through buffers. Or go back to the <button className="link" onClick={() => setScope("")}>steps</button>.
+                Press <b>+ Subsystem</b> again to split it: the steps so far become subsystem "Main", and a new subsystem is added that runs
+                at the same time. Parts move between subsystems through buffers. Or go back to the{" "}
+                <button className="link" onClick={() => setScope("")}>
+                  steps
+                </button>
+                .
               </p>
             </div>
           )}
@@ -943,7 +1116,7 @@ export function App() {
               <div className="chart-part">
                 {project.steps.some((x) => !scope || x.subsystem === scope) ? (
                   <ReactFlowProvider key={`s${store.docId}:${scope}`}>
-                    <StepChart onSelectionIds={setSelectedSteps} />
+                    <StepChart onSelectionIds={setSelectedSteps} timings={timings} collapsed={collapsed} />
                   </ReactFlowProvider>
                 ) : (
                   <div className="banner">This subsystem has no steps yet. Press + Step.</div>
@@ -957,7 +1130,8 @@ export function App() {
                     onMouseDown={(e) => {
                       const y0 = e.clientY;
                       const h0 = tableHeight;
-                      const onMove = (m: MouseEvent) => setTableHeight(Math.max(120, Math.min(window.innerHeight - 260, h0 - (m.clientY - y0))));
+                      const onMove = (m: MouseEvent) =>
+                        setTableHeight(Math.max(120, Math.min(window.innerHeight - 260, h0 - (m.clientY - y0))));
                       const onUp = () => {
                         window.removeEventListener("mousemove", onMove);
                         window.removeEventListener("mouseup", onUp);
@@ -987,7 +1161,9 @@ export function App() {
                 <LiveView key={run.id} project={run.forProject} report={run.report} time={liveTime} setTime={setLiveTime} />
               </>
             ) : (
-              <div className="banner">{running ? "Simulating…" : "Press Run (F5), then watch the machine here: active steps, devices moving, buffers filling."}</div>
+              <div className="banner">
+                {running ? "Simulating…" : "Press Run (F5), then watch the machine here: active steps, devices moving, buffers filling."}
+              </div>
             ))}
           {tab === "results" && (
             <div className="results">
@@ -997,7 +1173,11 @@ export function App() {
                 <>
                   <div className="results-bar">
                     {stale && <span className="warn">The machine has changed since this run. Press Run again.</span>}
-                    {analysing !== undefined && <span className="muted" data-testid="analysing">Working out what to speed up… {analysing}%</span>}
+                    {analysing !== undefined && (
+                      <span className="muted" data-testid="analysing">
+                        Working out what to speed up… {analysing}%
+                      </span>
+                    )}
                     <span className="grow" />
                     <button onClick={() => env.api.saveReport(run.html, fileStem(run.forProject.name))}>Save report as web page…</button>
                   </div>
@@ -1015,7 +1195,8 @@ export function App() {
         </div>
         <section className={`problems ${problemsOpen ? "open" : ""}`} data-testid="problems">
           <div className="problems-head" onClick={() => setProblemsOpen(!problemsOpen)}>
-            Problems: <span className={errorCount ? "bad" : "ok"}>{errorCount} error(s)</span>, {warnCount} warning(s) {problemsOpen ? "▾" : "▸"}
+            Problems: <span className={errorCount ? "bad" : "ok"}>{errorCount} error(s)</span>, {warnCount} warning(s){" "}
+            {problemsOpen ? "▾" : "▸"}
             {(problems.issues.length > 0 || problems.findings.length > 0) && (
               <button
                 className="copybtn"
@@ -1025,9 +1206,13 @@ export function App() {
                   e.stopPropagation();
                   const text = [
                     ...problems.issues.map((i) => `${i.severity.toUpperCase()}: ${i.where}: ${i.message}`),
-                    ...problems.findings.map((f) => [`${f.severity.toUpperCase()}: ${f.title}`, ...f.lines.map((l) => `    ${l}`)].join("\n")),
+                    ...problems.findings.map((f) =>
+                      [`${f.severity.toUpperCase()}: ${f.title}`, ...f.lines.map((l) => `    ${l}`)].join("\n"),
+                    ),
                   ].join("\n");
-                  void copyText(text).then((ok) => notify(ok ? "Copied all problems to the clipboard." : "Could not copy to the clipboard.", ok ? "info" : "warn"));
+                  void copyText(text).then((ok) =>
+                    notify(ok ? "Copied all problems to the clipboard." : "Could not copy to the clipboard.", ok ? "info" : "warn"),
+                  );
                 }}
               >
                 📋 Copy all
@@ -1143,7 +1328,11 @@ function PasteButton(props: { onPasted: (kind: "steps" | "blocks") => void }) {
   const n = ops.clip.items.length;
   const what = ops.clip.kind === "steps" ? `step${n > 1 ? "s" : ""}` : `device${n > 1 ? "s" : ""}`;
   const to = ops.target();
-  const where = project.subsystems.length ? (to ? ` into ${project.subsystems.find((x) => x.id === to)?.name ?? to}` : " (open or select a subsystem to choose where)") : "";
+  const where = project.subsystems.length
+    ? to
+      ? ` into ${project.subsystems.find((x) => x.id === to)?.name ?? to}`
+      : " (open or select a subsystem to choose where)"
+    : "";
   return (
     <button
       onClick={() => {

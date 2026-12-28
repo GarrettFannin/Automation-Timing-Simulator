@@ -100,10 +100,43 @@ Paste rows from Excel into the last row (＋ new step) to add steps. **Starts wh
 Anything more (NOT, positions, mixed and / or) is shown as a sentence; edit it in the side panel.
 
 **Export to Excel** saves a workbook with a Steps sheet (the table, all subsystems), a Devices sheet and a Help
-sheet. **Import from Excel** reads the Steps sheet (or the first sheet with a Step column) and matches steps by
-Step: changed steps are updated, new ones added; only the columns in the sheet are changed. New device names
-become Robot / task resources. Steps not in the sheet are listed; you choose to keep or delete them. Exporting and
-importing back without changes changes nothing.
+sheet. **Import from Excel** reads the Devices sheet first, then the Steps sheet (or the first sheet with a Step
+column), and matches steps by Step: changed steps are updated, new ones added; only the columns in the sheet are
+changed. New device names in the Steps sheet become Robot / task resources. Steps not in the sheet are listed; you
+choose to keep or delete them. Exporting and importing back without changes changes nothing (also after saving
+the workbook in Excel or LibreOffice).
+
+**Renaming in Excel.** Both sheets have a hidden column, *Key (do not edit)*, with each step's (device's) title as
+exported. Type a new title in Step (or Device) and the import renames it everywhere: the lines of the step chart,
+interlocks, other subsystems, and Starts when cells still written with the old name. Two steps may swap names. A
+rename onto a name that another step already has is refused (the row is skipped and the step kept). A copied row
+carries the same key: the copy is a new step and the original keeps its name.
+
+**Devices sheet.** Read back: Description, Subsystem, Shared (yes / empty), Positions (`home=0; work=2500`, mm) and
+Settings (`task_time=1000; extend_time=900/1000/1200; cushion=yes`, as in the device panel: ms, mm, min/typ/max).
+Only the settings listed change. A new row with a Type (a name as in the Type column, e.g. *Pneumatic cylinder*;
+empty: Robot / task resource) adds a device with the company defaults, then the settings typed. Type cannot be
+changed by import, and Actions is for reference. Devices not on the sheet are kept and listed. Interlocks, signals
+and rules are edited in the app.
+
+## Step boxes
+
+A step box has a **header** (the step: number, title, and after a run its time in a steady cycle; conditions on
+other subsystems, signals or devices) and, indented under it, **one line per action** (what each device does):
+a stripe in the device type's colour, Device.action, the "does" text, and a time. Before a run the time is what
+the action is set to (the step's own time, or the device's; "≈" where it depends on travel, such as a servo
+move). After a run it is the time the action ran, with "+1.8" in orange when it started 1.8 s after its step
+(hover to see why: the device was busy with another step, or an interlock held it). After you change the
+machine the run's times turn grey until you run again. A step with no actions says **Gate: no time**; a step
+with its own completion condition says **Ends when: ...**. Long texts are cut with "…"; hover for all of it.
+
+In the **step table** the same split shows as rows: the step's first row is shaded (its header), its other
+actions are indented under it (↳), and each Device cell has the colour stripe. After a run, **Ran (s)** and
+**Late (s)** next to Time (s) give each action's run time and how long after its step it started. The example
+*Weld fixture, several actions per step* shows steps with two to four actions.
+
+**⊟ Collapse all** shows each step on one line (number, title, its devices, time); **⊞ Expand all** brings the
+actions back. Box positions do not change.
 
 ## Arranging the step chart and the device diagram
 

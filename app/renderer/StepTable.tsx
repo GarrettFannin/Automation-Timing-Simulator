@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type ColKey, COLUMNS, type Row, column, insertStep, parseTsv, pasteCells, removeSteps, setCell, tableRows, toTsv } from "../../src/edit/stepTable.js";
+import { type ColKey, COLUMNS, RUN_COLUMNS, type Row, column, insertStep, parseTsv, pasteCells, removeSteps, setCell, tableRows, toTsv } from "../../src/edit/stepTable.js";
 import { definitionFor } from "../../src/validateProject.js";
 import type { StepTiming } from "../../src/engine/waits.js";
 import { MACHINE, useStore } from "./store.js";
@@ -46,14 +46,21 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     const base = tableRows(project, library, orderIds);
     if (!timings) return base;
     return base.map((r) => {
-      const t = r.first ? timings.map.get(r.step) : undefined;
+      const t = timings.map.get(r.step);
       if (!t) return r;
+      // this action in the run: how long it ran, how late after its step it started (and why)
+      const a = r.action >= 0 ? t.actions[r.action] : undefined;
+      const ran = a?.runMs !== undefined ? (Math.round(a.runMs / 100) / 10).toFixed(1) : "";
+      const late = a && a.runMs !== undefined && a.waitMs >= 50 ? (Math.round(a.waitMs / 100) / 10).toFixed(1) : "";
+      const run = { ran, late, lateWhy: a?.why };
+      if (!r.first) return { ...r, ...run, cells: { ...r.cells, ran, late } };
       const waited = [t.waitedFor + (t.extraMs > 0 ? ` (+${(t.extraMs / 1000).toFixed(1)} s)` : ""), ...t.then].join("; then ");
-      return { ...r, cells: { ...r.cells, start: (Math.round(t.startMs / 100) / 10).toFixed(1), waited } };
+      const took = t.doneMs !== undefined ? ` · the step took ${(Math.round((t.doneMs - t.startMs) / 100) / 10).toFixed(1)} s` : "";
+      return { ...r, ...run, took, cells: { ...r.cells, start: (Math.round(t.startMs / 100) / 10).toFixed(1), waited, ran, late } };
     });
   }, [project, library, orderIds, timings]);
   const cols = useMemo(
-    () => COLUMNS.filter((c) => (c.key !== "subsystem" || (project.subsystems.length && !sub)) && ((c.key !== "start" && c.key !== "waited") || timings)).map((c) => c.key),
+    () => COLUMNS.filter((c) => (c.key !== "subsystem" || (project.subsystems.length && !sub)) && (!RUN_COLUMNS.includes(c.key) || timings)).map((c) => c.key),
     [project.subsystems.length, sub, !!timings],
   );
 
@@ -385,7 +392,30 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
 
   const display = (r: Row, k: ColKey) => {
     const v = r.cells[k];
-    if ((k === "start" || k === "waited") && v) return <span className={timings?.stale ? "stale" : ""} title={v}>{v}</span>;
+    if (k === "start" && v) {
+      const took = (r as Row & { took?: string }).took ?? "";
+      return (
+        <span className={timings?.stale ? "stale" : ""} title={`Started ${v} s into the cycle${took}`}>
+          {v}
+        </span>
+      );
+    }
+    if ((k === "waited" || k === "ran") && v) return <span className={timings?.stale ? "stale" : ""} title={v}>{v}</span>;
+    if (k === "late" && v) {
+      const why = (r as Row & { lateWhy?: string }).lateWhy;
+      return (
+        <span className={timings?.stale ? "stale" : "late"} title={`Started ${v} s after its step${why ? `: ${why}` : ""}`}>
+          +{v}
+        </span>
+      );
+    }
+    if (k === "device" && r.action >= 0)
+      return (
+        <span className="dev-cell">
+          <span className={`act-stripe c-${r.cat ?? "Other"}`} />
+          {v}
+        </span>
+      );
     if (k === "time" && !v && r.timed && r.defaultTime) return <span className="dflt">{r.defaultTime}</span>;
     if (["time", "min", "max"].includes(k) && r.action >= 0 && !r.timed) return <span className="na">—</span>;
     if (k === "startsWhen" && r.first && !v) {
