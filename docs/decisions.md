@@ -32,7 +32,7 @@
 
 - **Real Tack Up numbers**: speeds (mm/s or mm/min?), swing arm stroke times, carriage positions. The sample uses placeholders.
 - **Conveyor buffers and part tracking** (which part is at which station): planned with the "more devices" phase.
-- **App icon and company name** for the installer (currently Electron's default icon).
+- **Company name** for the installer (the app icon is in `build/icon.ico` since 00.22.01).
 - **Collision check:** a simple zone per motion, or real geometry? (Zones assumed.)
 - **Real default values** for `config/defaults.yaml`: the current numbers are placeholders.
 - **PLC scan model detail:** add scan time to every sensor-to-output reaction (planned), or allow per-task scan rates?

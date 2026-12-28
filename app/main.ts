@@ -180,6 +180,10 @@ ipcMain.on("dirty", (_e, value: boolean) => {
   dirty = value;
 });
 
+// Same id as the installer gives the Start menu and desktop shortcuts (package.json build.appId), so Windows
+// treats the running window, the shortcuts and any pin as one app, and a pin keeps working after an update.
+app.setAppUserModelId("com.company.automation-timing-simulator");
+
 app.whenReady().then(() => {
   buildMenu();
   createWindow();

@@ -282,5 +282,18 @@ shows *Unknown publisher* / SmartScreen the first time: *More info* → *Run any
 
 Installing a newer version over an older one replaces the app and keeps every project file and template.
 
+**Shortcuts and pins.** The installer puts *Automation Timing Simulator* in the Start menu (All apps) and on the
+desktop, with the app's icon. Windows 11 does not let an installer pin an app itself, so each person pins it
+once: Start → All apps → right-click *Automation Timing Simulator* → *Pin to Start* (or *Pin to taskbar*).
+
+A newer version installs into the same folder, keeps the same shortcuts (the shortcut names, the program file
+name and the app id `com.company.automation-timing-simulator` never change), so the desktop icon, the Start menu
+entry and any pin keep working. A desktop shortcut the person deleted is not put back by an update. For IT: pins
+can be pushed to every PC with a Start layout policy (Intune or Group Policy, "Configure Start pins"), pointing at
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Automation Timing Simulator.lnk`.
+
+The icon is `build/icon.ico` (16 to 256 px): the TOASE logo "O" on a white tile, drawn by `build/make_icon.py`. The program file gets it at build time; the installer and
+uninstaller use it too.
+
 The block library, company defaults, examples and starter templates are installed next to the app
 (`resources\blocks`, `resources\config`, …) and come from the repository at build time.

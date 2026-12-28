@@ -1,7 +1,7 @@
 {
   "name": "automation-timing-simulator",
-  "version": "0.22.0",
-  "appVersion": "00.22.00",
+  "version": "0.22.2",
+  "appVersion": "00.22.02",
   "description": "Machine timing simulator built from generic, time-based function blocks.",
   "private": true,
   "type": "module",
@@ -49,7 +49,8 @@
     "appId": "com.company.automation-timing-simulator",
     "productName": "Automation Timing Simulator",
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "files": [
       "dist-app/**/*",
@@ -82,13 +83,19 @@
           ]
         }
       ],
-      "signAndEditExecutable": false
+      "icon": "build/icon.ico",
+      "signExecutable": false
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Automation Timing Simulator",
+      "menuCategory": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "artifactName": "Automation-Timing-Simulator-Setup-${env.APP_VERSION}.${ext}"
     },
     "publish": null

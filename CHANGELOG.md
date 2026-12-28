@@ -2,6 +2,25 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.22.02
+
+Installer only; files and results are unchanged.
+
+- New app icon: the TOASE logo "O" (red ball, gray swooshes) on a white rounded tile, so it shows the same on a
+  light or dark taskbar. Each Windows size (16 to 256 px) is drawn at that size. `build/make_icon.py` redraws it.
+
+## 00.22.01
+
+Installer only; files and results are unchanged.
+
+- The app has its own icon (program file, window, taskbar, installer, uninstaller).
+- The installer makes a Start menu entry and a desktop shortcut, both named *Automation Timing Simulator*, with
+  the app id set so that a pin to Start or the taskbar is the same app as the running window. Updates keep the
+  shortcuts and pins (same folder, same names, same id). Windows 11 does not allow an installer to pin an app;
+  each person pins it once (see docs/app.md).
+- Build: the program file now gets its icon and version details; only code signing is skipped
+  (`signExecutable: false` instead of `signAndEditExecutable: false`).
+
 ## 00.22.00
 
 A big machine can be split into stations that each stay small. Files from this version with these settings need

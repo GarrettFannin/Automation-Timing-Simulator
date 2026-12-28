@@ -5,7 +5,7 @@ finding the bottleneck, and catching logic errors before the machine is built. A
 **function blocks** (devices: pneumatic cylinders, servo axes, operators, robots and task resources, processes) and
 **steps** (what happens for each part, with conditions on device states, positions and other steps).
 
-**Current state: phases 1-4 (v00.22.00).** A Windows app to build a machine with boxes and lines (step chart
+**Current state: phases 1-4 (v00.22.02).** A Windows app to build a machine with boxes and lines (step chart
 and device diagram), live problem checking, and Run (F5) for cycle time (best / typical / worst), parts per hour,
 waiting, interlock holds, deadlocks and collisions, what to speed up, which uncertain values matter, the spread,
 and timing bars with a bit chart and a time cursor. Station templates. The same results from the command line.
@@ -16,6 +16,7 @@ See [docs/app.md](docs/app.md).
 | Folder / file | What it is |
 |---|---|
 | `app/` | The desktop app: `main.ts` (window, menu, files), `preload.ts` (bridge), `renderer/` (the editor, React + React Flow). |
+| `build/` | The app icon (`icon.ico`, the TOASE logo "O") used by the installer build; `make_icon.py` redraws it. |
 | `blocks/` | Block library. One YAML file per block type and version. The editor draws each block from its file. |
 | `config/defaults.yaml` | Company default times (PLC scan, valve response, debounce, …). **Placeholder values for now.** |
 | `samples/` | Example machines (`*.atsproj.yaml`), also under *Examples…* in the app. |
