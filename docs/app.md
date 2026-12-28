@@ -111,22 +111,30 @@ importing back without changes changes nothing.
 its row, down the gap beside a column, along the gap above the target's row, into the top of the target. They go
 round boxes they do not join. Several lines leaving (or entering) one box use different points along its edge,
 and lines sharing a gap are spread across it, so they do not lie on top of each other. Previous-cycle lines go
-round the right-hand side. The blue lines from Start are routed the same way. The lines follow the boxes when you drag
-them.
+round the right-hand side. The blue lines from Start, the line into Repeat and the "next cycle" loop (round the
+left of every box) are routed the same way. The lines follow the boxes when you drag them.
+
+**Lines on the device diagram and the machine overview** are drawn the same way, turned on their side: out of the
+right side of a box, through the gaps, into the left side of the box it feeds (interlocks, signals, rules, parts
+put into and taken from buffers). A line back to a box on its left passes under the boxes. The machine overview's
+"reads" lines run top to bottom.
 
 **▦ Arrange** on the step chart (a subsystem, or a machine without subsystems) moves the step boxes into columns by
 device, with rows following the starts-when flow: a step sits below the steps it waits for. The rules, in order:
 
 1. **Boxes never overlap or touch.** Columns and rows take the real size of each box as shown.
-2. **Lines are kept out of boxes, and off each other, where possible**, as the chart draws them. Arrange tries,
-   and keeps only what helps: moving a box one row down (still below
-   everything it waits for), swapping neighbouring columns, and a wider space between two columns.
-3. **Fewer, narrower columns.** A device's steps share a column, and **a column holds at least 5 boxes**: a
-   smaller one joins the neighbour it clashes with least (where both have a box in the same row, one sits above
-   the other). Every box of a column is in one straight line: no box steps out beside its column. Neighbouring columns are also joined when their steps are in different rows (e.g. "Infeed /
-   Crowder"), and columns are packed close (28 px apart). Narrow wins over a few lines behind boxes. Steps with no
-   device (timed gates) go into the column of the step they wait for. A machine whose steps run one after the other
-   ends up as one column.
+2. **Lines are kept out of boxes, off each other, and apart**, as the chart draws them. Lines lying on top of
+   each other count against a layout, and so do lines running side by side in one gap for a long stretch (a
+   bundle that is hard to follow). Arrange tries, and keeps only what helps: moving a box one row down (still
+   below everything it waits for), joining or swapping neighbouring columns, and a wider space between two columns.
+3. **Fewer, narrower columns, using the room there is.** A device's steps share a column. **A column of fewer than
+   5 boxes** is avoided but not forbidden: Arrange tries the layout both ways (short columns joined into a
+   neighbour, where boxes in the same row sit one above the other; and short columns kept) and keeps the one that
+   scores better, so a short column stays where it takes lines apart (TMH knuckle supply: TK_LH, Camera / Pallet,
+   TK_RH). Width costs a little, and more once the chart is wider than about 0.8 × its height: a tall chart may
+   spread out, a wide one stays compact. Every box of a column is in one straight line. Neighbouring columns are
+   joined when their steps are in different rows (e.g. "Infeed / Crowder"). Steps with no device (timed gates) go
+   into the column of the step they wait for. A machine whose steps run one after the other ends up as one column.
 4. Lines are kept short. Columns otherwise stay in the order of the device list.
 
 Arrange searches from a few starting layouts and keeps the best, so it gives the same result every time.

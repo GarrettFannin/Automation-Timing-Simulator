@@ -22,6 +22,7 @@ import { rangeText } from "./fields.js";
 import { MACHINE, devicesView, useStore } from "./store.js";
 import { deviceOwners, deviceUsers } from "../../src/engine/cycle.js";
 import { arrangeDiagram } from "../../src/edit/arrange.js";
+import { routeEdges, routedEdgeTypes } from "./RoutedEdge.js";
 
 type BlockData = { block: BlockInstance; def?: BlockDefinition; foreign?: string };
 type SignalData = { name: string; text: string };
@@ -211,7 +212,7 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
     setNodes((ns) => ns.map((n) => ({ ...n, selected: only.ids.includes(n.id) })) as typeof ns);
   }, [only]);
 
-  const edges: Edge[] = useMemo(() => {
+  const baseEdges: Edge[] = useMemo(() => {
     const out: Edge[] = [];
     const known = new Set(derived.map((n) => n.id));
     project.blocks.forEach((b) =>
@@ -251,6 +252,8 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
     );
     return out;
   }, [project, derived]);
+  // lines drawn square in the gaps between boxes, out of the right side and into the left (also while dragging)
+  const edges: Edge[] = useMemo(() => routeEdges(baseEdges, nodes, () => "across"), [baseEdges, nodes]);
 
   const onNodesChange: OnNodesChange<DNode> = (changes) => setNodes((ns) => changes.applyTo(ns));
 
@@ -336,6 +339,7 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
+      edgeTypes={routedEdgeTypes}
       onNodesChange={onNodesChange}
       onConnect={onConnect}
       onNodeDragStop={(_e, _n, dragged) =>

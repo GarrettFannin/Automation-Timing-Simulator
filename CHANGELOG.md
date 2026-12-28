@@ -2,6 +2,31 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.22.04
+
+Arrange only; files and results are unchanged.
+
+- Arrange uses the room it has. "At least 5 boxes per column" is now a preference, not a rule: Arrange tries the
+  layout with short columns joined and with them kept, and keeps the better one. TMH knuckle supply goes from one
+  column of 16 steps to three (TK_LH, Camera / Pallet, TK_RH), with lines no longer on top of each other.
+- Lines running side by side in one gap for a long stretch (bundles) now count against a layout, as well as
+  lines lying exactly on top of each other. Also on the device diagram.
+- Width costs more only once a chart is wider than about 0.8 × its height, so tall charts may spread out. The
+  one-sequence TMH mast cell: 8 columns instead of 5, 700 px shorter, about half the bundled lines.
+- Faster line-overlap counting (Arrange on the 71-step mast cell: about 2 s).
+
+## 00.22.03
+
+Display only; files and results are unchanged.
+
+- Every line is now drawn square in the gaps between boxes, like the step chart's:
+  - step chart: also the line into Repeat and the "next cycle" loop back to Start (round the left of every box);
+  - Devices & interlocks: interlock, signal and rule lines run from the right side of a box to the left side of
+    the next; a line going back round to a box on its left passes under the boxes;
+  - Machine overview: part lines (puts / takes parts) left to right, "reads" lines top to bottom.
+- Lines leaving or entering one box use their own points along its edge; lines sharing a gap are spread apart.
+- Arrange on the device diagram scores layouts by these routed lines.
+
 ## 00.22.02
 
 Installer only; files and results are unchanged.

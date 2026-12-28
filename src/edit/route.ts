@@ -12,8 +12,11 @@ export interface RouteLine {
   key: string;
   from: string;
   to: string;
-  /** down: bottom to top; side: right to right (previous cycle) */
-  kind: "down" | "side";
+  /**
+   * down: bottom to top (step chart); side: right to right (previous cycle); across: right side to left side
+   * (device diagram, machine overview: the same routing turned on its side).
+   */
+  kind: "down" | "side" | "across";
 }
 
 /** Clearance from a box, px. */
@@ -60,7 +63,8 @@ function tidy(pts: Pt[]): Pt[] {
     const a = out[k - 1]!;
     const b = out[k]!;
     const c = out[k + 1]!;
-    if ((Math.abs(a.x - b.x) < 0.5 && Math.abs(b.x - c.x) < 0.5) || (Math.abs(a.y - b.y) < 0.5 && Math.abs(b.y - c.y) < 0.5)) out.splice(k, 1);
+    if ((Math.abs(a.x - b.x) < 0.5 && Math.abs(b.x - c.x) < 0.5) || (Math.abs(a.y - b.y) < 0.5 && Math.abs(b.y - c.y) < 0.5))
+      out.splice(k, 1);
   }
   return out;
 }
@@ -131,6 +135,28 @@ export function routeOne(line: RouteLine, a: Box, b: Box, others: Box[], out = 0
  * by where they go, so they do not cross at the start); the same for lines entering a box at its top.
  */
 export function routeAll(lines: RouteLine[], boxes: Map<string, Box>): Map<string, Pt[]> {
+  const across = lines.filter((l) => l.kind === "across");
+  if (!across.length) return routeVertical(lines, boxes);
+  // left to right: route top to bottom with x and y swapped, then swap back
+  const flip = (b: Box): Box => ({ x: b.y, y: b.x, w: b.h, h: b.w });
+  const turned = new Map([...boxes].map(([id, b]) => [id, flip(b)]));
+  const sideways = routeVertical(
+    across.map((l) => ({ ...l, kind: "down" as const })),
+    turned,
+  );
+  const out = routeVertical(
+    lines.filter((l) => l.kind !== "across"),
+    boxes,
+  );
+  for (const [k, pts] of sideways)
+    out.set(
+      k,
+      pts.map((p) => ({ x: p.y, y: p.x })),
+    );
+  return out;
+}
+
+function routeVertical(lines: RouteLine[], boxes: Map<string, Box>): Map<string, Pt[]> {
   const outs = new Map<string, RouteLine[]>();
   const ins = new Map<string, RouteLine[]>();
   for (const l of lines) {
@@ -152,14 +178,24 @@ export function routeAll(lines: RouteLine[], boxes: Map<string, Box>): Map<strin
     const b = boxes.get(l.to);
     if (!a || !b) continue;
     const others = all.filter(([id]) => id !== l.from && id !== l.to).map(([, x]) => x);
-    out.set(l.key, routeOne(l, a, b, others, port(outs.get(l.from), l, (x) => x.to, a.w), port(ins.get(l.to), l, (x) => x.from, b.w)));
+    out.set(
+      l.key,
+      routeOne(
+        l,
+        a,
+        b,
+        others,
+        port(outs.get(l.from), l, (x) => x.to, a.w),
+        port(ins.get(l.to), l, (x) => x.from, b.w),
+      ),
+    );
   }
   return out;
 }
 
-/** Pairs of lines that run on top of each other for more than a short stretch (same gap, same place). */
-export function overlappingRuns(routes: Pt[][]): number {
-  const segs: { v: boolean; c: number; a: number; b: number; r: number }[] = [];
+type Seg = { v: boolean; c: number; a: number; b: number; r: number };
+function segmentsOf(routes: Pt[][]): Seg[] {
+  const segs: Seg[] = [];
   routes.forEach((pts, r) => {
     for (let k = 1; k < pts.length; k++) {
       const p = pts[k - 1]!;
@@ -168,15 +204,37 @@ export function overlappingRuns(routes: Pt[][]): number {
       else segs.push({ v: false, c: p.y, a: Math.min(p.x, q.x), b: Math.max(p.x, q.x), r });
     }
   });
+  return segs;
+}
+/** Pairs of segments of different lines, same direction, at most `near` apart, side by side for more than `long`. */
+function closePairs(routes: Pt[][], near: number, long: number): number {
   let n = 0;
-  for (let i = 0; i < segs.length; i++)
-    for (let j = i + 1; j < segs.length; j++) {
+  for (const v of [true, false]) {
+    const segs = segmentsOf(routes)
+      .filter((s) => s.v === v)
+      .sort((p, q) => p.c - q.c);
+    for (let i = 0; i < segs.length; i++) {
       const s = segs[i]!;
-      const t = segs[j]!;
-      if (s.r === t.r || s.v !== t.v || Math.abs(s.c - t.c) > 2) continue;
-      if (Math.min(s.b, t.b) - Math.max(s.a, t.a) > 20) n++;
+      for (let j = i + 1; j < segs.length && segs[j]!.c - s.c <= near; j++) {
+        const t = segs[j]!;
+        if (s.r !== t.r && Math.min(s.b, t.b) - Math.max(s.a, t.a) > long) n++;
+      }
     }
+  }
   return n;
+}
+
+/** Pairs of lines that run on top of each other for more than a short stretch (same gap, same place). */
+export function overlappingRuns(routes: Pt[][]): number {
+  return closePairs(routes, 2, 20);
+}
+
+/**
+ * Pairs of lines that run side by side in one gap (a few px apart) for a long stretch: a bundle that is hard to
+ * follow, though no line lies exactly on another.
+ */
+export function bundledRuns(routes: Pt[][], near = 20, long = 60): number {
+  return closePairs(routes, near, long);
 }
 
 /** An SVG path through the points, with small rounded corners. */

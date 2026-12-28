@@ -13,12 +13,8 @@ import {
   type NodeProps,
   type OnNodesChange,
   type Connection,
-  type EdgeProps,
-  BaseEdge,
-  BezierEdge,
 } from "@xyflow/react";
-import { labelPoint, roundedPath, routeAll, type RouteLine } from "../../src/edit/route.js";
-import type { Box, Pt } from "../../src/edit/layout.js";
+import { boxesOf, routeEdges, routedEdgeTypes } from "./RoutedEdge.js";
 import { describeCondition } from "../../src/schema/condition.js";
 import { type Step, handoff } from "../../src/schema/project.js";
 import { cycleInfo } from "../../src/engine/cycle.js";
@@ -27,7 +23,19 @@ import { andWith, leaves, same } from "./conditionOps.js";
 import { flowNumbers } from "../../src/edit/flowNumbers.js";
 import { stepsView, useStore } from "./store.js";
 
-type StepNodeData = { number: string; bufName: (id: string) => string; step: Step; index: number; parts: number; partsDefault: boolean; loads: number; loadsDefault: boolean; cycleComplete: boolean; waits: string[]; others: string[] };
+type StepNodeData = {
+  number: string;
+  bufName: (id: string) => string;
+  step: Step;
+  index: number;
+  parts: number;
+  partsDefault: boolean;
+  loads: number;
+  loadsDefault: boolean;
+  cycleComplete: boolean;
+  waits: string[];
+  others: string[];
+};
 type StepNode = Node<StepNodeData, "step">;
 type EndData = { kind: "start" | "repeat"; text: string };
 type EndNode = Node<EndData, "end">;
@@ -48,19 +56,36 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
       <Handle type="target" position={Position.Right} id="prev-in" className="h-prev" isConnectable={false} />
       <Handle type="target" position={Position.Left} id="start-in" className="h-prev" isConnectable={false} />
       {loads > 0 && (
-        <div className="load-banner" title={loadsDefault ? "No step is marked Part loaded, so parts count as entering at the first step. Tick Part loaded in the step panel." : "A workpiece first enters the machine when this step starts"}>
+        <div
+          className="load-banner"
+          title={
+            loadsDefault
+              ? "No step is marked Part loaded, so parts count as entering at the first step. Tick Part loaded in the step panel."
+              : "A workpiece first enters the machine when this step starts"
+          }
+        >
           ⬇ PART LOADED{loads > 1 ? ` × ${loads}` : ""}
           {loadsDefault ? " (default)" : ""}
         </div>
       )}
       {parts > 0 && (
-        <div className="part-banner" title={partsDefault ? "No step is marked Part complete, so the last step counts. Tick Part complete in the step panel." : "A finished part leaves the machine when this step is done"}>
+        <div
+          className="part-banner"
+          title={
+            partsDefault
+              ? "No step is marked Part complete, so the last step counts. Tick Part complete in the step panel."
+              : "A finished part leaves the machine when this step is done"
+          }
+        >
           ✔ PART COMPLETE{parts > 1 ? ` × ${parts}` : ""}
           {partsDefault ? " (default)" : ""}
         </div>
       )}
       {take && (
-        <div className="buf-banner take" title={`The step waits for ${take.count > 1 ? `${take.count} parts` : "a part"} in ${take.buffer} and takes ${take.count > 1 ? "them" : "it"} as it starts`}>
+        <div
+          className="buf-banner take"
+          title={`The step waits for ${take.count > 1 ? `${take.count} parts` : "a part"} in ${take.buffer} and takes ${take.count > 1 ? "them" : "it"} as it starts`}
+        >
           ⇥ TAKES FROM {bufName(take.buffer)}
           {take.count > 1 ? ` × ${take.count}` : ""}
         </div>
@@ -70,7 +95,11 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
           {number}
         </span>
         <b>{step.id}</b>
-        {cycleComplete && <span className="tag" title="The cycle is complete when this step is done; Repeat goes from here">cycle complete</span>}
+        {cycleComplete && (
+          <span className="tag" title="The cycle is complete when this step is done; Repeat goes from here">
+            cycle complete
+          </span>
+        )}
       </div>
       {step.name && <div className="node-id">{step.name}</div>}
       <div className="node-body">
@@ -98,7 +127,10 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
         ))}
       </div>
       {put && (
-        <div className="buf-banner put" title={`The step waits for room in ${put.buffer}; the part${put.count > 1 ? "s go" : " goes"} in when the step is done`}>
+        <div
+          className="buf-banner put"
+          title={`The step waits for room in ${put.buffer}; the part${put.count > 1 ? "s go" : " goes"} in when the step is done`}
+        >
           ⇤ PUTS INTO {bufName(put.buffer)}
           {put.count > 1 ? ` × ${put.count}` : ""}
         </div>
@@ -135,30 +167,7 @@ function EndBox({ data, selected }: NodeProps<EndNode>) {
 
 const nodeTypes = { step: StepBox, end: EndBox };
 
-/** A line drawn square through the gaps between boxes (points worked out from the boxes, see src/edit/route.ts). */
-function RoutedEdge(props: EdgeProps) {
-  const pts = (props.data as { points?: Pt[] } | undefined)?.points;
-  if (!pts || pts.length < 2) return <BezierEdge {...props} />;
-  const at = labelPoint(pts);
-  return (
-    <BaseEdge
-      id={props.id}
-      path={roundedPath(pts)}
-      markerEnd={props.markerEnd}
-      style={props.style}
-      interactionWidth={14}
-      label={props.label}
-      labelX={at.x}
-      labelY={at.y}
-      labelStyle={props.labelStyle}
-      labelShowBg={props.labelShowBg ?? true}
-      labelBgStyle={props.labelBgStyle}
-      labelBgPadding={props.labelBgPadding ?? [3, 1]}
-      labelBgBorderRadius={props.labelBgBorderRadius ?? 3}
-    />
-  );
-}
-const edgeTypes = { routed: RoutedEdge };
+const edgeTypes = routedEdgeTypes;
 
 export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
   const { project, update, select, selection, notify, scope, docId } = useStore();
@@ -183,7 +192,10 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       const nw = (n.measured?.width ?? 200) * vp.zoom;
       const nh = (n.measured?.height ?? 60) * vp.zoom;
       if (nx >= 0 && ny >= 0 && nx + nw <= w && ny + nh <= h) return;
-      void rf.setCenter(n.position.x + (n.measured?.width ?? 200) / 2, n.position.y + (n.measured?.height ?? 60) / 2, { zoom: vp.zoom, duration: 200 });
+      void rf.setCenter(n.position.x + (n.measured?.width ?? 200) / 2, n.position.y + (n.measured?.height ?? 60) / 2, {
+        zoom: vp.zoom,
+        duration: 200,
+      });
     };
     window.addEventListener("ats:focus-step", focus);
     return () => window.removeEventListener("ats:focus-step", focus);
@@ -272,7 +284,13 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
   const [nodes, setNodes] = useState<ChartNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight
-  useEffect(() => setNodes((prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as ChartNode[]), [derived]);
+  useEffect(
+    () =>
+      setNodes(
+        (prev) => derived.map((n) => ({ ...n, selected: n.selected || !!prev.find((x) => x.id === n.id)?.selected })) as ChartNode[],
+      ),
+    [derived],
+  );
   // Escape, placing and pasting: exactly these boxes are selected, nothing else
   const { only } = useStore();
   const mountedAt = useRef(only.n);
@@ -285,7 +303,10 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
   const loopOffset = useMemo(() => {
     const ps = list.map((s, i) => stepPos(s, i));
     const minX = Math.min(...ps.map((p) => p.x));
-    const ci = Math.max(0, list.findIndex((s) => s.id === seq.cycleCompleteStep));
+    const ci = Math.max(
+      0,
+      list.findIndex((s) => s.id === seq.cycleCompleteStep),
+    );
     const loopX = Math.min((ps[ci] ?? ps[0]!).x, ps[0]!.x) + 20;
     return Math.max(40, loopX - minX + 50);
   }, [list, seq]);
@@ -297,7 +318,12 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
       ...seq.entries
         .map((i) => project.steps[i]!)
         .filter((st) => st.id !== list[0]!.id && inList.has(st.id))
-        .filter((st) => !leaves(st.startWhen).some((l) => "step" in l.leaf && l.leaf.part === "previous" && l.leaf.is === "done" && l.leaf.step === seq.cycleCompleteStep))
+        .filter(
+          (st) =>
+            !leaves(st.startWhen).some(
+              (l) => "step" in l.leaf && l.leaf.part === "previous" && l.leaf.is === "done" && l.leaf.step === seq.cycleCompleteStep,
+            ),
+        )
         .map((st) => ({
           id: `__start-${st.id}`,
           source: "__start",
@@ -392,25 +418,21 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void }) {
     return out;
   }, [list, inList, selection, seq, loopOffset, project.steps]);
 
-  // lines between steps drawn square in the gaps, worked out from where the boxes are now (also while dragging)
+  // every line drawn square in the gaps, worked out from where the boxes are now (also while dragging)
   const edges: (Edge | BuiltInEdge)[] = useMemo(() => {
-    const boxes = new Map<string, Box>();
-    for (const n of nodes) {
-      const w = n.measured?.width;
-      const h = n.measured?.height;
-      if (w && h) boxes.set(n.id, { x: n.position.x, y: n.position.y, w, h });
-    }
-    const lines: RouteLine[] = [];
-    for (const e of baseEdges) {
-      // lines from Start are routed too; the lines to Repeat and the loop back keep their own shape
-      if ((e.source.startsWith("__") && e.source !== "__start") || e.target.startsWith("__")) continue;
-      lines.push({ key: `${e.source}>${e.target}`, from: e.source, to: e.target, kind: e.sourceHandle === "prev-out" ? "side" : "down" });
-    }
-    const routes = routeAll(lines, boxes);
-    return baseEdges.map((e) => {
-      const pts = routes.get(`${e.source}>${e.target}`);
-      return pts ? ({ ...e, type: "routed", data: { ...(e.data ?? {}), points: pts } } as Edge) : e;
-    });
+    const routed = routeEdges(baseEdges as Edge[], nodes, (e) =>
+      e.id === "__repeat-loop" ? undefined : e.sourceHandle === "prev-out" ? "side" : "down",
+    );
+    // the loop from Repeat back to Start: left round every box
+    const boxes = boxesOf(nodes);
+    const rep = boxes.get("__repeat");
+    const st = boxes.get("__start");
+    if (!rep || !st) return routed;
+    const left = Math.min(...[...boxes.values()].map((b) => b.x)) - 40;
+    const S = { x: rep.x, y: rep.y + rep.h * 0.7 };
+    const T = { x: st.x, y: st.y + st.h / 2 };
+    const points = [S, { x: left, y: S.y }, { x: left, y: T.y }, T];
+    return routed.map((e) => (e.id === "__repeat-loop" ? ({ ...e, type: "routed", data: { ...(e.data ?? {}), points } } as Edge) : e));
   }, [baseEdges, nodes]);
 
   const onNodesChange: OnNodesChange<ChartNode> = (changes) => setNodes((ns) => changes.applyTo(ns));

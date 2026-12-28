@@ -3,15 +3,23 @@ import type { ProjectFile, Step } from "../schema/project.js";
 import { cycleInfo } from "../engine/cycle.js";
 import { callTarget } from "../validateProject.js";
 import { flowLevels } from "./flowNumbers.js";
-import { type Box, type Line, layoutCost } from "./layout.js";
-import { overlappingRuns, routeAll, routeHits } from "./route.js";
+import type { Box, Line } from "./layout.js";
+import { bundledRuns, overlappingRuns, routeAll, routeHits } from "./route.js";
 
 /**
  * How a step chart layout looks with its lines drawn as the chart draws them (square, in the gaps): lines through
  * boxes they do not join, lines lying on top of each other, and total line length.
  */
-export function stepLayoutCost(boxes: Map<string, Box>, lines: Line[]): { hits: number; overlaps: number; length: number } {
-  const rl = lines.map((l) => ({ key: `${l.from}>${l.to}`, from: l.from, to: l.to, kind: l.kind === "side" ? ("side" as const) : ("down" as const) }));
+export function stepLayoutCost(
+  boxes: Map<string, Box>,
+  lines: Line[],
+): { hits: number; overlaps: number; bundles: number; length: number } {
+  const rl = lines.map((l) => ({
+    key: `${l.from}>${l.to}`,
+    from: l.from,
+    to: l.to,
+    kind: l.kind === "side" ? ("side" as const) : l.kind === "right" ? ("across" as const) : ("down" as const),
+  }));
   const routes = routeAll(rl, boxes);
   let hits = 0;
   let length = 0;
@@ -22,7 +30,8 @@ export function stepLayoutCost(boxes: Map<string, Box>, lines: Line[]): { hits: 
     hits += routeHits(pts, others);
     for (let k = 1; k < pts.length; k++) length += Math.abs(pts[k]!.x - pts[k - 1]!.x) + Math.abs(pts[k]!.y - pts[k - 1]!.y);
   }
-  return { hits, overlaps: overlappingRuns([...routes.values()]), length };
+  const all = [...routes.values()];
+  return { hits, overlaps: overlappingRuns(all), bundles: bundledRuns(all), length };
 }
 
 /** Space between device columns and between rows, px. */
@@ -102,7 +111,7 @@ export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Size
     if (only && !only.includes(seq.id)) continue;
     const levels = flowLevels(project, seq.indices, info);
     // the search can stop in a poor spot: start it three ways and keep the best
-    const attempt = (variant: 0 | 1 | 2, seed: number) => {
+    const attempt = (variant: 0 | 1 | 2, seed: number, mergeSmall: boolean) => {
       const order = [...seq.indices].sort((a, b) => levels.get(a)! - levels.get(b)! || a - b);
       const id = (i: number) => project.steps[i]!.id;
       const size = (i: number) => sizes?.get(id(i)) ?? estimateStepSize(project.steps[i]!);
@@ -150,9 +159,10 @@ export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Size
         const prefer = src !== undefined ? groups.findIndex((g) => g.steps.includes(ixById.get(src)!)) : undefined;
         join("", [i], prefer !== undefined && prefer >= 0 ? prefer : undefined);
       }
-      // no column with fewer than MIN_COLUMN boxes: the smallest joins a neighbour (the one it clashes with least in
-      // rows, then the one it has most lines with). Boxes of both in one row sit one above the other.
-      while (groups.length > 1) {
+      // (one start of the search) no column with fewer than MIN_COLUMN boxes: the smallest joins a neighbour (the one
+      // it clashes with least in rows, then the one it has most lines with). Boxes of both in one row sit one above
+      // the other. The other starts keep short columns; the score decides which looks better.
+      while (mergeSmall && groups.length > 1) {
         const small = groups.map((g, k) => ({ g, k })).filter(({ g }) => g.steps.length < MIN_COLUMN);
         if (!small.length) break;
         const { g, k } = small.sort((a, b) => a.g.steps.length - b.g.steps.length || a.k - b.k)[0]!;
@@ -239,11 +249,27 @@ export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Size
         let moved = 0;
         for (let a = 0; a < lanes.length; a++) for (let b = a + 1; b < lanes.length; b++) if (rank(lanes[a]!) > rank(lanes[b]!)) moved++;
         let width = 0;
-        for (const b of boxes.values()) width = Math.max(width, b.x + b.w);
+        let height = 0;
+        for (const b of boxes.values()) ((width = Math.max(width, b.x + b.w)), (height = Math.max(height, b.y + b.h)));
+        // width costs a little; width beyond what a chart of this height needs costs more (a tall chart may spread)
+        const widthCost = width * 0.6 + Math.max(0, width - height * 0.8);
+        // a column with fewer than MIN_COLUMN boxes costs something: kept only where it takes lines off each other
+        const count = new Map<number, number>();
+        for (const i of order) count.set(laneIx.get(i)!, (count.get(laneIx.get(i)!) ?? 0) + 1);
+        const short = order.length >= 2 * MIN_COLUMN ? [...count.values()].filter((n) => n < MIN_COLUMN).length : 0;
         return {
           boxes,
           hits: c.hits,
-          value: c.hits * 1000 + c.overlaps * 250 + c.length * 0.05 + wide * 60 + down * 80 + moved * 150 + width * 1,
+          value:
+            c.hits * 1000 +
+            c.overlaps * 250 +
+            c.bundles * 60 +
+            c.length * 0.05 +
+            wide * 60 +
+            down * 80 +
+            moved * 150 +
+            widthCost +
+            short * 150,
         };
       };
       // two boxes of one column in one row sit one above the other. (Placing a box beside its column, in a second
@@ -319,9 +345,11 @@ export function arrangeSteps(project: ProjectFile, only?: string[], sizes?: Size
     };
     // small charts can afford more starts
     const starts = seq.indices.length > 40 ? 1 : 3;
-    const tries = ([0, 1, 2] as const).flatMap((v) => Array.from({ length: starts }, (_, k) => attempt(v, k)));
-    // compare all on the same terms: lines behind boxes first, then width
-    const fair = (t: (typeof tries)[number]) => t.best.hits * 1000 + Math.max(...[...t.best.boxes.values()].map((b) => b.x + b.w)) * 2;
+    // (big charts: two of the three ways, to keep Arrange quick)
+    const ways = seq.indices.length > 40 ? ([0, 2] as const) : ([0, 1, 2] as const);
+    const tries = ways.flatMap((v) => Array.from({ length: starts }, (_, k) => [attempt(v, k, true), attempt(v, k, false)]).flat());
+    // compare all on the same terms as the search
+    const fair = (t: (typeof tries)[number]) => t.best.value;
     const won = tries.reduce((a, b) => (fair(b) < fair(a) ? b : a));
     for (const i of won.order) {
       const b = won.best.boxes.get(project.steps[i]!.id)!;
@@ -420,12 +448,13 @@ export function arrangeDiagram(
   }
   const score = () => {
     const boxes = place();
-    const c = layoutCost(boxes, lines);
+    // lines as the diagram draws them: square, in the gaps
+    const c = stepLayoutCost(boxes, lines);
     const gaps = [...gapAbove.values()].reduce((a, b) => a + b, 0);
     return {
       boxes,
       hits: c.hits,
-      value: c.hits * 1000 + c.length * 0.05 + gaps * 40,
+      value: c.hits * 1000 + c.overlaps * 250 + c.bundles * 60 + c.length * 0.05 + gaps * 40,
     };
   };
   let best = score();

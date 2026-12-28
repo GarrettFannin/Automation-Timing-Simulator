@@ -279,7 +279,7 @@ steps:
     startWhen: { step: RB1_dropR, is: done }
     actions: [ { do: Fixture_RH.move, time: 7500, label: "crowd, prebow shift, clamp: ready to tack" } ]
     takesFrom: RH_rail
-    layout: { x: 304, y: 30 }
+    layout: { x: 310, y: 30 }
   - id: RH_TK_tocube
     subsystem: StationRH
     startWhen: { step: RH_TK_home_kn, is: done }
@@ -294,27 +294,27 @@ steps:
     subsystem: StationRH
     startWhen: { all: [ { step: RH_TK_place, is: done }, { step: RH_clamp, is: done }, { step: RH_W_home, is: done, part: previous } ] }
     actions: [ { do: Weld_RH.work, time: 6000, label: "3 tacks (1 s tack + 1 s move each)" } ]
-    layout: { x: 304, y: 326 }
+    layout: { x: 310, y: 326 }
   - id: RH_W_toarc
     subsystem: StationRH
     startWhen: { step: RH_W_tack, is: done }
     actions: [ { do: Weld_RH.move, time: 5300, label: "knuckle released, supports retract, to arc on" } ]
-    layout: { x: 304, y: 474 }
+    layout: { x: 310, y: 474 }
   - id: RH_W_arc
     subsystem: StationRH
     startWhen: { step: RH_W_toarc, is: done }
     actions: [ { do: Weld_RH.work, time: 39000, label: "weld (arc on)" } ]
-    layout: { x: 304, y: 622 }
+    layout: { x: 310, y: 622 }
   - id: RH_W_complete
     subsystem: StationRH
     startWhen: { step: RH_W_arc, is: done }
     actions: [ { do: Weld_RH.move, time: 1300, label: "arc off to weld complete" } ]
-    layout: { x: 304, y: 770 }
+    layout: { x: 310, y: 770 }
   - id: RH_W_home
     subsystem: StationRH
     startWhen: { step: RH_W_complete, is: done }
     actions: [ { do: Weld_RH.move, time: 1000, label: "weld robot home" } ]
-    layout: { x: 304, y: 918 }
+    layout: { x: 310, y: 918 }
   - id: RH_TK_out
     subsystem: StationRH
     startWhen: { step: RH_W_tack, is: done }
@@ -324,7 +324,7 @@ steps:
     subsystem: StationRH
     startWhen: { step: RH_W_complete, is: done }
     actions: [ { do: Fixture_RH.move, time: 5500, label: "post-weld moves, prebow shift return" } ]
-    layout: { x: 304, y: 1041 }
+    layout: { x: 310, y: 1041 }
   - id: RH_TK_retgrip
     subsystem: StationRH
     startWhen: { step: RH_TK_out, is: done }
@@ -350,7 +350,7 @@ steps:
     startWhen: { all: [ { step: RH_TK_inspect, is: done }, { step: RH_post, is: done } ] }
     actions: [ { do: Fixture_RH.move, time: 1400, label: "crowder open (rail release)" } ]
     putsInto: RH_welded
-    layout: { x: 304, y: 1337 }
+    layout: { x: 310, y: 1337 }
   - id: RH_TK_insphome
     subsystem: StationRH
     startWhen: { step: RH_TK_inspect, is: done }

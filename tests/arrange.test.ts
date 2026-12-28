@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { arrangeDiagram, arrangeSteps, estimateStepSize, stepLayoutCost, stepLines } from "../src/edit/arrange.js";
-import { routeAll, routeHits } from "../src/edit/route.js";
-import { type Box, boxesOverlap, layoutCost } from "../src/edit/layout.js";
+import { bundledRuns, routeAll, routeHits } from "../src/edit/route.js";
+import { type Box, boxesOverlap } from "../src/edit/layout.js";
 import { cycleInfo } from "../src/engine/cycle.js";
 import { APP, CYL, projectFromYaml, sample } from "./helpers.js";
 
@@ -10,7 +10,9 @@ function check(p: P) {
   let hits = 0;
   let overlaps = 0;
   for (const seq of cycleInfo(p).sequences) {
-    const boxes = new Map<string, Box>(seq.indices.map((i) => [p.steps[i]!.id, { ...p.steps[i]!.layout!, ...estimateStepSize(p.steps[i]!) }]));
+    const boxes = new Map<string, Box>(
+      seq.indices.map((i) => [p.steps[i]!.id, { ...p.steps[i]!.layout!, ...estimateStepSize(p.steps[i]!) }]),
+    );
     hits += stepLayoutCost(boxes, stepLines(p, seq.indices)).hits;
     const bs = [...boxes.values()];
     for (let a = 0; a < bs.length; a++) for (let b = a + 1; b < bs.length; b++) if (boxesOverlap(bs[a]!, bs[b]!)) overlaps++;
@@ -109,7 +111,13 @@ describe("Arrange device diagram", () => {
     const bs = [...boxes.values()];
     for (let a = 0; a < bs.length; a++) for (let b = a + 1; b < bs.length; b++) expect(boxesOverlap(bs[a]!, bs[b]!)).toBe(false);
     expect(r.linesThroughBoxes).toBe(0);
-    expect(layoutCost(boxes, edges.map((e) => ({ ...e, kind: "right" as const }))).hits).toBe(0);
+    // as the diagram draws them: square, in the gaps
+    expect(
+      stepLayoutCost(
+        boxes,
+        edges.map((e) => ({ ...e, kind: "right" as const })),
+      ).hits,
+    ).toBe(0);
   });
 });
 
@@ -152,8 +160,59 @@ describe("Lines drawn square in the gaps", () => {
     expect(routeHits(r.get("a>b")!, [boxes.get("mid")!, boxes.get("c")!])).toBe(0);
     expect(routeHits(r.get("a>c")!, [boxes.get("mid")!, boxes.get("b")!])).toBe(0);
     // every run is level or upright
-    for (const pts of r.values()) for (let k = 1; k < pts.length; k++) expect(pts[k]!.x === pts[k - 1]!.x || pts[k]!.y === pts[k - 1]!.y).toBe(true);
+    for (const pts of r.values())
+      for (let k = 1; k < pts.length; k++) expect(pts[k]!.x === pts[k - 1]!.x || pts[k]!.y === pts[k - 1]!.y).toBe(true);
     // three lines leave a at three different points
     expect(new Set([...r.values()].map((p) => p[0]!.x)).size).toBe(3);
   });
+});
+
+describe("Lines left to right (device diagram, machine overview)", () => {
+  it("run square from the right side of one box to the left side of the next, round a box in the way", () => {
+    const boxes = new Map<string, Box>([
+      ["a", { x: 0, y: 0, w: 100, h: 60 }],
+      ["b", { x: 400, y: 0, w: 100, h: 60 }],
+      ["wall", { x: 180, y: -20, w: 100, h: 100 }],
+    ]);
+    const pts = routeAll([{ key: "a>b", from: "a", to: "b", kind: "across" }], boxes).get("a>b")!;
+    expect(pts[0]).toEqual({ x: 100, y: 30 });
+    expect(pts[pts.length - 1]).toEqual({ x: 400, y: 30 });
+    for (let k = 1; k < pts.length; k++) expect(pts[k]!.x === pts[k - 1]!.x || pts[k]!.y === pts[k - 1]!.y).toBe(true);
+    expect(routeHits(pts, [boxes.get("wall")!])).toBe(0);
+  });
+});
+
+describe("Arrange uses the room it has (00.22.04)", () => {
+  it("bundledRuns counts lines running side by side in one gap, not lines far apart", () => {
+    const a = [
+      { x: 0, y: 0 },
+      { x: 0, y: 200 },
+    ];
+    const b = [
+      { x: 8, y: 0 },
+      { x: 8, y: 200 },
+    ];
+    const c = [
+      { x: 80, y: 0 },
+      { x: 80, y: 200 },
+    ];
+    expect(bundledRuns([a, b])).toBe(1);
+    expect(bundledRuns([a, c])).toBe(0);
+  });
+  it("TMH knuckle supply: short device columns kept where they take lines apart (not all 16 steps in one column)", () => {
+    const p = sample("tmh-mast-cell-subsystems");
+    const r = arrangeSteps(p, ["Knuckles"]);
+    expect(r.lanes.length).toBeGreaterThanOrEqual(3);
+    expect(r.linesThroughBoxes).toBe(0);
+    const seq = cycleInfo(r.project).sequences.find((s) => s.id === "Knuckles")!;
+    const boxes = new Map<string, Box>(
+      seq.indices.map((i) => {
+        const s = r.project.steps[i]!;
+        return [s.id, { ...s.layout!, ...estimateStepSize(s) }];
+      }),
+    );
+    const cost = stepLayoutCost(boxes, stepLines(r.project, seq.indices));
+    expect(cost.overlaps).toBe(0);
+    expect(cost.bundles).toBeLessThan(10);
+  }, 60000);
 });

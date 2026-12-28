@@ -15,6 +15,7 @@ import { forEachLeaf, type Condition } from "../../src/schema/condition.js";
 import { handoff, type ProjectFile } from "../../src/schema/project.js";
 import { cycleInfo, deviceOwners, deviceUsers } from "../../src/engine/cycle.js";
 import { useStore } from "./store.js";
+import { routeEdges, routedEdgeTypes } from "./RoutedEdge.js";
 
 type SubData = {
   id: string;
@@ -227,7 +228,6 @@ export function MachineChart() {
         sourceHandle: "reads-out",
         target: `sub:${h.to}`,
         targetHandle: "reads-in",
-        type: "smoothstep",
         label: `reads ${h.what}`,
         className: "edge-handshake",
         markerEnd: { type: MarkerType.ArrowClosed },
@@ -235,12 +235,15 @@ export function MachineChart() {
     }
     return out;
   }, [project]);
+  // lines drawn square in the gaps: parts left to right, handshakes ("reads") bottom to top
+  const routed = useMemo(() => routeEdges(edges, nodes, (e) => (e.sourceHandle === "reads-out" ? "down" : "across")), [edges, nodes]);
 
   return (
     <ReactFlow
       nodes={nodes}
-      edges={edges}
+      edges={routed}
       nodeTypes={nodeTypes}
+      edgeTypes={routedEdgeTypes}
       onNodesChange={onNodesChange}
       onNodeDragStop={(_e, _n, dragged) =>
         update((p) => {

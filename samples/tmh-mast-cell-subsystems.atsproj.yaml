@@ -279,7 +279,7 @@ steps:
     startWhen: { step: RB1_dropR, is: done }
     actions: [ { do: Fixture_RH.move, time: 7500, label: "crowd, prebow shift, clamp: ready to tack" } ]
     takesFrom: RH_rail
-    layout: { x: 304, y: 30 }
+    layout: { x: 310, y: 30 }
   - id: RH_TK_tocube
     subsystem: StationRH
     startWhen: { step: RH_TK_home_kn, is: done }
@@ -294,27 +294,27 @@ steps:
     subsystem: StationRH
     startWhen: { all: [ { step: RH_TK_place, is: done }, { step: RH_clamp, is: done }, { step: RH_W_home, is: done, part: previous } ] }
     actions: [ { do: Weld_RH.work, time: 6000, label: "3 tacks (1 s tack + 1 s move each)" } ]
-    layout: { x: 304, y: 326 }
+    layout: { x: 310, y: 326 }
   - id: RH_W_toarc
     subsystem: StationRH
     startWhen: { step: RH_W_tack, is: done }
     actions: [ { do: Weld_RH.move, time: 5300, label: "knuckle released, supports retract, to arc on" } ]
-    layout: { x: 304, y: 474 }
+    layout: { x: 310, y: 474 }
   - id: RH_W_arc
     subsystem: StationRH
     startWhen: { step: RH_W_toarc, is: done }
     actions: [ { do: Weld_RH.work, time: 39000, label: "weld (arc on)" } ]
-    layout: { x: 304, y: 622 }
+    layout: { x: 310, y: 622 }
   - id: RH_W_complete
     subsystem: StationRH
     startWhen: { step: RH_W_arc, is: done }
     actions: [ { do: Weld_RH.move, time: 1300, label: "arc off to weld complete" } ]
-    layout: { x: 304, y: 770 }
+    layout: { x: 310, y: 770 }
   - id: RH_W_home
     subsystem: StationRH
     startWhen: { step: RH_W_complete, is: done }
     actions: [ { do: Weld_RH.move, time: 1000, label: "weld robot home" } ]
-    layout: { x: 304, y: 918 }
+    layout: { x: 310, y: 918 }
   - id: RH_TK_out
     subsystem: StationRH
     startWhen: { step: RH_W_tack, is: done }
@@ -324,7 +324,7 @@ steps:
     subsystem: StationRH
     startWhen: { step: RH_W_complete, is: done }
     actions: [ { do: Fixture_RH.move, time: 5500, label: "post-weld moves, prebow shift return" } ]
-    layout: { x: 304, y: 1041 }
+    layout: { x: 310, y: 1041 }
   - id: RH_TK_retgrip
     subsystem: StationRH
     startWhen: { step: RH_TK_out, is: done }
@@ -350,7 +350,7 @@ steps:
     startWhen: { all: [ { step: RH_TK_inspect, is: done }, { step: RH_post, is: done } ] }
     actions: [ { do: Fixture_RH.move, time: 1400, label: "crowder open (rail release)" } ]
     putsInto: RH_welded
-    layout: { x: 304, y: 1337 }
+    layout: { x: 310, y: 1337 }
   - id: RH_TK_insphome
     subsystem: StationRH
     startWhen: { step: RH_TK_inspect, is: done }
@@ -403,12 +403,12 @@ steps:
     subsystem: Knuckles
     startWhen: { step: RH_pickout, is: done, part: previous }
     actions: [ { do: Pallet.move, time: 8200, label: "empty pallet: Unload to Empty" } ]
-    layout: { x: 40, y: 424 }
+    layout: { x: 304, y: 178 }
   - id: PAL_in
     subsystem: Knuckles
     startWhen: { step: PAL_out, is: done }
     actions: [ { do: Pallet.move, time: 7100, label: "full pallet: Full to Unload" } ]
-    layout: { x: 40, y: 572 }
+    layout: { x: 304, y: 326 }
   - id: LH_TK_grip
     subsystem: Knuckles
     startWhen: { step: LH_TK_retprof, is: done, part: previous }
@@ -418,64 +418,64 @@ steps:
     subsystem: Knuckles
     startWhen: { step: RH_TK_retprof, is: done, part: previous }
     actions: [ { do: TK_RH.move, time: 8200, label: "pick gripper" } ]
-    layout: { x: 40, y: 153 }
+    layout: { x: 568, y: 30 }
   - id: CAM_jobL
     subsystem: Knuckles
     startWhen: { all: [ { step: RH_angle, is: done, part: previous }, { step: IN_index, is: done } ] }
     actions: [ { do: Camera.move, time: 9500, label: "job change + confirm, LH job (angle check part)" } ]
-    layout: { x: 40, y: 276 }
+    layout: { x: 304, y: 30 }
   - id: LH_picture
     subsystem: Knuckles
     startWhen: { all: [ { step: PAL_in, is: done }, { step: RH_pickout, is: done, part: previous }, { step: IN_index, is: done }, { step: CAM_jobL, is: done }, { step: LH_TK_grip, is: done } ] }
     actions: [ { do: Camera.work, time: 3200, label: "LH pre-pick picture" } ]
-    layout: { x: 40, y: 720 }
+    layout: { x: 304, y: 474 }
   - id: LH_pick
     subsystem: Knuckles
     startWhen: { all: [ { step: LH_picture, is: done }, { step: LH_TK_grip, is: done } ] }
     actions: [ { do: TK_LH.move, time: 8500, label: "to pallet, grip knuckle, to angle position" } ]
-    layout: { x: 40, y: 868 }
+    layout: { x: 40, y: 622 }
   - id: LH_angle
     subsystem: Knuckles
     startWhen: { step: LH_pick, is: done }
     actions: [ { do: Camera.work, time: 3100, label: "LH angle picture" } ]
-    layout: { x: 40, y: 1016 }
+    layout: { x: 304, y: 770 }
   - id: LH_pickout
     subsystem: Knuckles
     startWhen: { step: LH_angle, is: done }
     actions: [ { do: TK_LH.move, time: 1000, label: "out of pick area" } ]
-    layout: { x: 40, y: 1164 }
+    layout: { x: 40, y: 918 }
   - id: LH_TK_home_kn
     subsystem: Knuckles
     startWhen: { step: LH_pickout, is: done }
     actions: [ { do: TK_LH.move, time: 600, label: "home with knuckle" } ]
-    layout: { x: 40, y: 1312 }
+    layout: { x: 40, y: 1066 }
   - id: CAM_jobR
     subsystem: Knuckles
     startWhen: { step: LH_TK_home_kn, is: done }
     actions: [ { do: Camera.move, time: 9500, label: "job change + confirm, RH job (RH grant at LH home)" } ]
-    layout: { x: 40, y: 1460 }
+    layout: { x: 304, y: 1214 }
   - id: RH_picture
     subsystem: Knuckles
     startWhen: { all: [ { step: LH_pickout, is: done }, { step: LH_TK_home_kn, is: done }, { step: CAM_jobR, is: done }, { step: RH_TK_grip, is: done } ] }
     actions: [ { do: Camera.work, time: 3200, label: "RH pre-pick picture" } ]
-    layout: { x: 40, y: 1608 }
+    layout: { x: 304, y: 1362 }
   - id: RH_pick
     subsystem: Knuckles
     startWhen: { all: [ { step: RH_picture, is: done }, { step: RH_TK_grip, is: done } ] }
     actions: [ { do: TK_RH.move, time: 8600, label: "to pallet, grip knuckle, to angle position" } ]
-    layout: { x: 40, y: 1756 }
+    layout: { x: 568, y: 1510 }
   - id: RH_angle
     subsystem: Knuckles
     startWhen: { step: RH_pick, is: done }
     actions: [ { do: Camera.work, time: 3100, label: "RH angle picture" } ]
-    layout: { x: 40, y: 1904 }
+    layout: { x: 304, y: 1658 }
   - id: RH_pickout
     subsystem: Knuckles
     startWhen: { step: RH_angle, is: done }
     actions: [ { do: TK_RH.move, time: 1000, label: "out of pick area" } ]
-    layout: { x: 40, y: 2052 }
+    layout: { x: 568, y: 1806 }
   - id: RH_TK_home_kn
     subsystem: Knuckles
     startWhen: { step: RH_pickout, is: done }
     actions: [ { do: TK_RH.move, time: 900, label: "home with knuckle" } ]
-    layout: { x: 40, y: 2200 }
+    layout: { x: 568, y: 1954 }
