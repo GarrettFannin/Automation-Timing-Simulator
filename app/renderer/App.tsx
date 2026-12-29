@@ -26,6 +26,7 @@ import { MachineChart, bufPos, subPos } from "./MachineChart.js";
 import { LiveView } from "./LiveView.js";
 import { StepTable, type TableTimings } from "./StepTable.js";
 import { stepTimings } from "../../src/engine/waits.js";
+import { resultChanges, resultSections } from "../../src/engine/resultKey.js";
 import { exportWorkbook, importWorkbook, removeSteps } from "../../src/edit/stepTable.js";
 import { readXlsx } from "../../src/io/xlsx.js";
 import { useClipOps } from "./clipOps.js";
@@ -46,6 +47,8 @@ interface RunResult {
   id: number;
   html: string;
   forProject: ProjectFile;
+  /** the parts of the machine that affect results, when it ran (to tell if the run is out of date) */
+  sections: Record<string, string>;
   report: SimulationReport;
   findings: Finding[];
 }
@@ -679,7 +682,7 @@ export function App() {
           env.appVersion,
           "Working out what to speed up and the spread… (the rest of the report is ready)",
         );
-        first = { id, html, forProject: snapshot, report, findings };
+        first = { id, html, forProject: snapshot, sections: resultSections(snapshot), report, findings };
         setRun(first);
         setLiveTime(0);
       } catch (e) {
@@ -845,7 +848,10 @@ export function App() {
     document.title = `${dirty ? "● " : ""}${project.name} – Automation Timing Simulator ${env.appVersion}`;
   }, [dirty, project.name, env.appVersion]);
 
-  const stale = run && run.forProject !== project;
+  // out of date: something that can change the results changed since the run (moving boxes, widths, texts do not)
+  const sectionsNow = useMemo(() => resultSections(project), [project]);
+  const changedSinceRun = useMemo(() => (run ? resultChanges(run.sections, sectionsNow) : []), [run, sectionsNow]);
+  const stale = !!run && changedSinceRun.length > 0;
   // Start / Waited for in the step table: one steady cycle of the last typical run
   const timingMap = useMemo(() => {
     if (!run) return undefined;
@@ -886,8 +892,18 @@ export function App() {
           ↷ Redo
         </button>
         <span className="sep" />
-        <button className="primary" onClick={simulateNow} disabled={running} data-testid="run">
-          {running ? "Running…" : "▶ Run (F5)"}
+        <button
+          className={`primary${stale && !running ? " run-stale" : ""}`}
+          onClick={simulateNow}
+          disabled={running}
+          data-testid="run"
+          title={
+            stale
+              ? `The results are out of date: ${changedSinceRun.join(", ")} changed since the last run. Run again (F5).`
+              : "Run the simulation (F5)"
+          }
+        >
+          {running ? "Running…" : stale ? "▶ Run ● out of date" : "▶ Run (F5)"}
         </button>
         <span className="grow" />
         <span className="title" data-testid="title">

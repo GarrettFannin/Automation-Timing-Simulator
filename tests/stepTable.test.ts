@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readXlsx, writeXlsx } from "../src/io/xlsx.js";
 import {
   COLUMNS,
+  addActionTo,
+  insertStep,
   exportWorkbook,
   deleteRows,
   importRows,
@@ -148,9 +150,10 @@ describe("Excel export and import", () => {
     expect(r.project).toEqual(p);
   });
 
-  it("edits made in Excel come back: times, new steps, new devices; missing steps are listed, not deleted", () => {
+  it("edits made in Excel come back: times, new steps, new devices (Devices sheet); missing steps are listed, not deleted", () => {
     const p = sample("tmh-mast-cell");
-    const rows = readXlsx(exportWorkbook(p, library, APP))[0]!.rows;
+    const sheets = readXlsx(exportWorkbook(p, library, APP));
+    const rows = sheets[0]!.rows;
     const h = rows[0]!;
     const c = (name: string) => h.indexOf(name);
     const arc = rows.findIndex((r) => r[c("Step")] === "LH_W_arc");
@@ -160,6 +163,7 @@ describe("Excel export and import", () => {
       Step: "LH_cool",
       Description: "air cool",
       Device: "Cooler_LH",
+      Action: "move",
       "Set time (s)": "2",
       Does: "cool",
       "Starts when": "LH_W_arc done",
@@ -171,11 +175,25 @@ describe("Excel export and import", () => {
     );
     const gone = rows.findIndex((r) => r[c("Step")] === "LH_picture");
     rows.splice(gone, 1);
-    const r = importRows(p, library, config, rows);
+    // without a Devices row the new device is not made up: the row is kept, shown yellow
+    const alone = importRows(p, library, config, rows);
+    expect(alone.problems.join(" ")).toMatch(/Not in the machine .*Cooler_LH/);
+    expect(alone.project.blocks.some((b) => b.id === "Cooler_LH")).toBe(false);
+    expect(alone.project.steps.find((s) => s.id === "LH_cool")!.actions).toEqual([{ do: "Cooler_LH.move", label: "cool" }]);
+    expect(JSON.stringify(errors(alone.project))).toMatch(/no block named \\"Cooler_LH\\"/);
+    // with a Devices row (Type given) it is added, then the step uses it
+    const dv = sheets[1]!.rows;
+    const d = (t: string) => dv[0]!.indexOf(t);
+    const row = dv[0]!.map(() => "");
+    row[d("Device")] = "Cooler_LH";
+    row[d("Type")] = "Robot / task resource";
+    row[d("Subsystem")] = "Cell";
+    dv.push(row);
+    const r = importWorkbook(p, library, config, sheets);
     expect(r.problems).toEqual([]);
     expect(r.updated).toEqual(["LH_W_arc"]);
     expect(r.created).toEqual(["LH_cool"]);
-    expect(r.newDevices).toEqual(["Cooler_LH"]);
+    expect(r.devices!.created).toEqual(["Cooler_LH"]);
     expect(r.missing).toEqual(["LH_picture"]);
     expect(r.project.steps.find((s) => s.id === "LH_cool")).toMatchObject({
       subsystem: "Cell",
@@ -410,5 +428,42 @@ describe("Excel export: Start (s) from the last run (00.23.03)", () => {
     expect(r.problems).toEqual([]);
     expect(r.project).toEqual(p);
     expect(readXlsx(exportWorkbook(p, library, APP))[0]!.rows[0]).not.toContain("Start (s)");
+  });
+});
+
+describe("New lines are not filled in; out-of-date runs (00.23.05)", () => {
+  it("a new step gets a placeholder title (untitled_N), no start condition and no actions; the check lists it", async () => {
+    const { isUntitled } = await import("../src/edit/model.js");
+    const p = sample("weld-fixture-actions");
+    const r = insertStep(p, "weld", undefined);
+    expect(isUntitled(r.id)).toBe(true);
+    const s = r.project.steps.find((x) => x.id === r.id)!;
+    expect(s.startWhen).toBeUndefined();
+    expect(s.actions).toEqual([]);
+    expect(validateProject(r.project, library, config, APP).some((i) => i.message.includes("without a title"))).toBe(true);
+  });
+  it("an action is added only with both device and action", () => {
+    const p = sample("weld-fixture-actions");
+    const r = addActionTo(p, library, "cool_home", "ClampL", "retract");
+    expect(r.error).toBeUndefined();
+    expect(r.project.steps.find((x) => x.id === "cool_home")!.actions.at(-1)).toEqual("ClampL.retract");
+    expect(addActionTo(p, library, "cool_home", "ClampL", "fly").error).toMatch(/no action "fly"/);
+  });
+  it("only changes that can affect results make a run out of date", async () => {
+    const { resultSections, resultChanges } = await import("../src/engine/resultKey.js");
+    const p = sample("weld-fixture-actions");
+    const before = resultSections(p);
+    const moved = structuredClone(p);
+    moved.steps[0]!.layout = { x: 999, y: 999 };
+    moved.steps[1]!.name = "renamed text";
+    moved.blocks[0]!.label = "other label";
+    moved.view = { stepTable: { widths: { does: 300 } } };
+    expect(resultChanges(before, resultSections(moved))).toEqual([]);
+    const timed = structuredClone(p);
+    (timed.steps.find((s) => s.id === "weld")!.actions[0] as { time: number }).time = 3000;
+    expect(resultChanges(before, resultSections(timed))).toEqual(["steps"]);
+    const dev = structuredClone(p);
+    dev.blocks.find((b) => b.id === "ClampL")!.params.extend_time = 700;
+    expect(resultChanges(before, resultSections(dev))).toEqual(["devices and interlocks"]);
   });
 });

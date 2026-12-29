@@ -99,6 +99,17 @@ Paste rows from Excel into the last row (＋ new step) to add steps. **Starts wh
 
 Anything more (NOT, positions, mixed and / or) is shown as a sentence; edit it in the side panel.
 
+**Colours.** Steps alternate between two light blues; grey cells cannot be filled. Text colour shows where a
+value comes from: black typed by you, dark grey worked out by the app, light grey from a run that is out of date.
+**Yellow** cells need a value or hold one that is not acceptable (hover for why). Nothing is filled in for you: +
+Step adds an empty step (shown untitled until you type its title), + Action an empty row (added once Device and
+Action are chosen). Typing a device name that does not exist offers to create it: pick its type, or leave it
+yellow.
+
+**Out of date.** After a change that can affect the results (steps, devices, interlocks, signals, rules,
+subsystems, buffers, PLC timing, run length) the Run button turns amber: "Run ● out of date". Moving boxes,
+column widths and texts (names, descriptions, notes, "does") do not count.
+
 **Rows and columns.** **Delete row** (or Ctrl+- / Shift+Delete) deletes the selected rows: each row is one
 action, and a step whose rows all go is deleted (Delete alone clears the cells). Drag the right edge of a column
 header to change its width; double-click the edge for the standard width. Changed widths are saved with the file.

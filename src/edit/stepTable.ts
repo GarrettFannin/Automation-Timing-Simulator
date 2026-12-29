@@ -6,7 +6,7 @@ import type { BlockLibrary } from "../load.js";
 import { cycleInfo } from "../engine/cycle.js";
 import { callTarget, definitionFor } from "../validateProject.js";
 import { flowNumbers } from "./flowNumbers.js";
-import { cleanId, placeBlock, renameEverywhere } from "./model.js";
+import { cleanId, placeBlock, renameEverywhere, untitledId } from "./model.js";
 import { type Cell, type SheetOut, writeXlsx } from "../io/xlsx.js";
 
 /**
@@ -559,10 +559,9 @@ export function insertStep(
   const p = clone(project);
   const taken = new Set(p.steps.map((s) => s.id));
   let newId = id ? cleanId(id, "step") : "";
-  if (!newId || taken.has(newId)) {
-    let n = p.steps.length + 1;
-    while (taken.has(`step_${n}`)) n++;
-    newId = newId && !taken.has(newId) ? newId : newId ? `${newId}_2` : `step_${n}`;
+  if (!newId) newId = untitledId(p);
+  else if (taken.has(newId)) {
+    newId = `${newId}_2`;
     for (let k = 3; taken.has(newId); k++) newId = newId.replace(/_\d+$/, `_${k}`);
   }
   const at = afterId ? p.steps.findIndex((s) => s.id === afterId) : -1;
@@ -1003,32 +1002,9 @@ export function importRows(
       }
     }
   }
-  // devices the machine does not have yet: Robot / task resources
-  const robot = [...library.blocks.values()].filter((d) => d.type === "robot").sort((a, b) => b.version - a.version)[0];
-  for (const s of sheet)
-    for (const a of s.actions) {
-      const dev = val(a.cells, "device");
-      if (!dev || p.blocks.some((b) => b.id.toLowerCase() === dev.toLowerCase())) continue;
-      const id = cleanId(dev, "block");
-      if (!id || !robot) {
-        problems.push(`Row ${a.line}: device "${dev}" is not in the machine.`);
-        continue;
-      }
-      const b = placeBlock(
-        robot,
-        config,
-        p.blocks.map((x) => x.id),
-      );
-      b.id = id;
-      const sub = val(s.first, "subsystem") ?? p.steps.find((x) => x.id === cleanId(s.id, "step"))?.subsystem;
-      const subId = p.subsystems.find((x) => x.id.toLowerCase() === (sub ?? "").toLowerCase())?.id;
-      if (subId) b.subsystem = subId;
-      const last = p.blocks[p.blocks.length - 1]?.layout;
-      b.layout = { x: (last?.x ?? -300) + 300, y: last?.y ?? 0 };
-      p.blocks.push(b);
-      newDevices.push(id);
-    }
-
+  // devices the machine does not have: not made up here; their rows keep the name and show yellow (add the device
+  // on the Devices sheet with a Type, or on Devices & interlocks)
+  const unknownDevices = new Set<string>();
   let prev: string | undefined;
   const setStep = (stepId: string, action: number, key: ColKey, text: string, line: number) => {
     const r = setCell(p, library, stepId, action, key, text);
@@ -1067,6 +1043,28 @@ export function importRows(
       s.actions.forEach((a, i) => {
         const dev = val(a.cells, "device") ?? "";
         if (!dev) return;
+        if (!p.blocks.some((b) => b.id.toLowerCase() === dev.toLowerCase())) {
+          const actName = (val(a.cells, "action") ?? (old[i] ? callTarget(old[i]!).action : "")).trim();
+          const devId = cleanId(dev, "block");
+          if (!devId || !/^[a-z][a-z0-9_]*$/.test(actName)) {
+            problems.push(`Row ${a.line} (${id}): device "${dev}" is not in the machine, and the row has no action; not added.`);
+            return;
+          }
+          unknownDevices.add(devId);
+          p = clone(p);
+          const lbl = val(a.cells, "does");
+          const to = val(a.cells, "to");
+          p.steps
+            .find((x) => x.id === id)!
+            .actions.push(
+              tidy({
+                do: `${devId}.${actName}`,
+                ...(lbl ? { label: lbl } : {}),
+                ...(to ? { to: Number.isFinite(Number(to)) ? Number(to) : to } : {}),
+              }),
+            );
+          return;
+        }
         const r = setCell(p, library, id, -1, "device", dev);
         if (r.error) {
           problems.push(`Row ${a.line} (${id}), Device: ${r.error}`);
@@ -1144,7 +1142,44 @@ export function importRows(
   // a step whose rename was refused is still in the sheet: not offered for deletion
   for (const s of skip) inSheet.add(val(s.first, "key") ?? "");
   const missing = p.steps.filter((s) => !inSheet.has(s.id)).map((s) => s.id);
+  if (unknownDevices.size)
+    problems.push(
+      `Not in the machine (rows kept, shown yellow): ${[...unknownDevices].join(", ")}. Add them on the Devices sheet with a Type, or on Devices & interlocks.`,
+    );
   return { project: p, created, updated, newDevices, missing, problems, renamed };
+}
+
+/** Keeps a device name that is not in the machine on an action (shown yellow until the device exists). */
+export function setUnknownDevice(
+  project: ProjectFile,
+  stepId: string,
+  action: number,
+  name: string,
+): { project: ProjectFile; error?: string } {
+  const id = cleanId(name, "block");
+  if (!id) return { project, error: `"${name}" cannot be a device name.` };
+  const p = clone(project);
+  const step = p.steps.find((x) => x.id === stepId);
+  if (!step || action < 0 || action >= step.actions.length) return { project, error: "No such action." };
+  const old = callOf(step.actions[action]!);
+  step.actions[action] = tidy({ ...old, do: `${id}.${callTarget(old).action}` });
+  return { project: p };
+}
+
+/** Adds an action (device and action both chosen) at the end of a step. */
+export function addActionTo(
+  project: ProjectFile,
+  library: BlockLibrary,
+  stepId: string,
+  device: string,
+  action: string,
+): { project: ProjectFile; error?: string } {
+  const a = setCell(project, library, stepId, -1, "device", device);
+  if (a.error) return { project, error: a.error };
+  const idx = a.project.steps.find((x) => x.id === stepId)!.actions.length - 1;
+  const b = setCell(a.project, library, stepId, idx, "action", action);
+  if (b.error) return { project, error: b.error };
+  return { project: b.project };
 }
 
 /**

@@ -19,6 +19,7 @@ import { describeCondition } from "../../src/schema/condition.js";
 import { type Step, handoff } from "../../src/schema/project.js";
 import { cycleInfo } from "../../src/engine/cycle.js";
 import { toRange } from "../../src/schema/time.js";
+import { isUntitled } from "../../src/edit/model.js";
 import type { TableTimings } from "./StepTable.js";
 import { callTarget } from "../../src/validateProject.js";
 import { andWith, leaves, same } from "./conditionOps.js";
@@ -118,7 +119,13 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
           <span className="badge" title="Step number in the starts-when flow (3_1, 3_2: steps that can run side by side)">
             {number}
           </span>
-          <b className="step-title">{step.id}</b>
+          {isUntitled(step.id) ? (
+            <b className="step-title untitled" title="A new step: type its title in the side panel or the step table">
+              untitled
+            </b>
+          ) : (
+            <b className="step-title">{step.id}</b>
+          )}
           {data.collapsed && (
             <span
               className="step-devs one-line"

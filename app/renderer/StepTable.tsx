@@ -4,6 +4,7 @@ import {
   COLUMNS,
   RUN_COLUMNS,
   type Row,
+  addActionTo,
   column,
   deleteRows,
   insertStep,
@@ -11,10 +12,12 @@ import {
   pasteCells,
   removeSteps,
   setCell,
+  setUnknownDevice,
   tableRows,
   toTsv,
 } from "../../src/edit/stepTable.js";
-import { definitionFor } from "../../src/validateProject.js";
+import { definitionFor, validateProject } from "../../src/validateProject.js";
+import { cleanId, isUntitled, placeBlock } from "../../src/edit/model.js";
 import type { StepTiming } from "../../src/engine/waits.js";
 import { MACHINE, useStore } from "./store.js";
 
@@ -23,6 +26,9 @@ import { MACHINE, useStore } from "./store.js";
  * Arrows / Tab / Enter move, typing or F2 edits, Delete clears, Ctrl+C / Ctrl+V copy and paste cells (also from and
  * to Excel). Selecting a row selects the step everywhere (side panel, chart).
  */
+/** Columns the app fills in (from the flow or the last run): their own colour. */
+const CALC: ColKey[] = ["no", "start", "waited", "ran", "late"];
+
 export interface TableTimings {
   map: Map<string, StepTiming>;
   /** the machine changed since the run */
@@ -59,8 +65,33 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
       .sort((a, b) => t(a.id) - t(b.id) || a.i - b.i)
       .map((x) => x.id);
   }, [stepIds, sorted, timings]);
+  // a new action row (+ Action, or a device typed on a step with no actions): kept here until both Device and
+  // Action are chosen, then added to the step; nothing is filled in for the user
+  // a device name typed that is not in the machine: offer to create it (the user picks the type)
+  const [creating, setCreating] = useState<{ step: string; action: number; name: string; type: string } | undefined>();
+  const [pending, setPending] = useState<Map<string, { device?: string; action?: string; extra: boolean }>>(new Map());
   const rows = useMemo(() => {
-    const base = tableRows(project, library, orderIds);
+    const base0 = tableRows(project, library, orderIds);
+    const base: Row[] = [];
+    for (let i = 0; i < base0.length; i++) {
+      const r = base0[i]!;
+      const pd = pending.get(r.step);
+      base.push(pd && !pd.extra && r.action < 0 ? { ...r, cells: { ...r.cells, device: pd.device ?? "", action: pd.action ?? "" } } : r);
+      const last = base0[i + 1]?.step !== r.step;
+      if (last && pd?.extra)
+        base.push({
+          ...r,
+          first: false,
+          action: -2,
+          needsTarget: false,
+          timed: false,
+          cells: {
+            ...Object.fromEntries(Object.keys(r.cells).map((k) => [k, ""])),
+            device: pd.device ?? "",
+            action: pd.action ?? "",
+          } as Row["cells"],
+        });
+    }
     if (!timings) return base;
     return base.map((r) => {
       const t = timings.map.get(r.step);
@@ -75,7 +106,32 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
       const took = t.doneMs !== undefined ? ` · the step took ${(Math.round((t.doneMs - t.startMs) / 100) / 10).toFixed(1)} s` : "";
       return { ...r, ...run, took, cells: { ...r.cells, start: (Math.round(t.startMs / 100) / 10).toFixed(1), waited, ran, late } };
     });
-  }, [project, library, orderIds, timings]);
+  }, [project, library, orderIds, timings, pending]);
+  // problems the file check finds, by cell (yellow)
+  const issues = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const i of validateProject(project, library, env.config, env.appVersion)) {
+      if (i.severity !== "error") continue;
+      const w = /^steps\[\d+\] (\S+)(?: > (startWhen|completesWhen|actions\[(\d+)\](?: > (time|startWhen))?))?/.exec(i.where);
+      if (!w) continue;
+      const [, id, part, ai, sub2] = w;
+      if (part === "startWhen") m.set(`${id}:-1:startsWhen`, i.message);
+      else if (ai !== undefined) {
+        const key2 =
+          sub2 === "time"
+            ? "time"
+            : /no block named/.test(i.message)
+              ? "device"
+              : /has no action/.test(i.message)
+                ? "action"
+                : /target|position/.test(i.message)
+                  ? "to"
+                  : "device";
+        m.set(`${id}:${ai}:${key2}`, i.message);
+      }
+    }
+    return m;
+  }, [project, library, env]);
   const cols = useMemo(
     () =>
       COLUMNS.filter(
@@ -137,13 +193,25 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     const c = column(k);
     if (c.readOnly) return false;
     if (c.step && !r.first) return false;
-    if (["action", "to", "time", "min", "max", "does"].includes(k) && r.action < 0) return false;
+    if (k === "action" && r.action < 0) return !!r.cells.device && project.blocks.some((b) => b.id === r.cells.device);
+    if (["to", "time", "min", "max", "does"].includes(k) && r.action < 0) return false;
     if (k === "to" && !r.needsTarget) return false;
     if (["time", "min", "max"].includes(k) && !r.timed) return false;
     return true;
   };
 
   const apply = (r: Row, k: ColKey, text: string): boolean => {
+    if (r.action < 0 && (k === "device" || k === "action")) return applyPending(r, k, text);
+    if (k === "device" && text.trim() && !project.blocks.some((b) => b.id.toLowerCase() === text.trim().toLowerCase())) {
+      const res2 = setUnknownDevice(project, r.step, r.action, text.trim());
+      if (res2.error) {
+        notify(res2.error, "error");
+        return false;
+      }
+      update(() => res2.project);
+      setCreating({ step: r.step, action: r.action, name: cleanId(text.trim(), "block"), type: "" });
+      return true;
+    }
     const res = setCell(project, library, r.step, k === "device" && r.action < 0 ? -1 : r.action, k, text);
     if (res.error) {
       notify(res.error, "error");
@@ -154,6 +222,48 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
       lastStep.current = res.renamedTo;
       select({ kind: "step", id: res.renamedTo });
     }
+    return true;
+  };
+
+  /** Device or Action on a new action row: the action is added once both are chosen. */
+  const applyPending = (r: Row, k: "device" | "action", text: string): boolean => {
+    const was = pending.get(r.step) ?? { extra: r.action === -2 };
+    const next = { ...was };
+    const t = text.trim();
+    if (k === "device") {
+      if (!t) delete next.device;
+      else {
+        const b = project.blocks.find((x) => x.id.toLowerCase() === t.toLowerCase());
+        next.device = b ? b.id : cleanId(t, "block");
+        if (!b) setCreating({ step: r.step, action: r.action, name: next.device, type: "" });
+      }
+      if (next.action && !(next.device && actionsOf(next.device).includes(next.action))) delete next.action;
+    } else {
+      if (!next.device || !project.blocks.some((b) => b.id === next.device)) return false;
+      if (!t) delete next.action;
+      else {
+        const a = actionsOf(next.device).find((x) => x.toLowerCase() === t.toLowerCase());
+        if (!a) {
+          notify(`${next.device} has no action "${t}" (${actionsOf(next.device).join(", ")}).`, "error");
+          return false;
+        }
+        next.action = a;
+      }
+    }
+    const m = new Map(pending);
+    if (next.device && next.action) {
+      const res = addActionTo(project, library, r.step, next.device, next.action);
+      if (res.error) {
+        notify(res.error, "error");
+        return false;
+      }
+      m.delete(r.step);
+      setPending(m);
+      update(() => res.project);
+      return true;
+    }
+    m.set(r.step, next);
+    setPending(m);
     return true;
   };
 
@@ -186,12 +296,13 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
       return;
     }
     if (!editable(row, key)) {
-      if (column(key).step && !row.first) notify("Step columns are on the step's first row.");
+      if (key === "action" && row.action < 0) notify("Choose the device first, then its action.");
+      else if (column(key).step && !row.first) notify("Step columns are on the step's first row.");
       else if (["time", "min", "max"].includes(key) && row.action >= 0 && !row.timed)
         notify(`${row.cells.device}.${row.cells.action} takes the device's own time (set it on the device).`);
       return;
     }
-    setEdit({ text: initial ?? row.cells[key] });
+    setEdit({ text: initial ?? (key === "id" && isUntitled(row.step) ? "" : row.cells[key]) });
   };
 
   /** A new step from what was typed in the empty last row. */
@@ -200,7 +311,12 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     const after = stepIds[stepIds.length - 1];
     const ins = insertStep(project, after, k === "id" ? text : undefined, sub ?? project.subsystems[0]?.id);
     let p = ins.project;
-    if (k !== "id") {
+    if (k === "device") {
+      const b = p.blocks.find((x) => x.id.toLowerCase() === text.trim().toLowerCase());
+      const dev = b ? b.id : cleanId(text.trim(), "block");
+      setPending(new Map(pending).set(ins.id, { device: dev, extra: false }));
+      if (!b) setCreating({ step: ins.id, action: -1, name: dev, type: "" });
+    } else if (k !== "id") {
       const res = setCell(p, library, ins.id, -1, k, text);
       if (res.error) {
         notify(res.error, "error");
@@ -223,7 +339,8 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
       return;
     }
     if (!edit || !row) return;
-    const ok = edit.text === row.cells[key] || apply(row, key, edit.text);
+    const shown = key === "id" && isUntitled(row.step) ? "" : row.cells[key];
+    const ok = edit.text === shown || apply(row, key, edit.text);
     if (!ok) return;
     setEdit(undefined);
     grid.current?.focus();
@@ -322,35 +439,53 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
 
   // ---- toolbar actions
   const addStep = () => {
+    // nothing is filled in: the new step's Step, Device and Action are yellow until typed
     const after = row?.step ?? stepIds[stepIds.length - 1];
     const r = insertStep(project, after, undefined, sub ?? (project.subsystems.length ? project.subsystems[0]!.id : undefined));
-    if (row) {
-      const p = r.project;
-      const s = p.steps.find((x) => x.id === r.id)!;
-      s.startWhen = { step: row.step, is: "done" };
-      // same device as the step above, first action: the usual next step of a chain
-      if (row.cells.device) {
-        const res = setCell(p, library, r.id, -1, "device", row.cells.device);
-        update(() => res.project);
-      } else update(() => p);
-    } else update(() => r.project);
+    update(() => r.project);
     lastStep.current = r.id;
     select({ kind: "step", id: r.id });
-    setTimeout(() => {
-      setCur((c) => ({ ...c, c: cols.indexOf(row?.cells.device ? "time" : "device") }));
-    }, 0);
+    setTimeout(() => setCur((c) => ({ ...c, c: cols.indexOf("id") })), 0);
+    notify("New step: fill in the yellow cells (Step, then Device and Action; no device makes it a gate).");
   };
   const addAction = () => {
     if (!row) return;
     const step = project.steps.find((s) => s.id === row.step)!;
-    const dev = row.cells.device || project.blocks.find((b) => !sub || b.subsystem === sub)?.id || project.blocks[0]?.id;
-    if (!dev) return notify("Add a device first (Devices & interlocks).", "warn");
-    const res = setCell(project, library, row.step, -1, "device", dev);
-    if (res.error) return notify(res.error, "error");
-    update(() => res.project);
-    const at = rows.findIndex((x) => x.step === row.step) + step.actions.length;
-    setTimeout(() => setCur({ r: at, c: cols.indexOf("action") }), 0);
+    setPending(new Map(pending).set(row.step, { extra: step.actions.length > 0 }));
+    const at = rows.findIndex((x) => x.step === row.step) + Math.max(0, step.actions.length);
+    setTimeout(() => setCur({ r: at, c: cols.indexOf("device") }), 0);
+    notify("New action row: choose its Device and Action (yellow).");
   };
+  /** Creates the typed device, of the type the user picked, and puts it on the row. */
+  const createDevice = () => {
+    if (!creating) return;
+    const def = [...library.blocks.values()].find((d) => `${d.type}@${d.version}` === creating.type);
+    if (!def) return notify("Choose the device type first.", "warn");
+    const p = structuredClone(project);
+    const b = placeBlock(
+      def,
+      env.config,
+      p.blocks.map((x) => x.id),
+    );
+    b.id = creating.name;
+    const st = p.steps.find((x) => x.id === creating.step);
+    if (st?.subsystem && p.subsystems.length) b.subsystem = st.subsystem;
+    const last = p.blocks[p.blocks.length - 1]?.layout;
+    b.layout = { x: (last?.x ?? -300) + 300, y: last?.y ?? 0 };
+    p.blocks.push(b);
+    update(() => p);
+    notify(`Added ${def.name} "${b.id}" with the company defaults. Now choose its action (yellow).`);
+    setCreating(undefined);
+  };
+  const typeChoices = useMemo(() => {
+    const latest = new Map<string, { key: string; name: string; v: number }>();
+    for (const d of library.blocks.values()) {
+      const cur = latest.get(d.type);
+      if (!cur || cur.v < d.version) latest.set(d.type, { key: `${d.type}@${d.version}`, name: d.name, v: d.version });
+    }
+    return [...latest.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [library]);
+
   // ---- column widths: dragged on the header's right edge, saved with the file (view.stepTable.widths)
   const saved = project.view?.stepTable?.widths;
   const [drag, setDrag] = useState<{ key: ColKey; x: number; from: number; w: number } | undefined>();
@@ -394,7 +529,16 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
   const deleteRow = () => {
     const a = anchor ? Math.min(anchor.r, r0) : r0;
     const b = anchor ? Math.max(anchor.r, r0) : r0;
-    const picked = rows.slice(a, b + 1);
+    const picked0 = rows.slice(a, b + 1);
+    if (!picked0.length) return;
+    // a new action row not yet added: just dropped
+    const dropped = picked0.filter((x) => x.action === -2 || (x.action === -1 && pending.has(x.step) && !isUntitled(x.step)));
+    if (dropped.length) {
+      const m = new Map(pending);
+      for (const x of dropped) m.delete(x.step);
+      setPending(m);
+    }
+    const picked = picked0.filter((x) => !dropped.includes(x));
     if (!picked.length) return;
     const r = deleteRows(
       project,
@@ -484,8 +628,38 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     );
   };
 
+  // steps alternate between two shades; cells that cannot be filled are grey and blank
+  const stepParity = useMemo(() => {
+    const m = new Map<string, boolean>();
+    let n = 0;
+    for (const r of rows) if (r.first) m.set(r.step, n++ % 2 === 1);
+    return m;
+  }, [rows]);
+  /** What is wrong with a cell, if anything (yellow): missing on a new line, or a problem the file check found. */
+  const bad = (r: Row, k: ColKey): string | undefined => {
+    if (k === "id" && r.first && isUntitled(r.step)) return "A new step: type its title";
+    const isNew = r.action === -2 || (r.action === -1 && (pending.has(r.step) || isUntitled(r.step)));
+    if (isNew && k === "device" && !r.cells.device)
+      return "Choose the device for this action (leave the step without one to make it a gate)";
+    if (r.action < 0 && k === "device" && r.cells.device && !project.blocks.some((b) => b.id === r.cells.device))
+      return `No device "${r.cells.device}": create it (Devices & interlocks), or pick one from the list`;
+    if (isNew && k === "action" && !r.cells.action)
+      return r.cells.device ? `Choose ${r.cells.device}'s action` : "Choose the device first, then the action";
+    if (k === "startsWhen" && r.first) return issues.get(`${r.step}:-1:startsWhen`);
+    if (r.action >= 0) return issues.get(`${r.step}:${r.action}:${k}`);
+    return undefined;
+  };
+  const notApplicable = (r: Row, k: ColKey): boolean => {
+    // a new action row's Action is to be filled in (once the device is chosen)
+    if (k === "action" && r.action < 0 && (r.action === -2 || pending.has(r.step) || isUntitled(r.step))) return false;
+    if (k === "no" || k === "start" || k === "waited") return !r.first;
+    if (k === "ran" || k === "late") return r.action < 0;
+    return !editable(r, k);
+  };
+
   const display = (r: Row, k: ColKey) => {
     const v = r.cells[k];
+    if (k === "id" && isUntitled(r.step)) return null;
     if (k === "start" && v) {
       const took = (r as Row & { took?: string }).took ?? "";
       return (
@@ -600,6 +774,23 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
           ⇩ Export to Excel…
         </button>
       </div>
+      {creating && (
+        <div className="banner warn st-create-bar" data-testid="st-create">
+          <b>"{creating.name}" is not a device yet.</b> Create it as{" "}
+          <select value={creating.type} onChange={(e) => setCreating({ ...creating, type: e.target.value })} data-testid="st-create-type">
+            <option value="">(choose the type)</option>
+            {typeChoices.map((t) => (
+              <option key={t.key} value={t.key}>
+                {t.name}
+              </option>
+            ))}
+          </select>{" "}
+          <button onClick={createDevice} data-testid="st-create-go">
+            Create
+          </button>{" "}
+          <button onClick={() => setCreating(undefined)}>Leave it yellow</button>
+        </div>
+      )}
       <div
         className="st-scroll"
         ref={grid}
@@ -643,11 +834,22 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
               <tr
                 key={`${r.step}:${r.action}`}
                 data-row={ri}
-                className={`${r.first ? "first" : "more"}${row?.step === r.step ? " cur-step" : ""}`}
+                className={`${r.first ? "first" : "more"}${stepParity.get(r.step) ? " alt" : ""}${row?.step === r.step ? " cur-step" : ""}`}
               >
                 {cols.map((k, ci) => {
                   const isCur = ri === r0 && ci === cur.c;
-                  const cls = [isCur ? "cur" : "", inRange(ri, ci) && anchor ? "sel" : "", editable(r, k) ? "" : "ro", k]
+                  const na = notApplicable(r, k);
+                  const badText = na ? undefined : bad(r, k);
+                  const calc = !na && CALC.includes(k);
+                  const cls = [
+                    isCur ? "cur" : "",
+                    inRange(ri, ci) && anchor ? "sel" : "",
+                    editable(r, k) ? "" : "ro",
+                    na ? "na" : "",
+                    calc ? "calc" : "",
+                    badText ? "bad" : "",
+                    k,
+                  ]
                     .filter(Boolean)
                     .join(" ");
                   return (
@@ -655,6 +857,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
                       key={k}
                       className={cls}
                       data-cell={`${ri}:${ci}`}
+                      {...(badText ? { title: badText } : {})}
                       onMouseDown={(e) => {
                         if (edit && isCur) return;
                         if (edit) commit(0, 0);
@@ -667,7 +870,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
                       }}
                       onDoubleClick={() => startEdit()}
                     >
-                      {isCur && edit ? editor() : display(r, k)}
+                      {isCur && edit ? editor() : na ? null : display(r, k)}
                     </td>
                   );
                 })}

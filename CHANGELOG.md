@@ -2,6 +2,27 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.23.05
+
+Files and results are unchanged.
+
+- **Step table colours**: steps alternate between two light blues; cells that cannot be filled are grey and blank
+  (no more "—"); every grid line is black. **Text colour tells where a value comes from**: typed by you black,
+  worked out by the app dark grey (No., Start, Waited for, Sim time, Start delay, the device's own time, the
+  "after … (step above)" hint), from a run that is out of date light grey.
+- **Yellow: to fill in, or not acceptable** (hover for why): a new step's title, Device and Action; a Starts when
+  naming a step that is gone; a device or action that does not exist; a missing or unknown position (To); a
+  time range out of order.
+- **Nothing is filled in for you**: + Step adds an empty step (its title is held as untitled_N, shown blank and
+  yellow, and "untitled" on the step chart, until you type one); + Action adds an empty row that becomes an action
+  once Device and Action are both chosen. The chart's new steps are untitled too.
+- **New device from the table**: typing a name that is not a device asks "Create it as [type]" (you choose the
+  type; company defaults), or leave it yellow. Excel import no longer makes up Robot devices for unknown names:
+  add them on the Devices sheet with a Type; otherwise their rows come in yellow and are listed.
+- **Out of date**: the Run button turns amber, "Run ● out of date", when something that can change the results
+  changed since the last run (hover: what). Moving boxes, column widths, names, descriptions, notes and "does"
+  texts do not count; undoing back clears it. The grey run values and "(out of date)" follow the same rule.
+
 ## 00.23.04
 
 Display only; files and results are unchanged.

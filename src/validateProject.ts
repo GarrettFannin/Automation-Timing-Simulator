@@ -229,6 +229,7 @@ export function validateProject(
 
   project.steps.forEach((step, si) => {
     const where = `steps[${si}] ${step.id}`;
+    if (/^untitled_\d+$/.test(step.id)) add("warning", where, "a new step without a title: type one in Step (step table or side panel)");
     if (step.startWhen) checkCondition(step.startWhen, `${where} > startWhen`);
     if (step.completesWhen) checkCondition(step.completesWhen, `${where} > completesWhen`);
     if (!step.actions.length && !step.completesWhen && !step.startWhen) {

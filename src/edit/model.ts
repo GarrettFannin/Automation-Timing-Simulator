@@ -68,9 +68,19 @@ export function placeBlock(
   };
 }
 
+/** A new step's title until the user types one (shown blank and flagged in the step table). */
+export const UNTITLED = /^untitled_\d+$/;
+export const isUntitled = (id: string) => UNTITLED.test(id);
+export function untitledId(project: ProjectFile): string {
+  const taken = new Set(project.steps.map((s) => s.id));
+  let n = 1;
+  while (taken.has(`untitled_${n}`)) n++;
+  return `untitled_${n}`;
+}
+
+/** A new step: no values filled in; its title is a placeholder (untitled_N) until the user types one. */
 export function newStep(project: ProjectFile, layout?: { x: number; y: number }): Step {
-  const id = uniqueId(`step_${project.steps.length + 1}`, project.steps.map((s) => s.id));
-  return { id, actions: [], ...(layout ? { layout } : {}) };
+  return { id: untitledId(project), actions: [], ...(layout ? { layout } : {}) };
 }
 
 /**
@@ -79,7 +89,12 @@ export function newStep(project: ProjectFile, layout?: { x: number; y: number })
  * Returns "" if nothing usable is left.
  */
 export function cleanId(text: string, kind: "step" | "block" | "signal"): string {
-  let s = text.trim().replace(/[\s\-./]+/g, "_").replace(/[^A-Za-z0-9_]/g, "").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+  let s = text
+    .trim()
+    .replace(/[\s\-./]+/g, "_")
+    .replace(/[^A-Za-z0-9_]/g, "")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
   if (s && !/^[A-Za-z]/.test(s)) s = (kind === "step" ? "s_" : "X_") + s;
   return s;
 }
@@ -104,7 +119,13 @@ export function namesToTitles(project: ProjectFile): { project: ProjectFile; cha
       continue;
     }
     // two with the same name: the second becomes Name_2
-    const to = clean === s.id ? clean : uniqueId(clean, [...takenSteps].filter((x) => x !== s.id));
+    const to =
+      clean === s.id
+        ? clean
+        : uniqueId(
+            clean,
+            [...takenSteps].filter((x) => x !== s.id),
+          );
     takenSteps.delete(s.id);
     takenSteps.add(to);
     if (to !== s.id) steps.set(s.id, to);
@@ -119,7 +140,13 @@ export function namesToTitles(project: ProjectFile): { project: ProjectFile; cha
       continue;
     }
     // two with the same name: the second becomes Name_2
-    const to = clean === b.id ? clean : uniqueId(clean, [...takenBlocks].filter((x) => x !== b.id));
+    const to =
+      clean === b.id
+        ? clean
+        : uniqueId(
+            clean,
+            [...takenBlocks].filter((x) => x !== b.id),
+          );
     takenBlocks.delete(b.id);
     takenBlocks.add(to);
     if (to !== b.id) blocks.set(b.id, to);
@@ -253,7 +280,9 @@ export function projectToYaml(project: ProjectFile): string {
       const parentPair = path[path.length - 1] as { key?: { value?: unknown } } | undefined;
       const parentKey = String(parentPair?.key?.value ?? "");
       const allScalar = node.items.every((i) => !isCollection(i.value));
-      const smallNested = node.items.every((i) => !isSeq(i.value) && (!isMap(i.value) || (i.value.items.length <= 3 && i.value.items.every((j) => !isCollection(j.value)))));
+      const smallNested = node.items.every(
+        (i) => !isSeq(i.value) && (!isMap(i.value) || (i.value.items.length <= 3 && i.value.items.every((j) => !isCollection(j.value)))),
+      );
       if (keys.length && keys.every((k) => SHORT_KEYS.has(k))) node.flow = true;
       else if (["layout", "positions", "position", "whenTarget", "widths"].includes(parentKey)) node.flow = true;
       else if (allScalar && keys.length === 2 && keys.includes("x") && keys.includes("y")) node.flow = true;
