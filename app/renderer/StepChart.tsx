@@ -655,7 +655,11 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void; timi
         else select({ kind: "stepEdge", step: e.target, path: (e.data as { path: (number | "n")[] }).path });
       }}
       onPaneClick={() => select({ kind: "project" })}
-      onSelectionChange={({ nodes: ns }) => props.onSelectionIds(ns.map((n) => n.id).filter((id) => !id.startsWith("__")))}
+      onSelectionChange={({ nodes: ns }) => {
+        const ids = ns.map((n) => n.id).filter((id) => !id.startsWith("__"));
+        props.onSelectionIds(ids);
+        window.dispatchEvent(new CustomEvent("ats:chart-picks", { detail: { kind: "step", ids } }));
+      }}
       deleteKeyCode={null}
       multiSelectionKeyCode={["Shift", "Control"]}
       fitView={!restore}

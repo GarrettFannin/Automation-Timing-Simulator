@@ -160,7 +160,9 @@ what is on the selected rows: a device's first row is the device, with its inter
 Colours, keys, Show matches and column widths work as in the step table.
 
 With a table under a chart, the steps or devices on the table's selected rows are the ones selected on the chart
-(several rows: all of them), and the chart zooms to and centers them.
+(several rows: all of them), and the chart zooms to and centers them. **Ctrl+click** a row to add its step or
+device, or take it out; **Shift+click** picks the rows from the cursor to the click. Picked rows are tinted;
+Delete deletes the picked steps or devices. Boxes picked on the chart with Shift or Ctrl are tinted in the table.
 
 ## Step boxes
 

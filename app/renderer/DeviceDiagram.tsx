@@ -405,7 +405,11 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
         else select({ kind: "rule", index: Number(e.target.slice(5)) });
       }}
       onPaneClick={() => select({ kind: "project" })}
-      onSelectionChange={({ nodes: ns }) => props.onSelectionIds?.(ns.filter((n) => n.id.startsWith("blk:")).map((n) => n.id.slice(4)))}
+      onSelectionChange={({ nodes: ns }) => {
+        const ids = ns.filter((n) => n.id.startsWith("blk:")).map((n) => n.id.slice(4));
+        props.onSelectionIds?.(ids);
+        window.dispatchEvent(new CustomEvent("ats:chart-picks", { detail: { kind: "device", ids } }));
+      }}
       multiSelectionKeyCode={["Shift", "Control"]}
       deleteKeyCode={null}
       fitView={!restore}

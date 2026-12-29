@@ -168,12 +168,34 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
 
   // the cursor's step is the selected step (side panel, chart); a step picked elsewhere moves the cursor
   // all the steps on the selected rows are selected on the chart too (only those), which zooms to them
+  // Ctrl+click adds or removes single steps (picks); otherwise the rows from the anchor to the cursor
+  const [picks, setPicks] = useState<string[] | null>(null);
   const pickedSteps = useMemo(() => {
+    if (picks) return picks.filter((id) => rows.some((x) => x.step === id));
     const a = anchor ? Math.min(anchor.r, r0) : r0;
     const b = anchor ? Math.max(anchor.r, r0) : r0;
     return [...new Set(rows.slice(a, b + 1).map((x) => x.step))];
-  }, [rows, anchor, r0]);
-  const pickKey = pickedSteps.join(",");
+  }, [rows, anchor, r0, picks]);
+  const pickKey = [...pickedSteps].sort().join(",");
+  const many = pickedSteps.length > 1 ? new Set(pickedSteps) : undefined;
+  // boxes picked on the chart (Shift / Ctrl): the same rows are picked here, without zooming the chart
+  const chartPickAt = useRef(0);
+  const tablePickAt = useRef(0);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ kind: string; ids: string[] }>).detail;
+      if (d.kind !== "step") return;
+      if (Date.now() - tablePickAt.current < 400) return; // the chart following this table, not a pick on the chart
+      const key = [...d.ids].sort().join(",");
+      if (key === lastPick.current) return;
+      chartPickAt.current = Date.now();
+      lastPick.current = key;
+      setAnchor(undefined);
+      setPicks(d.ids.length > 1 ? d.ids : null);
+    };
+    window.addEventListener("ats:chart-picks", on);
+    return () => window.removeEventListener("ats:chart-picks", on);
+  }, []);
   const lastPick = useRef(pickKey);
   // a click on a row picks it again (selects it alone on the chart, zooms to it) even if the cursor was there
   const [clickN, setClickN] = useState(0);
@@ -184,6 +206,8 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     if (!row || (!clicked && row.step === lastStep.current && pickKey === lastPick.current)) return;
     lastStep.current = row.step;
     lastPick.current = pickKey;
+    if (!clicked && Date.now() - chartPickAt.current < 500) return; // the chart already shows it
+    tablePickAt.current = Date.now();
     selectOnly(pickedSteps, { kind: "step", id: row.step }, { fit: true });
   }, [row?.step, pickKey, clickN]);
   useEffect(() => {
@@ -191,8 +215,11 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     const i = rows.findIndex((x) => x.step === selection.id);
     if (i >= 0) {
       lastStep.current = selection.id;
-      lastPick.current = selection.id; // picked on the chart: no zoom
-      setCur((c) => ({ ...c, r: i }));
+      if (Date.now() - chartPickAt.current > 500) lastPick.current = selection.id; // picked on the chart: no zoom
+      // on the step's own cell (Step column), whatever column the cursor was in
+      const ci = Math.max(0, cols.indexOf("id"));
+      setCur({ r: i, c: ci });
+      setTimeout(() => grid.current?.querySelector(`[data-cell="${i}:${ci}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" }), 0);
       setAnchor(undefined);
       grid.current?.querySelector(`[data-row="${i}"]`)?.scrollIntoView({ block: "nearest" });
     }
@@ -282,6 +309,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
   };
 
   const move = (dr: number, dc: number, extend = false) => {
+    setPicks(null);
     if (extend && !anchor) setAnchor({ r: cur.r, c: cur.c });
     if (!extend) setAnchor(undefined);
     setCur((c) => {
@@ -554,8 +582,10 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
   const deleteRow = () => {
     const a = anchor ? Math.min(anchor.r, r0) : r0;
     const b = anchor ? Math.max(anchor.r, r0) : r0;
-    const picked0 = rows.slice(a, b + 1);
+    // Ctrl-picked steps: the whole steps
+    const picked0 = many && picks ? rows.filter((x) => x.first && many.has(x.step)) : rows.slice(a, b + 1);
     if (!picked0.length) return;
+    setPicks(null);
     // a new action row not yet added: just dropped
     const dropped = picked0.filter((x) => x.action === -2 || (x.action === -1 && pending.has(x.step) && !isUntitled(x.step)));
     if (dropped.length) {
@@ -958,7 +988,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
               <tr
                 key={`${r.step}:${r.action}`}
                 data-row={ri}
-                className={`${r.first ? "first" : "more"}${stepParity.get(r.step) ? " alt" : ""}${row?.step === r.step ? " cur-step" : ""}`}
+                className={`${r.first ? "first" : "more"}${stepParity.get(r.step) ? " alt" : ""}${row?.step === r.step ? " cur-step" : ""}${many?.has(r.step) ? " picked" : ""}`}
               >
                 {cols.map((k, ci) => {
                   const isCur = ri === r0 && ci === cur.c;
@@ -987,6 +1017,23 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
                       onMouseDown={(e) => {
                         if (edit && isCur) return;
                         if (edit) commit(0, 0);
+                        if (e.ctrlKey || e.metaKey) {
+                          // Ctrl+click: add this step to the picked ones, or take it out
+                          const base = pickedSteps;
+                          setAnchor(undefined);
+                          if (base.includes(r.step) && base.length > 1) {
+                            setPicks(base.filter((x) => x !== r.step));
+                            grid.current?.focus();
+                            e.preventDefault();
+                            return;
+                          }
+                          setPicks(base.includes(r.step) ? base : [...base, r.step]);
+                          setCur({ r: ri, c: ci });
+                          grid.current?.focus();
+                          e.preventDefault();
+                          return;
+                        }
+                        setPicks(null);
                         if (e.shiftKey) {
                           if (!anchor) setAnchor({ r: cur.r, c: cur.c });
                         } else setAnchor(undefined);

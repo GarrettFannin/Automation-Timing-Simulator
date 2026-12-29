@@ -83,12 +83,34 @@ export function DeviceTable() {
   const rowIl = row && row.il >= 0 && !row.first ? row.il : row?.first && row.il >= 0 && INTERLOCK_KEYS.includes(key) ? row.il : undefined;
   const lastIl = useRef<number | undefined>(undefined);
   // all the devices on the selected rows are selected on the diagram too (only those), which zooms to them
+  // Ctrl+click adds or removes single devices (picks); otherwise the rows from the anchor to the cursor
+  const [picks, setPicks] = useState<string[] | null>(null);
   const pickedDevices = useMemo(() => {
+    if (picks) return picks.filter((id) => rows.some((x) => x.block === id));
     const a = anchor ? Math.min(anchor.r, r0) : r0;
     const b = anchor ? Math.max(anchor.r, r0) : r0;
     return [...new Set(rows.slice(a, b + 1).map((x) => x.block))];
-  }, [rows, anchor, r0]);
-  const pickKey = pickedDevices.join(",");
+  }, [rows, anchor, r0, picks]);
+  const pickKey = [...pickedDevices].sort().join(",");
+  const many = pickedDevices.length > 1 ? new Set(pickedDevices) : undefined;
+  // boxes picked on the diagram (Shift / Ctrl): the same rows are picked here, without zooming the diagram
+  const chartPickAt = useRef(0);
+  const tablePickAt = useRef(0);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ kind: string; ids: string[] }>).detail;
+      if (d.kind !== "device") return;
+      if (Date.now() - tablePickAt.current < 400) return; // the diagram following this table, not a pick on the diagram
+      const key = [...d.ids].sort().join(",");
+      if (key === lastPick.current) return;
+      chartPickAt.current = Date.now();
+      lastPick.current = key;
+      setAnchor(undefined);
+      setPicks(d.ids.length > 1 ? d.ids : null);
+    };
+    window.addEventListener("ats:chart-picks", on);
+    return () => window.removeEventListener("ats:chart-picks", on);
+  }, []);
   const lastPick = useRef(pickKey);
   // a click on a row picks it again (selects it alone on the diagram, zooms to it) even if the cursor was there
   const [clickN, setClickN] = useState(0);
@@ -102,7 +124,9 @@ export function DeviceTable() {
     lastBlock.current = row.block;
     lastIl.current = rowIl;
     lastPick.current = pickKey;
+    if (!clicked && Date.now() - chartPickAt.current < 500) return; // the diagram already shows it
     const primary = { kind: "block" as const, id: row.block, ...(rowIl !== undefined ? { interlock: rowIl } : {}) };
+    tablePickAt.current = Date.now();
     if (moved)
       selectOnly(
         pickedDevices.map((id) => `blk:${id}`),
@@ -119,8 +143,9 @@ export function DeviceTable() {
       const j = rows.findIndex((x) => x.block === selection.id && x.il === selection.interlock);
       if (j >= 0 && j !== r0) {
         lastIl.current = selection.interlock;
-        lastPick.current = selection.id;
-        setCur((c) => ({ ...c, r: j }));
+        if (Date.now() - chartPickAt.current > 500) lastPick.current = selection.id;
+        const cj = Math.max(0, cols.indexOf("requires"));
+        setCur({ r: j, c: cj });
         grid.current?.querySelector(`[data-row="${j}"]`)?.scrollIntoView({ block: "nearest" });
       }
       return;
@@ -130,9 +155,12 @@ export function DeviceTable() {
     );
     if (i >= 0) {
       lastBlock.current = selection.id;
-      lastPick.current = selection.id; // picked on the diagram: no zoom
+      if (Date.now() - chartPickAt.current > 500) lastPick.current = selection.id; // picked on the diagram: no zoom
       lastIl.current = selection.interlock;
-      setCur((c) => ({ ...c, r: i }));
+      // on the device's own cell (Device column), or an interlock's Until cell, whatever column the cursor was in
+      const ci = Math.max(0, cols.indexOf(selection.interlock !== undefined ? "requires" : "id"));
+      setCur({ r: i, c: ci });
+      setTimeout(() => grid.current?.querySelector(`[data-cell="${i}:${ci}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" }), 0);
       setAnchor(undefined);
       grid.current?.querySelector(`[data-row="${i}"]`)?.scrollIntoView({ block: "nearest" });
     }
@@ -277,6 +305,7 @@ export function DeviceTable() {
     setEdit({ text: initial ?? shown(row, key) });
   };
   const move = (dr: number, dc: number, extend = false) => {
+    setPicks(null);
     if (extend && !anchor) setAnchor({ r: cur.r, c: cur.c });
     if (!extend) setAnchor(undefined);
     setCur((c) => {
@@ -317,8 +346,10 @@ export function DeviceTable() {
   };
   const deleteRow = () => {
     const g = range();
-    const picked = rows.slice(g.r1, g.r2 + 1);
+    // Ctrl-picked devices: the whole devices
+    const picked = many && picks ? rows.filter((x) => x.first && many.has(x.block)) : rows.slice(g.r1, g.r2 + 1);
     if (!picked.length) return;
+    setPicks(null);
     if (picked.some((x) => x.il === -2)) setIlDraft(undefined);
     // a new interlock on a device without any shares its first row: Delete cancels the new interlock, not the device
     const rest = picked.filter((x) => x.il !== -2);
@@ -593,7 +624,7 @@ export function DeviceTable() {
               <tr
                 key={`${r.block}:${r.il}:${ri}`}
                 data-row={ri}
-                className={`${r.first ? "first" : "more"}${parity.get(r.block) ? " alt" : ""}`}
+                className={`${r.first ? "first" : "more"}${parity.get(r.block) ? " alt" : ""}${many?.has(r.block) ? " picked" : ""}`}
               >
                 {cols.map((k, ci) => {
                   const isCur = ri === r0 && ci === cur.c;
@@ -622,6 +653,23 @@ export function DeviceTable() {
                       onMouseDown={(e) => {
                         if (edit && isCur) return;
                         if (edit) commit(0, 0);
+                        if (e.ctrlKey || e.metaKey) {
+                          // Ctrl+click: add this device to the picked ones, or take it out
+                          const base = pickedDevices;
+                          setAnchor(undefined);
+                          if (base.includes(r.block) && base.length > 1) {
+                            setPicks(base.filter((x) => x !== r.block));
+                            grid.current?.focus();
+                            e.preventDefault();
+                            return;
+                          }
+                          setPicks(base.includes(r.block) ? base : [...base, r.block]);
+                          setCur({ r: ri, c: ci });
+                          grid.current?.focus();
+                          e.preventDefault();
+                          return;
+                        }
+                        setPicks(null);
                         if (e.shiftKey) {
                           if (!anchor) setAnchor({ r: cur.r, c: cur.c });
                         } else setAnchor(undefined);

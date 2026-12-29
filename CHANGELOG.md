@@ -2,6 +2,23 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.07
+
+No change to files or results.
+
+- A step or device picked on the chart puts the table's cursor on its Step / Device cell, whatever column the cursor
+  was in (it stayed in that column, e.g. on an empty Description cell). An interlock line picked on the device
+  diagram puts it on that interlock's Until cell.
+
+## 00.24.06
+
+No change to files or results.
+
+- Step table and device table: **Ctrl+click** adds a step / device to the picked ones, or takes it out;
+  **Shift+click** picks the rows from the cursor to the click. Picked rows are tinted, and exactly those boxes are
+  selected on the chart (which zooms to them). Delete deletes the picked steps / devices (each with all its rows).
+- Boxes picked on the chart with Shift or Ctrl are picked in the table too (tinted rows), without zooming.
+
 ## 00.24.05
 
 No change to files or results.
