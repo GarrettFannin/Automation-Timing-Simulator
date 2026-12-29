@@ -2,6 +2,13 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.03
+
+Display only.
+
+- Charts: the hand cursor for dragging boxes and the chart background is now dark with a white rim. The white Windows
+  hand was hard to see over the white boxes.
+
 ## 00.24.02
 
 Display only.
