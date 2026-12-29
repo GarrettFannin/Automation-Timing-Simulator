@@ -2,6 +2,14 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.01
+
+Display only.
+
+- The selection is a bold solid blue box, the same size and place as the dashed match marks: the selected box on
+  the step chart and device diagram, and the cursor cell in the step and device tables (it no longer fades when
+  the table does not have the focus).
+
 ## 00.24.00
 
 Files from this version with changed device table widths need 00.24 or later (view.deviceTable); results unchanged.
