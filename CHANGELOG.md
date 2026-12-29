@@ -2,6 +2,24 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.23.01
+
+Display only.
+
+- Step table: the extra action rows of a step are no longer indented (no ↳ in the Device column). The step's
+  shaded first row and the line above each step still mark where a step begins.
+
+## 00.23.00
+
+Files from this version with changed column widths need 00.23 or later (new `view` section); results unchanged.
+
+- **Delete row** in the step table (button, Ctrl+- or Shift+Delete): deletes the selected rows. A row is one
+  action; a step whose rows all go (or a gate step, which has one row) is deleted. Ctrl+Z undoes. Delete alone
+  still clears cells.
+- **Column widths**: drag the right edge of a column header to make it wider or narrower; double-click the edge
+  for the standard width. Widths you change are saved with the file (`view: stepTable: widths`), so the table
+  opens the same way next time and on other PCs.
+
 ## 00.22.07
 
 Display only; files and results are unchanged.

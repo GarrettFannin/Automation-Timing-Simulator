@@ -99,6 +99,10 @@ Paste rows from Excel into the last row (＋ new step) to add steps. **Starts wh
 
 Anything more (NOT, positions, mixed and / or) is shown as a sentence; edit it in the side panel.
 
+**Rows and columns.** **Delete row** (or Ctrl+- / Shift+Delete) deletes the selected rows: each row is one
+action, and a step whose rows all go is deleted (Delete alone clears the cells). Drag the right edge of a column
+header to change its width; double-click the edge for the standard width. Changed widths are saved with the file.
+
 **Export to Excel** saves a workbook with a Steps sheet (the table, all subsystems), a Devices sheet and a Help
 sheet. **Import from Excel** reads the Devices sheet first, then the Steps sheet (or the first sheet with a Step
 column), and matches steps by Step: changed steps are updated, new ones added; only the columns in the sheet are
@@ -131,7 +135,7 @@ machine the run's times turn grey until you run again. A step with no actions sa
 with its own completion condition says **Ends when: ...**. Long texts are cut with "…"; hover for all of it.
 
 In the **step table** the same split shows as rows: the step's first row is shaded (its header), its other
-actions are indented under it (↳), and each Device cell has the colour stripe. After a run, **Ran (s)** and
+actions are the rows under it, and each Device cell has the colour stripe. After a run, **Ran (s)** and
 **Late (s)** next to Time (s) give each action's run time and how long after its step it started. The example
 *Weld fixture, several actions per step* shows steps with two to four actions.
 

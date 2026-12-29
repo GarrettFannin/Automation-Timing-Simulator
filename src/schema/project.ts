@@ -68,7 +68,10 @@ export const BlockInstance = z.strictObject({
   /** Rung-style reset: whenever this is true the device is reset. */
   resetWhen: Condition.optional(),
   /** The subsystem that owns this device (optional: by default, the one whose steps command it). */
-  subsystem: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, "a subsystem id").optional(),
+  subsystem: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_]*$/, "a subsystem id")
+    .optional(),
   /**
    * Shared by several subsystems (a robot serving two stations, one camera for both sides): steps of any subsystem
    * may command it; it does one task at a time, first come first served. `subsystem` is where it is drawn first.
@@ -202,14 +205,19 @@ const ProjectFileShape = z.strictObject({
   buffers: z.array(Buffer).default([]),
   steps: z.array(Step).min(1),
   /** Things that must never happen (collisions). Checked continuously during the simulation. */
-  rules: z
-    .array(z.strictObject({ name: z.string(), never: Condition, notes: z.string().optional() }))
-    .default([]),
+  rules: z.array(z.strictObject({ name: z.string(), never: Condition, notes: z.string().optional() })).default([]),
   /** Editor only: where signal and rule boxes sit on the device diagram. Has no effect on results. */
   diagram: z
     .strictObject({
       signals: z.record(z.string(), XY).default({}),
       rules: z.record(z.string(), XY).default({}),
+    })
+    .optional(),
+  /** Editor only (since 00.23.00): how the file is shown. Has no effect on results. */
+  view: z
+    .strictObject({
+      /** Step table column widths the user set, px, by column (step, startsWhen, device, ...). */
+      stepTable: z.strictObject({ widths: z.record(z.string(), z.number().min(30).max(1200)) }).optional(),
     })
     .optional(),
 });

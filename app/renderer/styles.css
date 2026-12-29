@@ -353,13 +353,14 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .node.step .step-devs { color: #64748b; font-size: 11px; min-width: 0; flex: 1; }
 .node.step .step-devs + .step-total, .node.step .step-devs + .tag { margin-left: 4px; }
 
-/* step table: the step row as a header, its other actions indented under it */
+/* step table: the step row as a header (shaded); its other actions are the rows under it */
 .st-scroll tr.first td.no, .st-scroll tr.first td.start, .st-scroll tr.first td.id, .st-scroll tr.first td.description,
 .st-scroll tr.first td.startsWhen, .st-scroll tr.first td.waited, .st-scroll tr.first td.subsystem, .st-scroll tr.first td.notes { background: #f3f5f8; }
-.st-scroll tr.more td.device { padding-left: 18px; }
-.st-scroll tr.more td.device::before { content: "↳"; color: #a0a7b2; position: absolute; margin-left: -13px; }
 .st-scroll td.device { position: relative; }
 .st-scroll .dev-cell { display: inline-flex; align-items: center; gap: 6px; height: 100%; }
 .st-scroll .dev-cell .act-stripe { display: inline-block; width: 4px; height: 15px; }
 .st-scroll td.ran, .st-scroll td.late { text-align: right; }
 .st-scroll td .late { color: #b45309; }
+.st-scroll th { position: sticky; }
+.st-scroll th .col-resize { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 3; }
+.st-scroll th .col-resize:hover, .st-scroll th .col-resize.on { background: #2f6fd6; opacity: 0.5; }

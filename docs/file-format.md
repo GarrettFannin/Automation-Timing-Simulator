@@ -276,6 +276,16 @@ Careful with a device state that is already true when the step starts (`{ block:
 has started): the step then completes at once. The run reports this as a warning; use a moment such as
 `{ after: Load.perform.done }` or leave `completesWhen` out.
 
+## View (editor only)
+
+How the file is shown in the app; no effect on results. Written only when you change something (since 00.23.00).
+
+```yaml
+view:
+  stepTable:
+    widths: { startsWhen: 320, does: 260 }   # step table column widths, px
+```
+
 ## Subsystems and buffers
 
 A machine can be split into **subsystems** (stations, cells, robots) that run **at the same time**, each with its

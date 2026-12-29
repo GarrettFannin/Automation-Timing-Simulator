@@ -1,21 +1,47 @@
 import { describe, expect, it } from "vitest";
 import { readXlsx, writeXlsx } from "../src/io/xlsx.js";
-import { COLUMNS, exportWorkbook, importRows, importWorkbook, parseStart, parseTsv, pasteCells, setCell, startText, tableRows, toTsv } from "../src/edit/stepTable.js";
+import {
+  COLUMNS,
+  exportWorkbook,
+  deleteRows,
+  importRows,
+  importWorkbook,
+  parseStart,
+  parseTsv,
+  pasteCells,
+  setCell,
+  startText,
+  tableRows,
+  toTsv,
+} from "../src/edit/stepTable.js";
 import { validateProject } from "../src/validateProject.js";
 import { buildModel } from "../src/engine/model.js";
 import { simulate } from "../src/engine/simulate.js";
 import { steadyState } from "../src/engine/results.js";
-import { APP, config, library, sample } from "./helpers.js";
+import { APP, config, library, projectFromYaml, sample } from "./helpers.js";
 
 const cycle = (p: ReturnType<typeof sample>) => steadyState(simulate(buildModel(p, library, "typ")))!.cycleMs;
 const errors = (p: ReturnType<typeof sample>) => validateProject(p, library, config, APP).filter((i) => i.severity === "error");
 
 describe("xlsx reader / writer", () => {
   it("round-trips text, numbers, empty cells and special characters", () => {
-    const data = writeXlsx([{ name: "S", header: true, rows: [["a", "b & <c>", "", 5.5], [undefined, 0.1, 'q"uote', "x\ny"]] }, { name: "T", rows: [["z"]] }]);
+    const data = writeXlsx([
+      {
+        name: "S",
+        header: true,
+        rows: [
+          ["a", "b & <c>", "", 5.5],
+          [undefined, 0.1, 'q"uote', "x\ny"],
+        ],
+      },
+      { name: "T", rows: [["z"]] },
+    ]);
     const back = readXlsx(data);
     expect(back.map((s) => s.name)).toEqual(["S", "T"]);
-    expect(back[0]!.rows).toEqual([["a", "b & <c>", "", "5.5"], ["", "0.1", 'q"uote', "x\ny"]]);
+    expect(back[0]!.rows).toEqual([
+      ["a", "b & <c>", "", "5.5"],
+      ["", "0.1", 'q"uote', "x\ny"],
+    ]);
   });
   it("says clearly when a file is not a workbook", () => {
     expect(() => readXlsx(new TextEncoder().encode("Step,Device\n"))).toThrow(/not an Excel workbook/);
@@ -38,8 +64,18 @@ describe("starts when as text", () => {
     const p = sample("tmh-mast-cell");
     expect(parseStart(p, "RB1_toL", "rb1_out done").cond).toEqual({ step: "RB1_out", is: "done" });
     expect(parseStart(p, "RB1_toL", "RB1_inn started + 8 s").cond).toEqual({ afterStep: "RB1_inn", event: "started", delay: 8000 });
-    expect(parseStart(p, "RB1_toL", "RB1_inn started +500ms (previous cycle)").cond).toEqual({ afterStep: "RB1_inn", event: "started", delay: 500, part: "previous" });
-    expect(parseStart(p, "RB1_toL", "RB1_out done and IN_crowd done").cond).toEqual({ all: [{ step: "RB1_out", is: "done" }, { step: "IN_crowd", is: "done" }] });
+    expect(parseStart(p, "RB1_toL", "RB1_inn started +500ms (previous cycle)").cond).toEqual({
+      afterStep: "RB1_inn",
+      event: "started",
+      delay: 500,
+      part: "previous",
+    });
+    expect(parseStart(p, "RB1_toL", "RB1_out done and IN_crowd done").cond).toEqual({
+      all: [
+        { step: "RB1_out", is: "done" },
+        { step: "IN_crowd", is: "done" },
+      ],
+    });
     expect(parseStart(p, "RB1_toL", "Weld_LH is working").cond).toEqual({ block: "Weld_LH", is: "working" });
     expect(parseStart(p, "RB1_toL", "previous cycle complete").cond).toEqual({ step: "RB1_home", is: "done", part: "previous" });
     expect(parseStart(p, "RB1_toL", "nope done").error).toMatch(/no step "nope"/);
@@ -59,7 +95,11 @@ describe("table cells", () => {
     set("LH_W_arc", 0, "min", "36,5");
     set("LH_W_arc", 0, "max", "45 s");
     set("LH_W_arc", 0, "does", "weld, long part");
-    expect(p.steps.find((s) => s.id === "LH_W_arc")!.actions[0]).toEqual({ do: "Weld_LH.work", time: { min: 36500, typ: 40000, max: 45000 }, label: "weld, long part" });
+    expect(p.steps.find((s) => s.id === "LH_W_arc")!.actions[0]).toEqual({
+      do: "Weld_LH.work",
+      time: { min: 36500, typ: 40000, max: 45000 },
+      label: "weld, long part",
+    });
     const row = tableRows(p, library, ["LH_W_arc"])[0]!;
     expect([row.cells.time, row.cells.min, row.cells.max]).toEqual(["40", "36.5", "45"]);
     expect(setCell(p, library, "LH_W_arc", 0, "min", "41").error).toMatch(/Min ≤ time ≤ max/);
@@ -86,7 +126,11 @@ describe("table cells", () => {
     expect(r.problems).toEqual([]);
     expect(r.created).toEqual(["New_A", "New_B"]);
     const b = r.project.steps.find((s) => s.id === "New_B")!;
-    expect(b).toMatchObject({ subsystem: "Cell", actions: [{ do: "Camera.work", time: 1200, label: "picture" }], startWhen: { afterStep: "New_A", event: "done", delay: 500 } });
+    expect(b).toMatchObject({
+      subsystem: "Cell",
+      actions: [{ do: "Camera.work", time: 1200, label: "picture" }],
+      startWhen: { afterStep: "New_A", event: "done", delay: 500 },
+    });
     expect(b.layout).toBeDefined();
   });
 });
@@ -111,8 +155,20 @@ describe("Excel export and import", () => {
     const c = (name: string) => h.indexOf(name);
     const arc = rows.findIndex((r) => r[c("Step")] === "LH_W_arc");
     rows[arc]![c("Time (s)")] = "30";
-    const line: Record<string, string> = { Subsystem: "Cell", Step: "LH_cool", Description: "air cool", Device: "Cooler_LH", "Time (s)": "2", Does: "cool", "Starts when": "LH_W_arc done" };
-    rows.splice(arc + 1, 0, h.map((t) => line[t] ?? ""));
+    const line: Record<string, string> = {
+      Subsystem: "Cell",
+      Step: "LH_cool",
+      Description: "air cool",
+      Device: "Cooler_LH",
+      "Time (s)": "2",
+      Does: "cool",
+      "Starts when": "LH_W_arc done",
+    };
+    rows.splice(
+      arc + 1,
+      0,
+      h.map((t) => line[t] ?? ""),
+    );
     const gone = rows.findIndex((r) => r[c("Step")] === "LH_picture");
     rows.splice(gone, 1);
     const r = importRows(p, library, config, rows);
@@ -121,7 +177,10 @@ describe("Excel export and import", () => {
     expect(r.created).toEqual(["LH_cool"]);
     expect(r.newDevices).toEqual(["Cooler_LH"]);
     expect(r.missing).toEqual(["LH_picture"]);
-    expect(r.project.steps.find((s) => s.id === "LH_cool")).toMatchObject({ subsystem: "Cell", actions: [{ do: "Cooler_LH.move", time: 2000, label: "cool" }] });
+    expect(r.project.steps.find((s) => s.id === "LH_cool")).toMatchObject({
+      subsystem: "Cell",
+      actions: [{ do: "Cooler_LH.move", time: 2000, label: "cool" }],
+    });
     expect(r.project.blocks.find((b) => b.id === "Cooler_LH")).toMatchObject({ type: "robot@1", subsystem: "Cell" });
     expect(errors(r.project)).toEqual([]);
     expect(cycle(r.project)).toBeLessThan(cycle(p));
@@ -129,14 +188,24 @@ describe("Excel export and import", () => {
 
   it("a partial sheet (only Step and Time) changes only the times", () => {
     const p = sample("tmh-mast-cell");
-    const r = importRows(p, library, config, [["Step", "Time (s)"], ["LH_W_arc", "35"]]);
+    const r = importRows(p, library, config, [
+      ["Step", "Time (s)"],
+      ["LH_W_arc", "35"],
+    ]);
     expect(r.problems).toEqual([]);
-    expect(r.project.steps.find((s) => s.id === "LH_W_arc")!.actions[0]).toEqual({ do: "Weld_LH.work", time: 35000, label: "weld (arc on)" });
+    expect(r.project.steps.find((s) => s.id === "LH_W_arc")!.actions[0]).toEqual({
+      do: "Weld_LH.work",
+      time: 35000,
+      label: "weld (arc on)",
+    });
     expect(r.updated).toEqual(["LH_W_arc"]);
   });
 
   it("explains a sheet with no Step column", () => {
-    const r = importRows(sample("tmh-mast-cell"), library, config, [["Name", "Seconds"], ["x", "1"]]);
+    const r = importRows(sample("tmh-mast-cell"), library, config, [
+      ["Name", "Seconds"],
+      ["x", "1"],
+    ]);
     expect(r.problems[0]).toMatch(/No "Step" column/);
   });
 });
@@ -278,5 +347,36 @@ describe("Step table: the step row and its actions (00.22.07)", () => {
     const head = readXlsx(exportWorkbook(p, library, APP))[0]!.rows[0]!;
     expect(head).not.toContain("Ran (s)");
     expect(head).not.toContain("Late (s)");
+  });
+});
+
+describe("Step table: delete rows, column widths (00.23.00)", () => {
+  it("deleting rows removes those actions; a step whose rows all go is deleted", () => {
+    const p = sample("weld-fixture-actions");
+    const r = deleteRows(p, [
+      { step: "weld", action: 1 },
+      { step: "weld", action: 3 },
+    ]);
+    expect(r.actions).toBe(2);
+    expect(r.steps).toEqual([]);
+    expect(r.project.steps.find((s) => s.id === "weld")!.actions.map((a) => (typeof a === "string" ? a : a.do))).toEqual([
+      "Robot.move",
+      "Robot.work",
+    ]);
+    const r2 = deleteRows(p, [
+      { step: "cool_home", action: 0 },
+      { step: "cool_home", action: 1 },
+      { step: "clamps_ok", action: -1 },
+    ]);
+    expect(r2.steps.sort()).toEqual(["clamps_ok", "cool_home"]);
+    expect(r2.project.steps.length).toBe(p.steps.length - 2);
+  });
+  it("column widths are kept in the file (view.stepTable.widths) and read back", async () => {
+    const { projectToYaml } = await import("../src/edit/model.js");
+    const p = sample("weld-fixture-actions");
+    p.view = { stepTable: { widths: { startsWhen: 320, does: 260 } } };
+    const text = projectToYaml(p);
+    expect(text).toMatch(/widths: \{ startsWhen: 320, does: 260 \}/);
+    expect(projectFromYaml(text).view).toEqual({ stepTable: { widths: { startsWhen: 320, does: 260 } } });
   });
 });

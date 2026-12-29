@@ -1,5 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type ColKey, COLUMNS, RUN_COLUMNS, type Row, column, insertStep, parseTsv, pasteCells, removeSteps, setCell, tableRows, toTsv } from "../../src/edit/stepTable.js";
+import {
+  type ColKey,
+  COLUMNS,
+  RUN_COLUMNS,
+  type Row,
+  column,
+  deleteRows,
+  insertStep,
+  parseTsv,
+  pasteCells,
+  removeSteps,
+  setCell,
+  tableRows,
+  toTsv,
+} from "../../src/edit/stepTable.js";
 import { definitionFor } from "../../src/validateProject.js";
 import type { StepTiming } from "../../src/engine/waits.js";
 import { MACHINE, useStore } from "./store.js";
@@ -40,7 +54,10 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
   const orderIds = useMemo(() => {
     if (!sorted) return stepIds;
     const t = (id: string) => timings!.map.get(id)?.startMs ?? Infinity;
-    return stepIds.map((id, i) => ({ id, i })).sort((a, b) => t(a.id) - t(b.id) || a.i - b.i).map((x) => x.id);
+    return stepIds
+      .map((id, i) => ({ id, i }))
+      .sort((a, b) => t(a.id) - t(b.id) || a.i - b.i)
+      .map((x) => x.id);
   }, [stepIds, sorted, timings]);
   const rows = useMemo(() => {
     const base = tableRows(project, library, orderIds);
@@ -60,7 +77,10 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     });
   }, [project, library, orderIds, timings]);
   const cols = useMemo(
-    () => COLUMNS.filter((c) => (c.key !== "subsystem" || (project.subsystems.length && !sub)) && (!RUN_COLUMNS.includes(c.key) || timings)).map((c) => c.key),
+    () =>
+      COLUMNS.filter(
+        (c) => (c.key !== "subsystem" || (project.subsystems.length && !sub)) && (!RUN_COLUMNS.includes(c.key) || timings),
+      ).map((c) => c.key),
     [project.subsystems.length, sub, !!timings],
   );
 
@@ -160,12 +180,15 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     if (!row) return;
     if (key === "startsWhen" && row.complexStart && initial === undefined) {
       select({ kind: "step", id: row.step });
-      notify(`The start condition of ${row.step} uses NOT, positions or mixed and / or: edit it in the side panel, or type simple text here to replace it.`);
+      notify(
+        `The start condition of ${row.step} uses NOT, positions or mixed and / or: edit it in the side panel, or type simple text here to replace it.`,
+      );
       return;
     }
     if (!editable(row, key)) {
       if (column(key).step && !row.first) notify("Step columns are on the step's first row.");
-      else if (["time", "min", "max"].includes(key) && row.action >= 0 && !row.timed) notify(`${row.cells.device}.${row.cells.action} takes the device's own time (set it on the device).`);
+      else if (["time", "min", "max"].includes(key) && row.action >= 0 && !row.timed)
+        notify(`${row.cells.device}.${row.cells.action} takes the device's own time (set it on the device).`);
       return;
     }
     setEdit({ text: initial ?? row.cells[key] });
@@ -247,6 +270,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     else if (k === "ArrowLeft") move(0, -1, e.shiftKey);
     else if (k === "Tab") move(0, e.shiftKey ? -1 : 1);
     else if (k === "Enter" || k === "F2") startEdit();
+    else if ((k === "-" && (e.ctrlKey || e.metaKey)) || (k === "Delete" && e.shiftKey)) deleteRow();
     else if (k === "Delete" || k === "Backspace") clearRange();
     else if (k === "Escape") {
       setAnchor(undefined);
@@ -281,12 +305,15 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     if (!cells.length) return;
     // one value pasted over a selected block: fill the block
     const g = range();
-    if (cells.length === 1 && cells[0]!.length === 1 && (g.r2 > g.r1 || g.c2 > g.c1)) cells = Array.from({ length: g.r2 - g.r1 + 1 }, () => Array(g.c2 - g.c1 + 1).fill(cells[0]![0]));
+    if (cells.length === 1 && cells[0]!.length === 1 && (g.r2 > g.r1 || g.c2 > g.c1))
+      cells = Array.from({ length: g.r2 - g.r1 + 1 }, () => Array(g.c2 - g.c1 + 1).fill(cells[0]![0]));
     const res = pasteCells(project, library, rows, g.r1, cols[g.c1]!, cols, cells, sub);
     update(() => res.project);
     const msg = [
       res.created.length ? `Added ${res.created.length} step${res.created.length === 1 ? "" : "s"}: ${res.created.join(", ")}.` : "",
-      res.problems.length ? `${res.problems.length} cell${res.problems.length === 1 ? "" : "s"} not pasted: ${res.problems.slice(0, 3).join(" · ")}${res.problems.length > 3 ? " …" : ""}` : "",
+      res.problems.length
+        ? `${res.problems.length} cell${res.problems.length === 1 ? "" : "s"} not pasted: ${res.problems.slice(0, 3).join(" · ")}${res.problems.length > 3 ? " …" : ""}`
+        : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -324,6 +351,66 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     const at = rows.findIndex((x) => x.step === row.step) + step.actions.length;
     setTimeout(() => setCur({ r: at, c: cols.indexOf("action") }), 0);
   };
+  // ---- column widths: dragged on the header's right edge, saved with the file (view.stepTable.widths)
+  const saved = project.view?.stepTable?.widths;
+  const [drag, setDrag] = useState<{ key: ColKey; x: number; from: number; w: number } | undefined>();
+  const widthOf = (k: ColKey) => (drag?.key === k ? drag.w : (saved?.[k] ?? column(k).px));
+  const dragRef = useRef(drag);
+  dragRef.current = drag;
+  useEffect(() => {
+    if (!drag) return;
+    const moveW = (e: MouseEvent) =>
+      setDrag((d) => (d ? { ...d, w: Math.max(30, Math.min(1200, Math.round(d.from + e.clientX - d.x))) } : d));
+    const up = () => {
+      const d = dragRef.current;
+      setDrag(undefined);
+      if (!d || d.w === d.from) return;
+      update((p) => {
+        p.view ??= {};
+        p.view.stepTable ??= { widths: {} };
+        if (d.w === column(d.key).px) delete p.view.stepTable.widths[d.key];
+        else p.view.stepTable.widths[d.key] = d.w;
+        if (!Object.keys(p.view.stepTable.widths).length) delete p.view.stepTable;
+        if (!Object.keys(p.view).length) delete p.view;
+      });
+    };
+    window.addEventListener("mousemove", moveW);
+    window.addEventListener("mouseup", up, { once: true });
+    return () => {
+      window.removeEventListener("mousemove", moveW);
+      window.removeEventListener("mouseup", up);
+    };
+  }, [!!drag]);
+  const resetWidth = (k: ColKey) => {
+    if (saved?.[k] === undefined) return;
+    update((p) => {
+      delete p.view!.stepTable!.widths[k];
+      if (!Object.keys(p.view!.stepTable!.widths).length) delete p.view!.stepTable;
+      if (!Object.keys(p.view!).length) delete p.view;
+    });
+  };
+
+  // delete the selected rows: their actions; a step whose rows all go (or a gate) is deleted
+  const deleteRow = () => {
+    const a = anchor ? Math.min(anchor.r, r0) : r0;
+    const b = anchor ? Math.max(anchor.r, r0) : r0;
+    const picked = rows.slice(a, b + 1);
+    if (!picked.length) return;
+    const r = deleteRows(
+      project,
+      picked.map((x) => ({ step: x.step, action: x.action })),
+    );
+    if (r.project === project) return;
+    update(() => r.project);
+    setAnchor(undefined);
+    setCur((c) => ({ ...c, r: Math.max(0, a) }));
+    const what = [
+      r.actions ? `${r.actions} action${r.actions === 1 ? "" : "s"}` : "",
+      r.steps.length ? `step${r.steps.length === 1 ? "" : "s"} ${r.steps.join(", ")}` : "",
+    ].filter(Boolean);
+    notify(`Deleted ${what.join(" and ")}. Undo with Ctrl+Z.`);
+  };
+
   const deleteStep = () => {
     if (!row) return;
     update(() => removeSteps(project, [row.step]));
@@ -357,7 +444,14 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
       },
       "data-testid": "cell-editor",
     };
-    const options = key === "device" ? ["", ...allDevices] : key === "action" && row ? actionsOf(row.cells.device) : key === "subsystem" ? project.subsystems.map((s) => s.id) : undefined;
+    const options =
+      key === "device"
+        ? ["", ...allDevices]
+        : key === "action" && row
+          ? actionsOf(row.cells.device)
+          : key === "subsystem"
+            ? project.subsystems.map((s) => s.id)
+            : undefined;
     if (row && options && (edit.text === "" || options.includes(edit.text)) && edit.text === row.cells[key]) {
       return (
         <select
@@ -400,7 +494,12 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
         </span>
       );
     }
-    if ((k === "waited" || k === "ran") && v) return <span className={timings?.stale ? "stale" : ""} title={v}>{v}</span>;
+    if ((k === "waited" || k === "ran") && v)
+      return (
+        <span className={timings?.stale ? "stale" : ""} title={v}>
+          {v}
+        </span>
+      );
     if (k === "late" && v) {
       const why = (r as Row & { lateWhy?: string }).lateWhy;
       return (
@@ -420,7 +519,10 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     if (["time", "min", "max"].includes(k) && r.action >= 0 && !r.timed) return <span className="na">—</span>;
     if (k === "startsWhen" && r.first && !v) {
       const i = project.steps.findIndex((s) => s.id === r.step);
-      const above = project.steps.slice(0, i).reverse().find((s) => s.subsystem === project.steps[i]!.subsystem);
+      const above = project.steps
+        .slice(0, i)
+        .reverse()
+        .find((s) => s.subsystem === project.steps[i]!.subsystem);
       return <span className="dflt">{above ? `after ${above.id} (step above)` : "at the start"}</span>;
     }
     if (k === "startsWhen" && r.complexStart && r.first) return <span className="complex">{v}</span>;
@@ -444,37 +546,93 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
   return (
     <div className={`steptable${props.split ? " split" : ""}`} data-testid="steptable">
       <div className="st-bar">
-        <button onClick={addStep} title="New step under this one, starting when it is done (Enter in the last row also works)" data-testid="st-add-step">
+        <button
+          onClick={addStep}
+          title="New step under this one, starting when it is done (Enter in the last row also works)"
+          data-testid="st-add-step"
+        >
           + Step
         </button>
         <button onClick={addAction} title="Another action in this step (a row under it)" data-testid="st-add-action">
           + Action
         </button>
+        <button
+          onClick={deleteRow}
+          className="danger"
+          title="Delete the selected rows (Ctrl+- or Shift+Delete): each row is one action; a step whose rows all go is deleted. Ctrl+Z undoes"
+          data-testid="st-delete-row"
+        >
+          Delete row
+        </button>
         <button onClick={deleteStep} className="danger" title="Delete this step (Ctrl+Z undoes)">
           Delete step
         </button>
-        <label className={`st-toggle${timings ? "" : " disabled"}`} title={timings ? "Show the steps in the order they start in a steady cycle of the last run (the list order itself does not change)" : "Run the machine first (F5): the order comes from the run"}>
-          <input type="checkbox" checked={sorted} disabled={!timings} onChange={(e) => setByTime(e.target.checked)} data-testid="st-sort-time" /> Sort by start time
+        <label
+          className={`st-toggle${timings ? "" : " disabled"}`}
+          title={
+            timings
+              ? "Show the steps in the order they start in a steady cycle of the last run (the list order itself does not change)"
+              : "Run the machine first (F5): the order comes from the run"
+          }
+        >
+          <input
+            type="checkbox"
+            checked={sorted}
+            disabled={!timings}
+            onChange={(e) => setByTime(e.target.checked)}
+            data-testid="st-sort-time"
+          />{" "}
+          Sort by start time
         </label>
-        {timings?.stale && <span className="warn small">Start / Waited for are from the last run: the machine has changed since. Run again (F5).</span>}
+        {timings?.stale && (
+          <span className="warn small">Start / Waited for are from the last run: the machine has changed since. Run again (F5).</span>
+        )}
         <span className="muted small st-help">Type to edit · Enter / Tab to move · Ctrl+C / Ctrl+V with Excel · times in seconds</span>
         <span className="grow" />
-        <button onClick={props.onImport} data-testid="import-excel" title="Bring in steps from an Excel sheet: matched by Step, new ones added">
+        <button
+          onClick={props.onImport}
+          data-testid="import-excel"
+          title="Bring in steps from an Excel sheet: matched by Step, new ones added"
+        >
           ⇪ Import from Excel…
         </button>
         <button onClick={props.onExport} data-testid="export-excel" title="Save every step as an Excel workbook (one row per action)">
           ⇩ Export to Excel…
         </button>
       </div>
-      <div className="st-scroll" ref={grid} tabIndex={0} onKeyDown={onKey} onCopy={onCopy} onCut={onCut} onPaste={onPaste} data-testid="steptable-grid">
+      <div
+        className="st-scroll"
+        ref={grid}
+        tabIndex={0}
+        onKeyDown={onKey}
+        onCopy={onCopy}
+        onCut={onCut}
+        onPaste={onPaste}
+        data-testid="steptable-grid"
+      >
         <table>
           <thead>
             <tr>
               {cols.map((k) => {
                 const c = column(k);
+                const w = widthOf(k);
                 return (
-                  <th key={k} style={{ width: c.px, minWidth: c.px }} title={c.hint}>
+                  <th key={k} style={{ width: w, minWidth: w, maxWidth: w }} title={c.hint}>
                     {c.title}
+                    <span
+                      className={`col-resize${drag?.key === k ? " on" : ""}`}
+                      title="Drag to change the width (saved with the file). Double-click: back to the standard width"
+                      data-testid={`col-resize-${k}`}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDrag({ key: k, x: e.clientX, from: w, w });
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        resetWidth(k);
+                      }}
+                    />
                   </th>
                 );
               })}
@@ -482,10 +640,16 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
           </thead>
           <tbody>
             {rows.map((r, ri) => (
-              <tr key={`${r.step}:${r.action}`} data-row={ri} className={`${r.first ? "first" : "more"}${row?.step === r.step ? " cur-step" : ""}`}>
+              <tr
+                key={`${r.step}:${r.action}`}
+                data-row={ri}
+                className={`${r.first ? "first" : "more"}${row?.step === r.step ? " cur-step" : ""}`}
+              >
                 {cols.map((k, ci) => {
                   const isCur = ri === r0 && ci === cur.c;
-                  const cls = [isCur ? "cur" : "", inRange(ri, ci) && anchor ? "sel" : "", editable(r, k) ? "" : "ro", k].filter(Boolean).join(" ");
+                  const cls = [isCur ? "cur" : "", inRange(ri, ci) && anchor ? "sel" : "", editable(r, k) ? "" : "ro", k]
+                    .filter(Boolean)
+                    .join(" ");
                   return (
                     <td
                       key={k}
