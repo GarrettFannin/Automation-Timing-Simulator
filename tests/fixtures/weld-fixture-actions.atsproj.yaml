@@ -1,0 +1,142 @@
+# Example (made up): a manual-load weld fixture whose steps each do several things at once.
+# Shows the step boxes and the step table with several actions per step, of different device types:
+# an operator, cylinders, a robot and timed processes; an action that waits inside its step for another
+# action's moment; a gate step with no actions; and an interlock that holds an action.
+format: ats-project
+formatVersion: 1
+savedWith: "00.22.07"
+name: Weld fixture, several actions per step (example)
+description: >-
+  Load, locate and clamp (three cylinders, the clamps after the locator is clear), check, weld with fume
+  extraction and gas purge, cool while the robot goes home, unclamp, unload.
+
+plc:
+  scanTime: { min: 8, typ: 10, max: 12 }
+  inputDelay: 2
+  outputDelay: 2
+
+simulation:
+  parts: 10
+  nextCycleStarts: afterCycle
+
+blocks:
+  - id: Operator
+    type: two_hand_start@1
+    label: Operator loads the part and presses the palm buttons
+    params:
+      operator_time: { min: 4000, typ: 6000, max: 9000 }
+      press_skew: { min: 0, typ: 100, max: 300 }
+      sync_window: 500
+      input_debounce: 10
+    layout: { x: 40, y: 40 }
+  - id: Locator
+    type: pneumatic_cylinder@1
+    label: Locating pin
+    params:
+      valve_response: 15
+      extend_time: 400
+      retract_time: 350
+      sensor_debounce: 15
+      extend_clear_fraction: 0.6
+      retract_clear_fraction: 1
+    layout: { x: 340, y: 40 }
+  - id: ClampL
+    type: pneumatic_cylinder@1
+    label: Left clamp
+    params:
+      valve_response: 15
+      extend_time: { min: 500, typ: 600, max: 750 }
+      retract_time: 500
+      sensor_debounce: 15
+      extend_clear_fraction: 1
+      retract_clear_fraction: 1
+    layout: { x: 640, y: 40 }
+  - id: ClampR
+    type: pneumatic_cylinder@1
+    label: Right clamp
+    params:
+      valve_response: 15
+      extend_time: { min: 500, typ: 650, max: 800 }
+      retract_time: 500
+      sensor_debounce: 15
+      extend_clear_fraction: 1
+      retract_clear_fraction: 1
+    layout: { x: 940, y: 40 }
+  - id: Robot
+    type: robot@1
+    label: Weld robot
+    params:
+      task_time: 3000
+    interlocks:
+      # no welding unless both clamps are closed
+      - action: work
+        requires: { all: [ { block: ClampL, is: extended }, { block: ClampR, is: extended } ] }
+    layout: { x: 40, y: 300 }
+  - id: Fume
+    type: timed_process@2
+    label: Fume extraction
+    params:
+      process_time: 14000
+      retentive: false
+    layout: { x: 340, y: 300 }
+  - id: Purge
+    type: timed_process@2
+    label: Gas pre-purge
+    params:
+      process_time: 1500
+      retentive: false
+    layout: { x: 640, y: 300 }
+  - id: Cool
+    type: timed_process@2
+    label: Air cooling
+    params:
+      process_time: 5000
+      retentive: false
+    layout: { x: 940, y: 300 }
+
+steps:
+  - id: load
+    layout: { x: 40, y: 30 }
+    partLoaded: true
+    name: Operator loads and starts
+    actions:
+      - { do: Operator.start, label: "load part, press both buttons" }
+
+  - id: locate_clamp
+    layout: { x: 40, y: 176 }
+    name: Locate, then clamp both sides
+    actions:
+      - { do: Locator.extend, label: pin into the part }
+      - { do: ClampL.extend, startWhen: { after: Locator.extend.clear_for_motion }, label: clamp left }
+      - { do: ClampR.extend, startWhen: { after: Locator.extend.clear_for_motion }, label: clamp right }
+
+  - id: clamps_ok
+    layout: { x: 40, y: 338 }
+    name: Both clamps closed (check)
+    startWhen: { all: [ { step: locate_clamp, is: done }, { block: ClampL, is: extended }, { block: ClampR, is: extended } ] }
+    actions: []
+
+  - id: weld
+    layout: { x: 40, y: 464 }
+    startWhen: { step: clamps_ok, is: done }
+    actions:
+      - { do: Robot.move, time: 2500, label: to first seam }
+      - { do: Purge.run, label: gas pre-purge }
+      - { do: Robot.work, time: { min: 11000, typ: 12000, max: 13500 }, startWhen: { after: Purge.run.done }, label: weld 4 seams }
+      - { do: Fume.run, label: fume extraction }
+
+  - id: cool_home
+    layout: { x: 40, y: 626 }
+    name: Cool while the robot goes home
+    actions:
+      - { do: Cool.run, label: air cooling }
+      - { do: Robot.move, time: 3000, label: home }
+
+  - id: unclamp
+    layout: { x: 40, y: 770 }
+    partComplete: true
+    name: Unclamp, then pull the pin
+    actions:
+      - { do: ClampL.retract, label: open left }
+      - { do: ClampR.retract, label: open right }
+      - { do: Locator.retract, startWhen: { all: [ { after: ClampL.retract.done }, { after: ClampR.retract.done } ] }, label: pin out }

@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Building machines in the Automation Timing Simulator</title>
+<style>
+body { font-family: "Segoe UI", Arial, sans-serif; color: #1f2328; max-width: 860px; margin: 32px auto; padding: 0 24px; line-height: 1.5; font-size: 15px; }
+h1 { font-size: 26px; margin-bottom: 4px; } h2 { font-size: 20px; margin-top: 36px; border-bottom: 1px solid #d0d7de; padding-bottom: 4px; } h3 { font-size: 16px; margin-top: 24px; }
+table { border-collapse: collapse; margin: 12px 0; width: 100%; font-size: 14px; } th, td { border: 1px solid #c9d0da; padding: 6px 8px; text-align: left; vertical-align: top; } th { background: #eef2f7; }
+figure { margin: 16px 0; } figure svg { width: 100%; height: auto; }
+li { margin: 3px 0; } em:first-of-type { color: #59636e; }
+@media print { body { margin: 0; } h2 { break-after: avoid; } }
+</style></head><body>
+<h1>Building machines in the Automation Timing Simulator</h1>
+<p><em>Automation Timing Simulator manual · version 00.24.11</em></p>
+<p>This guide builds two machines in the Automation Timing Simulator (version 00.24.11). The first is a one-station weld fixture with a 23.9 s typical cycle. The second splits the same work into three stations joined by conveyors and permissions, and runs at 18.2 s.</p>
+<p>Both machines are finished files: open them from <strong>Examples…</strong> on the toolbar (small-weld-fixture and two-station-weld-cell) to follow along. The cycle times quoted here come from running those files.</p>
+<h2>Terms used in this guide</h2>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>What it means in the app</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Device</td>
+<td>A piece of hardware or a person: cylinder, servo axis, robot, timed process, timer, manual operation. Placed from the Add list on the left.</td>
+</tr>
+<tr>
+<td>Step</td>
+<td>One stage of the sequence for each part. A step starts when its Starts when condition is true.</td>
+</tr>
+<tr>
+<td>Action</td>
+<td>What a step tells a device to do, such as Clamp.extend or Welder.run. A step ends when all its actions are done.</td>
+</tr>
+<tr>
+<td>Interlock</td>
+<td>A rule on a device: an action is held (wait) or faults until a condition is true, whatever step commands it.</td>
+</tr>
+<tr>
+<td>Subsystem</td>
+<td>A part of the machine that runs at the same time as the others, with its own steps and cycle (a station, a cell, a robot).</td>
+</tr>
+<tr>
+<td>Buffer</td>
+<td>A place where parts wait between subsystems (a conveyor, a nest, a rack), with a capacity in parts.</td>
+</tr>
+<tr>
+<td>Permission</td>
+<td>A condition in one subsystem that reads another subsystem: one of its steps, one of its devices, or a signal. The app has no separate permission object; this guide uses the word for these conditions.</td>
+</tr>
+</tbody>
+</table>
+<h2>Part 1: a small machine (one weld fixture)</h2>
+<p>The small machine is one fixture and one operator: load a part, clamp, weld for 10 s, unclamp, unload. It finishes a part every 23.9 s typical (19.7 s best, 32.2 s worst).</p>
+<h3>1. Plan on paper first</h3>
+<p>Write down three lists before touching the app. It takes five minutes and saves most rework.</p>
+<table>
+<thead>
+<tr>
+<th>List</th>
+<th>For the weld fixture</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Devices, with min / typ / max times</td>
+<td>Load (operator, 6 / 8 / 12 s), Clamp (cylinder, 0.3 / 0.4 / 0.5 s each way), Welder (timed process, 9 / 10 / 11 s), Unload (operator, 4 / 5 / 8 s)</td>
+</tr>
+<tr>
+<td>Steps in order, with what each one commands</td>
+<td>load_part → Load.perform; clamp → Clamp.extend; weld → Welder.run; unclamp → Clamp.retract; unload_part → Unload.perform</td>
+</tr>
+<tr>
+<td>Protections (interlocks)</td>
+<td>The operator may not load or unload while the clamp is out. The welder may not run unless the clamp is extended.</td>
+</tr>
+</tbody>
+</table>
+<h3>2. Start the machine and set the PLC timing</h3>
+<ol>
+<li>Press <strong>New</strong> on the toolbar.</li>
+<li>Click an empty part of the chart. The side panel shows the machine’s own settings.</li>
+<li>Type a name (Small weld fixture) and a run length (10 parts).</li>
+<li>Set the PLC scan time and input / output delays (here 5 / 10 / 15 ms scan, 1 / 2 / 3 ms delays).</li>
+</ol>
+<h3>3. Place the devices</h3>
+<ol>
+<li>Open the <strong>Devices &amp; interlocks</strong> tab.</li>
+<li>Click <strong>Manual operation</strong> under Operator on the left. A box appears with today’s company defaults.</li>
+<li>In the side panel, rename it Load, give it the label Load part, and set the time to 6000 / 8000 / 12000 ms.</li>
+<li>Repeat for <strong>Pneumatic cylinder</strong> (Clamp), <strong>Timed process</strong> (Welder, 9000 / 10000 / 11000 ms) and a second <strong>Manual operation</strong> (Unload, 4000 / 5000 / 8000 ms).</li>
+</ol>
+<p>A value that differs from the company default is shown in orange with a <strong>use it</strong> link. Nothing changes until you click it.</p>
+<h3>4. Add the interlocks</h3>
+<p>Interlocks are entered in the side panel only. The device table and the diagram show them but do not edit them.</p>
+<ol>
+<li>Select Welder and press <strong>+ interlock</strong> at the bottom of the side panel. A New interlock box opens with yellow choices.</li>
+<li>Choose Hold Welder <strong>run</strong>, until <strong>Clamp</strong> is <strong>extended</strong>, and If not met <strong>fault (stop the machine)</strong>. The interlock is added once all three are chosen.</li>
+<li>Select Load and add: Hold Load <strong>perform</strong> until Clamp is <strong>retracted</strong>, If not met <strong>wait</strong>. Do the same for Unload.</li>
+</ol>
+<p>Use <strong>wait</strong> when the device should simply hold until it is safe, and <strong>fault</strong> when reaching that point means the sequence is wrong. You can also start an interlock by drawing a line from the Clamp box to the Welder box on the diagram.</p>
+<h3>5. Write the steps</h3>
+<ol>
+<li>Open the <strong>Step chart</strong> tab and press <strong>+ Step</strong> five times. Each new step is yellow until it has a name.</li>
+<li>Name them load_part, clamp, weld, unclamp, unload_part.</li>
+<li>For each step, use <strong>+ add action…</strong> in the side panel to pick the device and the action from the list above.</li>
+<li>Leave <strong>Starts when</strong> empty. A step with no condition starts when the step above it is done (the grey dashed “next in list” line).</li>
+</ol>
+<p>The <strong>Step table</strong> under the chart is a faster way to type many steps: one row per action, with Step, Device and Action columns. It also copies to and from Excel.</p>
+<h3>6. Mark the part and the cycle</h3>
+<ol>
+<li>Select load_part and tick <strong>Part loaded</strong>. Select unload_part and tick <strong>Part complete</strong>.</li>
+<li>Click <strong>▶ START</strong> above the first step and set Next cycle starts to <strong>when this cycle is complete</strong>. The fixture holds one part, so the next load waits for the unload.</li>
+</ol>
+<h3>7. Run and read the results</h3>
+<ol>
+<li>Press <strong>Run (F5)</strong>. The Problems bar at the bottom must be clear of errors first.</li>
+<li>The Results tab gives the cycle time for best, typical and worst case: 19.68 s, 23.92 s and 32.17 s, or 151 parts per hour typical.</li>
+<li>Read <strong>What to speed up</strong>. Here a 10% faster operator (Load and Unload) saves 1.30 s, which is the biggest gain.</li>
+<li>Open the <strong>▶ Live</strong> tab to watch the typical run step by step.</li>
+</ol>
+<p>The welder is busy only 42% of the cycle because it waits for the operator. That is the reason to split the work into stations, which Part 2 does.</p>
+<h2>Part 2: a machine with subsystems</h2>
+<p>The larger machine splits the work into three subsystems that run at the same time, joined by two conveyors. The robot weld cell sets the pace at 18.2 s typical, a 24% shorter cycle than the single fixture (197 parts per hour instead of 151), because welding no longer waits for the operators.</p>
+<figure><svg viewBox='0 0 760 324' role='img' aria-label='The robot weld cell sets the pace; two permissions guard the infeed' font-family='Segoe UI, Arial, sans-serif'>
+<defs><marker id='fa' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='6' markerHeight='6' orient='auto-start-reverse'><path d='M0 0L10 5L0 10z' fill='#8a8f98'/></marker>
+<marker id='pa' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='6' markerHeight='6' orient='auto-start-reverse'><path d='M0 0L10 5L0 10z' fill='#2f6fd6'/></marker></defs>
+<text x='24' y='34' text-anchor='start' font-size='15' font-weight='600' fill='#1f2328'>The robot weld cell sets the pace; two permissions guard the infeed</text>
+<g fill='none' stroke='#8a8f98' stroke-width='1.25'><path d='M164 112H186' marker-end='url(#fa)'/><path d='M272 112H294' marker-end='url(#fa)'/><path d='M456 112H478' marker-end='url(#fa)'/><path d='M564 112H586' marker-end='url(#fa)'/></g>
+<rect x='24' y='64' width='140' height='96' rx='8' fill='none' fill-opacity='1' stroke='#8a8f98' stroke-width='1.25'/><text x='94' y='88' text-anchor='middle' font-size='13' font-weight='600' fill='#1f2328'>Load station</text><text x='94' y='108' text-anchor='middle' font-size='11.5' font-weight='400' fill='#59636e'>load, push,</text><text x='94' y='124' text-anchor='middle' font-size='11.5' font-weight='400' fill='#59636e'>pusher back</text><text x='94' y='146' text-anchor='middle' font-size='11.5' font-weight='400' fill='#59636e'>own cycle 9.19 s</text>
+<rect x='188' y='88' width='84' height='48' rx='8' fill='#eef1f5' stroke='#8a8f98' stroke-width='1.25'/><text x='230' y='108' text-anchor='middle' font-size='13' font-weight='600' fill='#1f2328'>Infeed</text><text x='230' y='125' text-anchor='middle' font-size='11.5' font-weight='400' fill='#59636e'>holds 2</text>
+<rect x='296' y='64' width='160' height='96' rx='8' fill='#2f6fd6' fill-opacity='0.12' stroke='#2f6fd6' stroke-width='2'/><text x='376' y='88' text-anchor='middle' font-size='13' font-weight='600' fill='#1f2328'>Robot weld cell ★</text><text x='376' y='108' text-anchor='middle' font-size='11.5' font-weight='400' fill='#59636e'>pick, place, clamp,</text><text x='376' y='124' text-anchor='middle' font-size='11.5' font-weight='400' fill='#59636e'>weld, unclamp, unload</text><text x='376' y='146' text-anchor='middle' font-size='11.5' font-weight='600' fill='#1f2328'>own cycle 18.23 s</text>
+<rect x='480' y='88' width='84' height='48' rx='8' fill='#eef1f5' stroke='#8a8f98' stroke-width='1.25'/><text x='522' y='108' text-anchor='middle' font-size='13' font-weight='600' fill='#1f2328'>Outfeed</text><text x='522' y='125' text-anchor='middle' font-size='11.5' font-weight='400' fill='#59636e'>holds 3</text>
+<rect x='588' y='64' width='128' height='96' rx='8' fill='none' fill-opacity='1' stroke='#8a8f98' stroke-width='1.25'/><text x='652' y='88' text-anchor='middle' font-size='13' font-weight='600' fill='#1f2328'>Unload station</text><text x='652' y='108' text-anchor='middle' font-size='11.5' font-weight='400' fill='#59636e'>unload part</text><text x='652' y='146' text-anchor='middle' font-size='11.5' font-weight='400' fill='#59636e'>own cycle 5.01 s</text>
+<g fill='none' stroke='#2f6fd6' stroke-width='1.25' stroke-dasharray='5 4'><path d='M120 160V200H340V162' marker-end='url(#pa)'/><path d='M440 160V256H60V162' marker-end='url(#pa)'/></g>
+<text x='230' y='218' text-anchor='middle' font-size='11.5' font-weight='400' fill='#1f2328'>Step permission: push waits</text><text x='230' y='234' text-anchor='middle' font-size='11.5' font-weight='400' fill='#1f2328'>while robot_pick is running</text>
+<text x='250' y='274' text-anchor='middle' font-size='11.5' font-weight='400' fill='#1f2328'>Device interlock: Robot.move holds</text><text x='250' y='290' text-anchor='middle' font-size='11.5' font-weight='400' fill='#1f2328'>until Pusher is retracted</text>
+<text x='736' y='290' text-anchor='end' font-size='11.5' font-weight='400' fill='#59636e'>solid: parts · dashed: permissions</text>
+</svg></figure>
+<p>Parts flow left to right through the two conveyors. Both permissions sit at the infeed, where the pusher and the robot share space.</p>
+<h3>1. Plan the split</h3>
+<p>Cut the machine where a part can wait. Each cut becomes a buffer, and each stretch between cuts becomes a subsystem.</p>
+<table>
+<thead>
+<tr>
+<th>Subsystem</th>
+<th>Devices it commands</th>
+<th>Steps, in order</th>
+<th>Part handoff</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Load station</td>
+<td>Load (operator), Pusher (cylinder)</td>
+<td>load_part → push → pusher_back</td>
+<td>push puts into Infeed</td>
+</tr>
+<tr>
+<td>Robot weld cell</td>
+<td>Robot, FixClamp (cylinder), Welder</td>
+<td>robot_pick → robot_place → clamp → weld → unclamp → robot_unload</td>
+<td>robot_pick takes from Infeed; robot_unload puts into Outfeed</td>
+</tr>
+<tr>
+<td>Unload station</td>
+<td>Unload (operator)</td>
+<td>unload_part</td>
+<td>unload_part takes from Outfeed</td>
+</tr>
+</tbody>
+</table>
+<p>The buffers are Infeed conveyor (holds 2 parts) and Outfeed conveyor (holds 3 parts), both empty at the start.</p>
+<h3>2. Create the subsystems</h3>
+<ol>
+<li>On the Step chart, press <strong>+ Subsystem</strong> to open the machine overview (<strong>⊞ Machine</strong>).</li>
+<li>Press <strong>+ Subsystem</strong> again to split the machine. Steps already made become the first subsystem, Main.</li>
+<li>Click Main and rename it Load station in the side panel. Press <strong>+ Subsystem</strong> twice more for Robot weld cell and Unload station.</li>
+<li>For each subsystem, set <strong>Next cycle starts</strong> to <em>when this cycle is complete</em> and <strong>Cycle complete after</strong> to its last step (pusher_back, robot_unload, unload_part) once those steps exist.</li>
+</ol>
+<h3>3. Add the buffers</h3>
+<ol>
+<li>On the machine overview, press <strong>+ Buffer</strong>.</li>
+<li>In its panel set Id Infeed, Name Infeed conveyor, <strong>Holds (parts)</strong> 2, <strong>Parts at start</strong> 0.</li>
+<li>Add Outfeed the same way with Holds 3.</li>
+</ol>
+<p>Parts at start is for pallets or carriers that go round, or a buffer that starts full. A buffer that starts with parts in it puts the subsystem after it that many parts ahead.</p>
+<h3>4. Build each subsystem’s steps</h3>
+<ol>
+<li>Double-click a subsystem on the overview (or press <strong>Open its steps</strong>). The chart now shows only its steps, with its own Start and Repeat.</li>
+<li>Add its steps and actions exactly as in Part 1.</li>
+<li>Place its devices from the Add list. A device belongs to the subsystem whose steps command it. A device that two subsystems must command, such as a robot serving two stations, is marked <strong>Shared</strong> in its panel.</li>
+<li>For a robot, give each action its own time in the step (here pick 2.0 / 2.5 / 3.0 s, place 1.5 / 1.8 / 2.2 s, unload 2.5 / 3.0 / 3.5 s) and a short label.</li>
+</ol>
+<h3>5. Connect the parts through the buffers</h3>
+<p>In each step’s panel, under <strong>Subsystem and part handoff</strong>:</p>
+<ol>
+<li>On push, set <strong>Puts part into</strong> Infeed. The part goes in when the step is done. If the conveyor is full, the step waits (the Load station is <em>blocked</em>).</li>
+<li>On robot_pick, set <strong>Takes part from</strong> Infeed. The part is taken when the step starts. If the conveyor is empty, the step waits (the weld cell is <em>starved</em>).</li>
+<li>On robot_unload set Puts part into Outfeed, and on unload_part set Takes part from Outfeed.</li>
+</ol>
+<p>The step boxes show ⇥ TAKES FROM and ⇤ PUTS INTO, and the machine overview draws the part flow as solid lines.</p>
+<h3>6. Mark the part</h3>
+<p>Tick <strong>Part loaded</strong> on load_part and <strong>Part complete</strong> on unload_part. The machine’s cycle time is the cycle of the subsystem that holds the Part complete step, so here the Unload station reports it.</p>
+<p>Buffers alone keep the parts in order, but they do not stop the pusher and the robot meeting at the conveyor. That is the job of permissions, in Part 3.</p>
+<h2>Part 3: interlinking subsystems with permissions</h2>
+<p>A permission is a condition in one subsystem that reads another. Subsystems may read anything in each other: steps, devices and signals. They may only command their own devices, unless a device is marked Shared.</p>
+<p>The example uses two permissions at the infeed conveyor, where the pusher and the robot work in the same space. Together they cost 0.00 s of cycle time here: the robot cell is the bottleneck, and the load station has time to spare.</p>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Where you set it</th>
+<th>What it can read</th>
+<th>Use it for</th>
+<th>In the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Step permission</td>
+<td>A step’s <strong>Starts when</strong></td>
+<td>Steps, devices, signals of any subsystem</td>
+<td>Handshakes the PLC program grants: “you may go now”</td>
+<td>push waits until robot_pick is not running</td>
+</tr>
+<tr>
+<td>Device interlock</td>
+<td>A device’s <strong>+ interlock</strong></td>
+<td>Device states, positions, signals (not steps)</td>
+<td>Protection that holds whatever step commands the device</td>
+<td>Robot.move holds until Pusher is retracted</td>
+</tr>
+<tr>
+<td>Signal</td>
+<td><strong>+ Signal (AND/OR)</strong> on the left</td>
+<td>Device states, positions, other signals</td>
+<td>One named permissive used in several places</td>
+<td>Not needed here; see below</td>
+</tr>
+</tbody>
+</table>
+<h3>Step permission: the pusher waits for the robot</h3>
+<ol>
+<li>Open the Load station and select push.</li>
+<li>In <strong>Starts when</strong>, use <strong>+ add</strong> and choose <strong>NOT</strong>. Inside it, add <strong>Step state</strong> and pick robot_pick, <strong>running</strong>.</li>
+<li>Keep load_part <strong>done</strong> in the same AND group. When you write a first condition, the editor keeps “after the step above” for you.</li>
+</ol>
+<p>The step box lists the other subsystem’s step with ⇄, and the machine overview draws a dashed “reads” line from the Load station to the weld cell.</p>
+<h3>Device interlock: the robot waits for the pusher</h3>
+<ol>
+<li>Open the weld cell, select Robot, and press <strong>+ interlock</strong>.</li>
+<li>Choose Hold Robot <strong>move</strong>, until <strong>Pusher</strong> is <strong>retracted</strong>, If not met <strong>wait</strong>.</li>
+</ol>
+<p>The device diagram of the weld cell shows Pusher faded, because it belongs to the Load station but this interlock reads it. The interlock holds every Robot.move, not only the pick, so keep cross-subsystem interlocks to real collisions.</p>
+<h3>Signals: one name for a permissive used in several places</h3>
+<p>When the same permission appears in several conditions, press <strong>+ Signal (AND/OR)</strong>, name it (for example InfeedClear) and build it from device states: Pusher is retracted AND Robot is idle. Then pick <strong>Signal is true</strong> wherever it is needed. A change to the signal then updates every place that uses it.</p>
+<h3>Which cycle a step permission means</h3>
+<p>The machine setting <strong>Steps of other subsystems mean</strong> decides what “robot_pick is running” refers to.</p>
+<ul>
+<li><strong>its newest cycle</strong> (the default, used here): whatever the other subsystem is doing now. Right for supplies and robots that serve whoever is ready.</li>
+<li><strong>the same part</strong>: the other subsystem’s cycle for this same part, followed through the buffers. Right when one machine is split into stations and a gate must wait for the step done on the same workpiece.</li>
+</ul>
+<h3>Avoid permission loops</h3>
+<p>Two subsystems that each wait for the other can stop the machine. The Problems bar checks for this as you edit and reports a deadlock; the Run then says which steps were left waiting.</p>
+<h2>Running and checking the larger machine</h2>
+<p>The weld cell is the bottleneck: it works 100% of the time, while the Load station is blocked half the time and the Unload station is starved most of the time. Press <strong>Run (F5)</strong> and read the Subsystems and Buffers tables in Results.</p>
+<table>
+<thead>
+<tr>
+<th>Subsystem</th>
+<th>Own cycle</th>
+<th>Working</th>
+<th>Starved (no part)</th>
+<th>Blocked (no room)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Load station</td>
+<td>9.19 s</td>
+<td>50%</td>
+<td>0%</td>
+<td>50%</td>
+</tr>
+<tr>
+<td>Robot weld cell ★</td>
+<td>18.23 s</td>
+<td>100%</td>
+<td>0%</td>
+<td>0%</td>
+</tr>
+<tr>
+<td>Unload station</td>
+<td>5.01 s</td>
+<td>27%</td>
+<td>73%</td>
+<td>0%</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Buffer</th>
+<th>Holds</th>
+<th>Average</th>
+<th>Most</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Infeed conveyor</td>
+<td>2</td>
+<td>2.0</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Outfeed conveyor</td>
+<td>3</td>
+<td>0.0</td>
+<td>1</td>
+</tr>
+</tbody>
+</table>
+<p>How to read them:</p>
+<ul>
+<li><strong>Own cycle</strong> is how fast a subsystem could run on its own. The longest one (★) sets the machine’s cycle.</li>
+<li>A buffer that stays full is waiting for the subsystem after it. Infeed is always full, so a faster robot cell would raise output directly.</li>
+<li>A buffer that stays empty is waiting for the subsystem before it. Outfeed is nearly empty, so the Unload station has room to take on more work.</li>
+<li><strong>Time in machine</strong> rises to 76.8 s typical, against 23.9 s for the single fixture, because each part waits on the full infeed conveyor. With a 1-place infeed it drops to 58.5 s and the cycle stays at 18.2 s.</li>
+</ul>
+<p>The <strong>▶ Live</strong> tab shows a tile per subsystem with what it is doing, the buffers filling and emptying, and the bottleneck marked.</p>
+<h3>Test one subsystem on its own</h3>
+<p>Open a subsystem in the Live tab and choose <strong>Test bench</strong>. Set how parts arrive in each buffer it takes from (always ready, one every N s, none), how its output buffers empty, and force each condition on another subsystem ON or OFF. <strong>Run test</strong> gives its own cycle, starved and blocked time, or the reason it got stuck. Check each station this way before running the whole machine.</p>
+<h2>Checklist</h2>
+<ul>
+<li>☐ Every step has a name, at least one action or a reason to wait, and no yellow cells.</li>
+<li>☐ One step is marked Part loaded and one Part complete in the machine.</li>
+<li>☐ Each subsystem has Next cycle starts and Cycle complete after set.</li>
+<li>☐ Every buffer has a step that puts into it and a step that takes from it (its panel lists both).</li>
+<li>☐ Interlocks that protect hardware use device states, not steps; handshakes between subsystems use step permissions.</li>
+<li>☐ Steps of other subsystems mean is set to the same part when stations work on the same workpiece in turn.</li>
+<li>☐ The Problems bar shows no errors or deadlocks before Run.</li>
+<li>☐ Each subsystem passes the test bench before the whole machine is judged.</li>
+</ul>
+</body></html>

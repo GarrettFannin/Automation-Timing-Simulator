@@ -1,0 +1,119 @@
+format: ats-project
+formatVersion: 1
+savedWith: "00.24.11"
+name: Load station, robot weld cell and unload (guide example)
+description: >-
+  Three subsystems running at the same time. An operator loads parts and a pusher puts them on an infeed conveyor
+  (buffer, 2 places). A robot picks from the conveyor, places in the weld fixture, and after the weld puts the part
+  on an outfeed conveyor (buffer, 3 places), where a second operator unloads. Permissions: the pusher may only push
+  while the robot is not picking from the conveyor (step permission), and the robot may only move while the pusher
+  is retracted (device interlock across subsystems).
+plc:
+  scanTime: { min: 5, typ: 10, max: 15 }
+  inputDelay: { min: 1, typ: 2, max: 3 }
+  outputDelay: { min: 1, typ: 2, max: 3 }
+simulation:
+  parts: 20
+  nextCycleStarts: afterCycle
+  crossSubsystem: newest
+subsystems:
+  - { id: LoadStn, name: Load station, cycleCompleteStep: pusher_back }
+  - { id: WeldCell, name: Robot weld cell, cycleCompleteStep: robot_unload }
+  - { id: UnloadStn, name: Unload station, cycleCompleteStep: unload_part }
+buffers:
+  - { id: Infeed, name: Infeed conveyor, capacity: 2 }
+  - { id: Outfeed, name: Outfeed conveyor, capacity: 3 }
+blocks:
+  - id: Load
+    type: manual_operation@2
+    subsystem: LoadStn
+    label: Load part on nest
+    params:
+      operation_time: { min: 6000, typ: 8000, max: 12000 }
+      retentive: false
+  - id: Pusher
+    type: pneumatic_cylinder@1
+    subsystem: LoadStn
+    params:
+      valve_response: { min: 10, typ: 15, max: 25 }
+      extend_time: { min: 500, typ: 600, max: 800 }
+      retract_time: { min: 400, typ: 500, max: 600 }
+      sensor_debounce: 10
+      extend_clear_fraction: 1
+      retract_clear_fraction: 1
+  - id: Robot
+    type: robot@1
+    subsystem: WeldCell
+    params:
+      task_time: 2000
+    interlocks:
+      - { action: move, requires: { block: Pusher, is: retracted }, onBlocked: wait, name: Robot vs pusher }
+  - id: FixClamp
+    type: pneumatic_cylinder@1
+    subsystem: WeldCell
+    params:
+      valve_response: { min: 10, typ: 15, max: 25 }
+      extend_time: { min: 300, typ: 400, max: 500 }
+      retract_time: { min: 300, typ: 400, max: 500 }
+      sensor_debounce: 10
+      extend_clear_fraction: 1
+      retract_clear_fraction: 1
+  - id: Welder
+    type: timed_process@2
+    subsystem: WeldCell
+    params:
+      process_time: { min: 9000, typ: 10000, max: 11000 }
+      retentive: false
+    interlocks:
+      - { action: run, requires: { block: FixClamp, is: extended }, onBlocked: fault }
+  - id: Unload
+    type: manual_operation@2
+    subsystem: UnloadStn
+    label: Unload part
+    params:
+      operation_time: { min: 4000, typ: 5000, max: 8000 }
+      retentive: false
+steps:
+  # ---- Load station
+  - id: load_part
+    subsystem: LoadStn
+    partLoaded: true
+    actions: [Load.perform]
+  - id: push
+    subsystem: LoadStn
+    startWhen:
+      all:
+        - { step: load_part, is: done }
+        - not: { step: robot_pick, is: running }
+    actions: [Pusher.extend]
+    putsInto: Infeed
+  - id: pusher_back
+    subsystem: LoadStn
+    actions: [Pusher.retract]
+  # ---- Robot weld cell
+  - id: robot_pick
+    subsystem: WeldCell
+    takesFrom: Infeed
+    actions: [ { do: Robot.move, time: { min: 2000, typ: 2500, max: 3000 }, label: pick from infeed conveyor } ]
+  - id: robot_place
+    subsystem: WeldCell
+    actions: [ { do: Robot.move, time: { min: 1500, typ: 1800, max: 2200 }, label: place in fixture } ]
+  - id: clamp
+    subsystem: WeldCell
+    actions: [FixClamp.extend]
+  - id: weld
+    subsystem: WeldCell
+    actions: [Welder.run]
+  - id: unclamp
+    subsystem: WeldCell
+    actions: [FixClamp.retract]
+  - id: robot_unload
+    subsystem: WeldCell
+    actions: [ { do: Robot.move, time: { min: 2500, typ: 3000, max: 3500 }, label: fixture to outfeed conveyor } ]
+    putsInto: Outfeed
+  # ---- Unload station
+  - id: unload_part
+    subsystem: UnloadStn
+    takesFrom: Outfeed
+    partComplete: true
+    actions: [Unload.perform]

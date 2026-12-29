@@ -1,7 +1,7 @@
 {
   "name": "automation-timing-simulator",
-  "version": "0.24.11",
-  "appVersion": "00.24.11",
+  "version": "0.24.12",
+  "appVersion": "00.24.12",
   "description": "Machine timing simulator built from generic, time-based function blocks.",
   "private": true,
   "type": "module",

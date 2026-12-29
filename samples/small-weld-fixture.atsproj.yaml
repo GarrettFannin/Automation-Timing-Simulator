@@ -1,0 +1,58 @@
+format: ats-project
+formatVersion: 1
+savedWith: "00.24.11"
+name: Small weld fixture (guide example)
+description: One operator loads, the fixture clamps, a weld controller welds, the fixture unclamps, the operator unloads.
+plc:
+  scanTime: { min: 5, typ: 10, max: 15 }
+  inputDelay: { min: 1, typ: 2, max: 3 }
+  outputDelay: { min: 1, typ: 2, max: 3 }
+simulation:
+  parts: 10
+  nextCycleStarts: afterCycle
+blocks:
+  - id: Load
+    type: manual_operation@2
+    label: Load part
+    params:
+      operation_time: { min: 6000, typ: 8000, max: 12000 }
+      retentive: false
+    interlocks:
+      - { action: perform, requires: { block: Clamp, is: retracted }, onBlocked: wait }
+  - id: Clamp
+    type: pneumatic_cylinder@1
+    params:
+      valve_response: { min: 10, typ: 15, max: 25 }
+      extend_time: { min: 300, typ: 400, max: 500 }
+      retract_time: { min: 300, typ: 400, max: 500 }
+      sensor_debounce: 10
+      extend_clear_fraction: 1
+      retract_clear_fraction: 1
+  - id: Welder
+    type: timed_process@2
+    params:
+      process_time: { min: 9000, typ: 10000, max: 11000 }
+      retentive: false
+    interlocks:
+      - { action: run, requires: { block: Clamp, is: extended }, onBlocked: fault }
+  - id: Unload
+    type: manual_operation@2
+    label: Unload part
+    params:
+      operation_time: { min: 4000, typ: 5000, max: 8000 }
+      retentive: false
+    interlocks:
+      - { action: perform, requires: { block: Clamp, is: retracted }, onBlocked: wait }
+steps:
+  - id: load_part
+    partLoaded: true
+    actions: [Load.perform]
+  - id: clamp
+    actions: [Clamp.extend]
+  - id: weld
+    actions: [Welder.run]
+  - id: unclamp
+    actions: [Clamp.retract]
+  - id: unload_part
+    partComplete: true
+    actions: [Unload.perform]

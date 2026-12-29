@@ -23,7 +23,7 @@ export interface TemplateEntry {
   text: string;
 }
 
-export type MenuCommand = "new" | "open" | "save" | "saveAs" | "undo" | "redo" | "run" | "about";
+export type MenuCommand = "new" | "open" | "save" | "saveAs" | "undo" | "redo" | "run" | "about" | "manual";
 
 export interface AtsApi {
   getEnvironment(): Promise<Environment>;
@@ -32,8 +32,8 @@ export interface AtsApi {
   /** Saves to path, or shows a save dialog when path is undefined. Returns the saved path, or undefined if cancelled. */
   saveProject(path: string | undefined, text: string, suggestedName: string): Promise<string | undefined>;
   listSamples(): Promise<OpenedFile[]>;
-  /** Opens the manual (samples/building-machines-manual.html) in the user's web browser. */
-  openManual(): Promise<void>;
+  /** Opens the manual in the user's web browser. html: the manual, built into the app (written to a temp file). */
+  openManual(html: string): Promise<void>;
   listTemplates(): Promise<TemplateEntry[]>;
   saveTemplate(name: string, text: string): Promise<string>;
   saveReport(html: string, suggestedName: string): Promise<string | undefined>;

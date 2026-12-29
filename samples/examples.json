@@ -1,0 +1,5 @@
+{
+  "note": "What Examples... in the app shows, in this order. Files in this folder that are not listed are ignored (for example left over from an older copy).",
+  "manual": "building-machines-manual.html",
+  "machines": ["small-weld-fixture.atsproj.yaml", "two-station-weld-cell.atsproj.yaml"]
+}

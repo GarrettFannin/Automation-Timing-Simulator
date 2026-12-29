@@ -74,7 +74,7 @@ function buildMenu() {
     {
       label: "Help",
       submenu: [
-        { label: "Manual: building machines", click: () => openManual() },
+        { label: "Manual: building machines", click: () => send("manual") },
         { type: "separator" },
         { label: "About", click: () => send("about") },
       ],
@@ -99,7 +99,12 @@ function createWindow() {
       const result = await win!.webContents.executeJavaScript(
         `(async () => { const e = await window.ats.getEnvironment(); return { version: e.appVersion, blocks: e.blocks.length, issues: e.issues.length, title: document.title }; })()`,
       );
-      console.log("SELFTEST", JSON.stringify(result));
+      // the manual: built into the window, written to the temp folder when asked for
+      send("manual");
+      await new Promise((r) => setTimeout(r, 1000));
+      const manual = join(app.getPath("temp"), `Automation-Timing-Simulator-manual-${app.getVersion()}.html`);
+      const manualBytes = existsSync(manual) ? readFileSync(manual, "utf8").length : 0;
+      console.log("SELFTEST", JSON.stringify({ ...result, manualBytes }));
       writeFileSync(selftest, (await win!.webContents.capturePage()).toPNG());
       dirty = false;
       app.quit();
@@ -136,14 +141,17 @@ ipcMain.handle("saveProject", async (_e, path: string | undefined, text: string,
   return target;
 });
 
-/** The manual, next to the example machines; opened in the user's web browser. */
-const MANUAL = "building-machines-manual.html";
-function openManual() {
-  const file = join(resourceRoot, "samples", MANUAL);
-  if (existsSync(file)) void shell.openPath(file);
-  else void dialog.showMessageBox({ type: "warning", message: `The manual was not found (${file}).` });
+/**
+ * The manual is built into the app (the renderer sends it), so it works whatever is or is not in the resources
+ * folder: written to the temp folder and opened in the user's web browser.
+ */
+async function openManual(html: string) {
+  const file = join(app.getPath("temp"), `Automation-Timing-Simulator-manual-${app.getVersion()}.html`);
+  writeFileSync(file, html, "utf8");
+  const err = await shell.openPath(file);
+  if (err) void dialog.showMessageBox({ type: "warning", message: `Could not open the manual: ${err}`, detail: file });
 }
-ipcMain.handle("openManual", () => openManual());
+ipcMain.handle("openManual", (_e, html: string) => openManual(html));
 
 /** The examples to offer: those listed in samples/examples.json (others in the folder are ignored), else all. */
 function exampleList(dir: string): string[] {

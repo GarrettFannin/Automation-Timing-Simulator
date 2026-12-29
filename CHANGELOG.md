@@ -2,6 +2,15 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.12
+
+No change to files or results.
+
+- The manual is now built into the app, so it opens whatever is in the installed resources folder (00.24.11 said
+  "The manual was not found" when `samples/building-machines-manual.html` was missing there). Examples… and
+  Help → Manual write it to the temp folder and open it in the web browser.
+- The build's start-up self-test also opens the manual.
+
 ## 00.24.11
 
 No change to files or results.

@@ -45,7 +45,6 @@ const sampleFiles = import.meta.glob("../../samples/*.atsproj.yaml", { query: "?
   string,
   string
 >;
-const manualFiles = import.meta.glob("../../samples/*.html", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const exampleIndex = import.meta.glob("../../samples/examples.json", { import: "default", eager: true }) as Record<
   string,
   { machines?: string[] }
@@ -96,9 +95,7 @@ function browserApi(): AtsApi {
       if (!listed) return all;
       return listed.flatMap((f) => all.filter((x) => x.path.endsWith(`/${f}`)));
     },
-    async openManual() {
-      const html = Object.values(manualFiles)[0];
-      if (!html) return;
+    async openManual(html) {
       window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
     },
     async listTemplates() {

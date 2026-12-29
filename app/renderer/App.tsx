@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import manualHtml from "../../samples/building-machines-manual.html?raw";
 import { ReactFlowProvider } from "@xyflow/react";
 import { parse } from "yaml";
 import { ProjectFile } from "../../src/schema/project.js";
@@ -261,7 +262,7 @@ export function App() {
       buttons: [{ label: "Cancel", value: "cancel" }],
     });
     if (r.button === MANUAL) {
-      await env.api.openManual();
+      await env.api.openManual(manualHtml);
       return;
     }
     const s = samples.find((x) => x.path === r.button);
@@ -759,6 +760,7 @@ export function App() {
     undo: () => (isTyping() ? document.execCommand("undo") : store.undo()),
     redo: () => (isTyping() ? document.execCommand("redo") : store.redo()),
     run: simulateNow,
+    manual: () => void env.api.openManual(manualHtml),
     about: () =>
       void ask({
         title: "Automation Timing Simulator",
