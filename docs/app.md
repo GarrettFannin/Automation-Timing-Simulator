@@ -104,7 +104,7 @@ action, and a step whose rows all go is deleted (Delete alone clears the cells).
 header to change its width; double-click the edge for the standard width. Changed widths are saved with the file.
 
 **Export to Excel** saves a workbook with a Steps sheet (the table, all subsystems), a Devices sheet and a Help
-sheet. **Import from Excel** reads the Devices sheet first, then the Steps sheet (or the first sheet with a Step
+sheet. After a run, the Steps sheet also has Start (s) (grey; not read back on import). **Import from Excel** reads the Devices sheet first, then the Steps sheet (or the first sheet with a Step
 column), and matches steps by Step: changed steps are updated, new ones added; only the columns in the sheet are
 changed. New device names in the Steps sheet become Robot / task resources. Steps not in the sheet are listed; you
 choose to keep or delete them. Exporting and importing back without changes changes nothing (also after saving
@@ -135,8 +135,12 @@ machine the run's times turn grey until you run again. A step with no actions sa
 with its own completion condition says **Ends when: ...**. Long texts are cut with "…"; hover for all of it.
 
 In the **step table** the same split shows as rows: the step's first row is shaded (its header), its other
-actions are the rows under it, and each Device cell has the colour stripe. After a run, **Ran (s)** and
-**Late (s)** next to Time (s) give each action's run time and how long after its step it started. The example
+actions are the rows under it, and each Device cell has the colour stripe. Time columns, after
+Action: **Start (s)** (after a run: when the step started), **Set time (s)** (what you entered; grey: the device's
+own setting; "—": made of the device's settings, such as a cylinder's valve, stroke and sensor times), **Sim time
+(s)** (after a run: how long the action ran in the simulated steady cycle) and **Start delay (s)** (after a run:
+how long after its step started the action began; hover for why: device busy, held by an interlock, or its own
+start condition). The example
 *Weld fixture, several actions per step* shows steps with two to four actions.
 
 **⊟ Collapse all** shows each step on one line (number, title, its devices, time); **⊞ Expand all** brings the

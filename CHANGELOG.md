@@ -2,6 +2,28 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.23.04
+
+Display only; files and results are unchanged.
+
+- Step table and Excel: **Time (s)** is now **Set time (s)**, **Ran (s)** is **Sim time (s)**, **Late (s)** is
+  **Start delay (s)**. Sheets with the old "Time (s)" title still import.
+
+## 00.23.03
+
+Excel only; files and results are unchanged.
+
+- Export to Excel includes **Start (s)** from the last run (grey, before Time (s)), on each step's first row. It is
+  for reading and is not read back on import. Left out, with a note, when there has been no run or the machine
+  has changed since it.
+
+## 00.23.02
+
+Display only.
+
+- Step table: **Start (s)** moved to the right, as the first of the time columns: … To | Start (s) | Time (s) |
+  Ran (s) | Late (s) | Min | Max. Shown after a run, on the step's first row.
+
 ## 00.23.01
 
 Display only.

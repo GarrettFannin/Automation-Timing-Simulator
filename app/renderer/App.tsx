@@ -549,9 +549,20 @@ export function App() {
   // ------------------------------------------------------------ Excel import / export of the steps
   const exportExcel = async () => {
     try {
-      const data = exportWorkbook(project, env.library, env.appVersion);
+      // Start (s) from the last run, if it is still for this machine
+      const starts = timingMap && !stale ? new Map([...timingMap].map(([id, t]) => [id, t.startMs])) : undefined;
+      const data = exportWorkbook(project, env.library, env.appVersion, starts);
       const path = await env.api.saveSpreadsheet(data, fileStem(project.name));
-      if (path) notify(`Saved ${project.steps.length} steps to ${path}.`);
+      if (path)
+        notify(
+          `Saved ${project.steps.length} steps to ${path}.` +
+            (starts
+              ? ""
+              : timingMap
+                ? " Start (s) left out: the machine changed since the last run (F5 runs it again)."
+                : " Run (F5) first to include Start (s)."),
+          starts || !timingMap ? "info" : "warn",
+        );
     } catch (e) {
       notify((e as Error).message, "error");
     }

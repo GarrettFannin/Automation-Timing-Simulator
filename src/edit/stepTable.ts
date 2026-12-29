@@ -52,15 +52,6 @@ export interface Column {
 export const COLUMNS: Column[] = [
   { key: "no", title: "No.", step: true, readOnly: true, px: 48, xl: 6, hint: "Flow number (from the starts-when flow; not read back)" },
   {
-    key: "start",
-    title: "Start (s)",
-    step: true,
-    readOnly: true,
-    px: 70,
-    xl: 9,
-    hint: "From the last run: when the step started in a steady cycle, from the end of the previous cycle (its Part complete step), as on a waterfall",
-  },
-  {
     key: "subsystem",
     title: "Subsystem",
     step: true,
@@ -91,28 +82,37 @@ export const COLUMNS: Column[] = [
   { key: "action", title: "Action", step: false, px: 90, xl: 11, hint: "One of the device's actions (move, work, extend...)" },
   { key: "to", title: "To", step: false, px: 70, xl: 9, hint: "Moves: a named position or mm" },
   {
-    key: "time",
-    title: "Time (s)",
-    step: false,
+    key: "start",
+    title: "Start (s)",
+    step: true,
+    readOnly: true,
     px: 70,
+    xl: 9,
+    hint: "From the last run: when the step started in a steady cycle, from the end of the previous cycle (its Part complete step), as on a waterfall",
+  },
+  {
+    key: "time",
+    title: "Set time (s)",
+    step: false,
+    px: 78,
     xl: 9,
     hint: "This action's time in this step, seconds (typical). Empty: the device's own value",
   },
   {
     key: "ran",
-    title: "Ran (s)",
+    title: "Sim time (s)",
     step: false,
     readOnly: true,
-    px: 62,
+    px: 78,
     xl: 8,
     hint: "From the last run: how long this action ran in a steady cycle",
   },
   {
     key: "late",
-    title: "Late (s)",
+    title: "Start delay (s)",
     step: false,
     readOnly: true,
-    px: 62,
+    px: 86,
     xl: 8,
     hint: "From the last run: how long after its step started the action began (device busy, held by an interlock, or its own start condition). Hover for why",
   },
@@ -724,21 +724,33 @@ function renameInText(text: string, renames: Map<string, string>): string {
 }
 
 /** The whole machine as an Excel workbook: Steps (one row per action, in list order), Devices, and a Help sheet. */
-export function exportWorkbook(project: ProjectFile, library: BlockLibrary, appVersion: string): Uint8Array {
+export function exportWorkbook(
+  project: ProjectFile,
+  library: BlockLibrary,
+  appVersion: string,
+  /** from the last run (left out when there is none, or the machine changed since): when each step started, ms */
+  starts?: Map<string, number>,
+): Uint8Array {
   // list order (as in the step table), subsystem by subsystem: an empty Starts when means the row above
   const order: string[] = [];
   for (const sub of project.subsystems) order.push(...project.steps.filter((s) => s.subsystem === sub.id).map((s) => s.id));
   for (const s of project.steps) if (!order.includes(s.id)) order.push(s.id);
   const rows = tableRows(project, library, order);
-  // Start / Waited for come from a run, not from the machine: not exported
-  const cols = COLUMNS.filter((c) => !RUN_COLUMNS.includes(c.key) && (c.key !== "subsystem" || project.subsystems.length));
+  // columns from a run: Start (s) when a run is given (for reading; not read back); the others are not exported
+  const cols = COLUMNS.filter(
+    (c) => (!RUN_COLUMNS.includes(c.key) || (c.key === "start" && starts)) && (c.key !== "subsystem" || project.subsystems.length),
+  );
   const header: Cell[] = [...cols.map((c) => c.title), CODE_TITLE, KEY_TITLE];
   const num = (k: ColKey, v: string): Cell =>
     ["time", "min", "max"].includes(k) && v !== "" && Number.isFinite(Number(v)) ? Number(v) : v;
   const body: Cell[][] = rows.map((r) => {
     const s = project.steps[r.stepIndex]!;
+    const startOf = (): Cell => {
+      const ms = r.first ? starts?.get(s.id) : undefined;
+      return ms === undefined ? "" : Math.round(ms / 100) / 10;
+    };
     return [
-      ...cols.map((c) => num(c.key, r.cells[c.key])),
+      ...cols.map((c) => (c.key === "start" ? startOf() : num(c.key, r.cells[c.key]))),
       r.first && r.complexStart && s.startWhen ? JSON.stringify(s.startWhen) : "",
       r.first ? s.id : "",
     ];
@@ -763,7 +775,7 @@ export function exportWorkbook(project: ProjectFile, library: BlockLibrary, appV
     header: true,
     rows: [header, ...body],
     widths: [...cols.map((c) => c.xl), 30, 14],
-    greyCols: [col("no"), cols.length],
+    greyCols: [col("no"), ...(starts ? [col("start")] : []), cols.length],
     hiddenCols: [cols.length + 1],
     lists: [
       ...(project.blocks.length ? [{ col: col("device"), source: `Devices!$A$2:$A$${project.blocks.length + 1}` }] : []),
@@ -776,6 +788,13 @@ export function exportWorkbook(project: ProjectFile, library: BlockLibrary, appV
     ["How to use this sheet"],
     ["One row per action. A step with several actions has more rows: leave Step empty on the extra rows."],
     ["Import it back with Step table > Import from Excel. Steps are matched by Step: changed ones are updated, new ones added."],
+    ...(starts
+      ? [
+          [
+            "Start (s) (grey) is from the last run: when each step started in a steady cycle, counted from the end of the previous cycle. For reading only; it is not read back.",
+          ],
+        ]
+      : []),
     [
       "Renaming: type a new title in Step (or Device on the Devices sheet). A hidden column keeps the old one, so the import renames it everywhere, also in Starts when.",
     ],
@@ -838,6 +857,7 @@ const HEADER_ALIASES: Record<string, ColKey | "code" | "key"> = {
   target: "to",
   position: "to",
   time: "time",
+  "set time": "time",
   typ: "time",
   "time typ": "time",
   min: "min",
@@ -884,7 +904,7 @@ export function headerColumns(header: string[]): { cols: (ColKey | "code" | "key
     return {
       cols,
       error:
-        'No "Step" column found. The first row of the sheet must have the column titles (Step, Device, Action, Time (s), Starts when...).',
+        'No "Step" column found. The first row of the sheet must have the column titles (Step, Device, Action, Set time (s), Starts when...).',
     };
   return { cols };
 }

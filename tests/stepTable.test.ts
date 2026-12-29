@@ -116,7 +116,7 @@ describe("table cells", () => {
     const p0 = sample("tmh-mast-cell");
     const ids = p0.steps.filter((s) => s.subsystem === "Cell").map((s) => s.id);
     const rows = tableRows(p0, library, ids);
-    const cols = COLUMNS.map((c) => c.key).filter((k) => k !== "ran" && k !== "late");
+    const cols = COLUMNS.map((c) => c.key).filter((k) => !["start", "ran", "late"].includes(k));
     // Step, Description, Starts when, Waited for (read only), Device, Action, To, Time, Min, Max, Does
     const text = toTsv([
       ["New_A", "first new", "RB1_home done", "", "RB1", "move", "", "3.5", "", "", "to somewhere"],
@@ -154,13 +154,13 @@ describe("Excel export and import", () => {
     const h = rows[0]!;
     const c = (name: string) => h.indexOf(name);
     const arc = rows.findIndex((r) => r[c("Step")] === "LH_W_arc");
-    rows[arc]![c("Time (s)")] = "30";
+    rows[arc]![c("Set time (s)")] = "30";
     const line: Record<string, string> = {
       Subsystem: "Cell",
       Step: "LH_cool",
       Description: "air cool",
       Device: "Cooler_LH",
-      "Time (s)": "2",
+      "Set time (s)": "2",
       Does: "cool",
       "Starts when": "LH_W_arc done",
     };
@@ -345,8 +345,8 @@ describe("Step table: the step row and its actions (00.22.07)", () => {
       [false, "Fume", "Process"],
     ]);
     const head = readXlsx(exportWorkbook(p, library, APP))[0]!.rows[0]!;
-    expect(head).not.toContain("Ran (s)");
-    expect(head).not.toContain("Late (s)");
+    expect(head).not.toContain("Sim time (s)");
+    expect(head).not.toContain("Start delay (s)");
   });
 });
 
@@ -378,5 +378,37 @@ describe("Step table: delete rows, column widths (00.23.00)", () => {
     const text = projectToYaml(p);
     expect(text).toMatch(/widths: \{ startsWhen: 320, does: 260 \}/);
     expect(projectFromYaml(text).view).toEqual({ stepTable: { widths: { startsWhen: 320, does: 260 } } });
+  });
+});
+
+describe("Excel import: old column titles (00.23.04)", () => {
+  it("a sheet with the old Time (s) title still imports into Set time", () => {
+    const p = sample("weld-fixture-actions");
+    const r = importRows(p, library, config, [
+      ["Step", "Device", "Action", "Time (s)"],
+      ["weld", "Robot", "move", "3"],
+    ]);
+    expect(r.problems).toEqual([]);
+    expect(r.project.steps.find((s) => s.id === "weld")!.actions[0]).toMatchObject({ do: "Robot.move", time: 3000 });
+  });
+});
+
+describe("Excel export: Start (s) from the last run (00.23.03)", () => {
+  it("is written before Set time (s) when a run is given, and ignored on import", async () => {
+    const { simulateAllModes } = await import("../src/engine/results.js");
+    const { stepTimings } = await import("../src/engine/waits.js");
+    const p = sample("weld-fixture-actions");
+    const t = stepTimings(p, simulateAllModes(p, library).results.typ.run);
+    const starts = new Map([...t].map(([id, x]) => [id, x.startMs]));
+    const sheets = readXlsx(exportWorkbook(p, library, APP, starts));
+    const rows = sheets[0]!.rows;
+    const h = rows[0]!;
+    expect(h.indexOf("Start (s)")).toBe(h.indexOf("Set time (s)") - 1);
+    const weld = rows.find((r) => r[h.indexOf("Step")] === "weld")!;
+    expect(Number(weld[h.indexOf("Start (s)")])).toBeCloseTo(starts.get("weld")! / 1000, 1);
+    const r = importWorkbook(p, library, config, sheets);
+    expect(r.problems).toEqual([]);
+    expect(r.project).toEqual(p);
+    expect(readXlsx(exportWorkbook(p, library, APP))[0]!.rows[0]).not.toContain("Start (s)");
   });
 });
