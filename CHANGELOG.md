@@ -2,6 +2,25 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.23.08
+
+- Run (F5) no longer switches to the Results tab: you stay where you are, and the step boxes, the step table and
+  Results update. A short message gives the typical cycle time when the run is done.
+
+## 00.23.07
+
+Display only.
+
+- Step table: all text in cells you can edit is black. The device's own time in Set time and the "after …
+  (step above)" in an empty Starts when stay in italics, so they still read as "not typed here".
+
+## 00.23.06
+
+Display only.
+
+- Step table: the first three columns (No., Step, Description; or No., Subsystem, Step on the whole machine) stay
+  in place when the table scrolls left and right, with a heavier line after them.
+
 ## 00.23.05
 
 Files and results are unchanged.

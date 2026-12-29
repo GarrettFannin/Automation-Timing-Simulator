@@ -663,8 +663,8 @@ export function App() {
       setProblemsOpen(true);
       return notify("Fix the errors listed under Problems before running.", "error");
     }
+    // stay on the tab you are on: the step boxes, the table and Results all update when the run is done
     setRunning(true);
-    setTab("results");
     const snapshot = project;
     const id = ++runCount.current;
     window.setTimeout(async () => {
@@ -685,6 +685,13 @@ export function App() {
         first = { id, html, forProject: snapshot, sections: resultSections(snapshot), report, findings };
         setRun(first);
         setLiveTime(0);
+        const typ = report.results.typ;
+        notify(
+          typ.steady
+            ? `Run done: ${(typ.steady.cycleMs / 1000).toFixed(1)} s per cycle (typical). Details on the Results tab.`
+            : `Run done${typ.run.status === "ok" ? "" : `, with problems (${typ.run.status})`}: see the Results tab.`,
+          typ.steady ? "info" : "warn",
+        );
       } catch (e) {
         notify(`Simulation failed: ${(e as Error).message}`, "error");
         return;

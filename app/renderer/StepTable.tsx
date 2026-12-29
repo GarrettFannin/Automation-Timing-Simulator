@@ -456,6 +456,16 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     setTimeout(() => setCur({ r: at, c: cols.indexOf("device") }), 0);
     notify("New action row: choose its Device and Action (yellow).");
   };
+  // the first three columns stay in place when the table scrolls left and right
+  const FROZEN = 3;
+  const frozenStyle = (ci: number): React.CSSProperties | undefined => {
+    if (ci >= FROZEN) return undefined;
+    let left = 0;
+    for (let i = 0; i < ci; i++) left += widthOf(cols[i]!);
+    return { position: "sticky", left };
+  };
+  const frozenClass = (ci: number) => (ci < FROZEN ? `frozen${ci === FROZEN - 1 ? " frozen-last" : ""}` : "");
+
   /** Creates the typed device, of the type the user picked, and puts it on the row. */
   const createDevice = () => {
     if (!creating) return;
@@ -792,6 +802,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
         </div>
       )}
       <div
+        style={{ scrollPaddingLeft: cols.slice(0, FROZEN).reduce((t, k) => t + widthOf(k), 0) }}
         className="st-scroll"
         ref={grid}
         tabIndex={0}
@@ -808,7 +819,12 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
                 const c = column(k);
                 const w = widthOf(k);
                 return (
-                  <th key={k} style={{ width: w, minWidth: w, maxWidth: w }} title={c.hint}>
+                  <th
+                    key={k}
+                    style={{ width: w, minWidth: w, maxWidth: w, ...frozenStyle(cols.indexOf(k)) }}
+                    className={frozenClass(cols.indexOf(k))}
+                    title={c.hint}
+                  >
                     {c.title}
                     <span
                       className={`col-resize${drag?.key === k ? " on" : ""}`}
@@ -855,7 +871,8 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
                   return (
                     <td
                       key={k}
-                      className={cls}
+                      className={`${cls} ${frozenClass(ci)}`}
+                      style={frozenStyle(ci)}
                       data-cell={`${ri}:${ci}`}
                       {...(badText ? { title: badText } : {})}
                       onMouseDown={(e) => {
@@ -882,7 +899,8 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
                 return (
                   <td
                     key={k}
-                    className={[isCur ? "cur" : "", k].filter(Boolean).join(" ")}
+                    className={[isCur ? "cur" : "", k, frozenClass(ci)].filter(Boolean).join(" ")}
+                    style={frozenStyle(ci)}
                     data-cell={`${rows.length}:${ci}`}
                     onMouseDown={(e) => {
                       if (edit && isCur) return;

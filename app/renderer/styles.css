@@ -314,7 +314,7 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .st-scroll td.sel { background: #dbe8fb !important; }
 .st-scroll td.cur { outline: 2px solid #2f6fd6; outline-offset: -2px; }
 .st-scroll:not(:focus-within) td.cur { outline-color: #9db6dd; }
-.st-scroll td .dflt { color: #5a6270; font-style: italic; }
+.st-scroll td .dflt { color: #111; font-style: italic; } /* in an editable cell: the device's own value, or what an empty Starts when means */
 .st-scroll td .na { color: #c3c8d0; }
 .st-scroll td .complex { color: #6b4fa0; font-style: italic; }
 .st-scroll td input, .st-scroll td select { width: 100%; box-sizing: border-box; border: none; outline: none; font: inherit; padding: 0; height: 22px; background: #fff; }
@@ -362,8 +362,8 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .st-scroll th .col-resize:hover, .st-scroll th .col-resize.on { background: #2f6fd6; opacity: 0.5; }
 
 /* step table colours: steps alternate between two light blues; cells that cannot be filled are grey; black grid */
-.st-scroll table { border-collapse: collapse; }
-.st-scroll th, .st-scroll td { border: 1px solid #000 !important; }
+.st-scroll table { border-collapse: separate; border-spacing: 0; border-left: 1px solid #000; border-top: 1px solid #000; }
+.st-scroll th, .st-scroll td { border: 0 !important; border-right: 1px solid #000 !important; border-bottom: 1px solid #000 !important; }
 .st-scroll tr td { background: #e6f0fb; }
 .st-scroll tr.alt td { background: #c9def5; }
 .st-scroll tr td.na, .st-scroll tr td.na.no { background: #d4d4d4; }
@@ -381,3 +381,8 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .st-create .btnrow { display: flex; gap: 6px; }
 .st-create-bar { margin: 4px 8px !important; padding: 6px 10px !important; font-size: 13px; }
 .st-create-bar select, .st-create-bar button { font-size: 13px; padding: 2px 8px; }
+/* the first three columns stay put when scrolling sideways */
+.st-scroll td.frozen { z-index: 1; }
+.st-scroll th.frozen { z-index: 3; }
+.st-scroll td.frozen-last, .st-scroll th.frozen-last { border-right: 2px solid #000 !important; box-shadow: 3px 0 4px rgba(0,0,0,.15); }
+.st-scroll tr.ghost td.frozen { background: #fff; }
