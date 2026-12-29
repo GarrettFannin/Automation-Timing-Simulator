@@ -218,6 +218,8 @@ const ProjectFileShape = z.strictObject({
     .strictObject({
       /** Step table column widths the user set, px, by column (step, startsWhen, device, ...). */
       stepTable: z.strictObject({ widths: z.record(z.string(), z.number().min(30).max(1200)) }).optional(),
+      /** Device table column widths (since 00.24.00). */
+      deviceTable: z.strictObject({ widths: z.record(z.string(), z.number().min(30).max(1200)) }).optional(),
     })
     .optional(),
 });

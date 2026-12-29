@@ -284,6 +284,8 @@ How the file is shown in the app; no effect on results. Written only when you ch
 view:
   stepTable:
     widths: { startsWhen: 320, does: 260 }   # step table column widths, px
+  deviceTable:                             # since 00.24.00
+    widths: { requires: 420 }
 ```
 
 ## Subsystems and buffers

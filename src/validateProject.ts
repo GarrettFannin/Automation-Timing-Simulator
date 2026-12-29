@@ -48,6 +48,7 @@ export function validateProject(
   const defs = new Map<string, BlockDefinition | undefined>();
   project.blocks.forEach((inst, i) => {
     const where = `blocks[${i}] ${inst.id}`;
+    if (/^untitled_dev_\d+$/.test(inst.id)) add("warning", where, "a new device without a name: type one in Device (device table or side panel)");
     if (defs.has(inst.id)) add("error", where, `block id "${inst.id}" is used twice`);
     const def = definitionFor(library, inst.type);
     if (!def) add("error", where, `block type ${inst.type} is not installed; it is kept in the file but cannot be simulated`);

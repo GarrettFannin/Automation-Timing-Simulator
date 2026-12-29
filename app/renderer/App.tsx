@@ -24,6 +24,7 @@ import { Inspector } from "./Inspector.js";
 import { MACHINE, MACHINE_OPEN, devicesView, freeSpot, paneTopLeft, stepsView, useStore } from "./store.js";
 import { MachineChart, bufPos, subPos } from "./MachineChart.js";
 import { LiveView } from "./LiveView.js";
+import { DeviceTable } from "./DeviceTable.js";
 import { StepTable, type TableTimings } from "./StepTable.js";
 import { stepTimings } from "../../src/engine/waits.js";
 import { resultChanges, resultSections } from "../../src/engine/resultKey.js";
@@ -79,6 +80,21 @@ export function App() {
       /* not kept */
     }
   }, [collapsed]);
+  // the device table under the device diagram
+  const [devTableBelow, setDevTableBelow] = useState(() => {
+    try {
+      return localStorage.getItem("ats.devTableBelow") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("ats.devTableBelow", devTableBelow ? "1" : "0");
+    } catch {
+      /* not kept */
+    }
+  }, [devTableBelow]);
   const [tableBelow, setTableBelow] = useState(() => {
     try {
       return localStorage.getItem("ats.tableBelow") === "1";
@@ -983,6 +999,16 @@ export function App() {
                   <span className="grow" />
                   {tab === "devices" && (
                     <button
+                      className={devTableBelow ? "on" : ""}
+                      onClick={() => setDevTableBelow((v) => !v)}
+                      data-testid="dev-table-below"
+                      title="Show the device table under the diagram (settings in the side panel)"
+                    >
+                      ▤ Table
+                    </button>
+                  )}
+                  {tab === "devices" && (
+                    <button
                       onClick={arrangeDevices}
                       data-testid="arrange-devices"
                       title="Lay out the device diagram: no overlaps, lines kept out of boxes"
@@ -1061,6 +1087,16 @@ export function App() {
                     Steps
                   </button>
                   <span className="grow" />
+                  {tab === "devices" && (
+                    <button
+                      className={devTableBelow ? "on" : ""}
+                      onClick={() => setDevTableBelow((v) => !v)}
+                      data-testid="dev-table-below"
+                      title="Show the device table under the diagram (settings in the side panel)"
+                    >
+                      ▤ Table
+                    </button>
+                  )}
                   {tab === "devices" && (
                     <button
                       onClick={arrangeDevices}
@@ -1184,9 +1220,37 @@ export function App() {
           )}
           {tab === "table" && <StepTable onImport={importExcel} onExport={exportExcel} timings={timings} />}
           {tab === "devices" && (
-            <ReactFlowProvider key={`d${store.docId}:${scope}`}>
-              <DeviceDiagram onSelectionIds={setSelectedBlocks} />
-            </ReactFlowProvider>
+            <div className="chart-split">
+              <div className="chart-part">
+                <ReactFlowProvider key={`d${store.docId}:${scope}`}>
+                  <DeviceDiagram onSelectionIds={setSelectedBlocks} />
+                </ReactFlowProvider>
+              </div>
+              {devTableBelow && (
+                <>
+                  <div
+                    className="divider"
+                    title="Drag to resize"
+                    onMouseDown={(e) => {
+                      const y0 = e.clientY;
+                      const h0 = tableHeight;
+                      const onMove = (m: MouseEvent) =>
+                        setTableHeight(Math.max(120, Math.min(window.innerHeight - 260, h0 - (m.clientY - y0))));
+                      const onUp = () => {
+                        window.removeEventListener("mousemove", onMove);
+                        window.removeEventListener("mouseup", onUp);
+                      };
+                      window.addEventListener("mousemove", onMove);
+                      window.addEventListener("mouseup", onUp);
+                      e.preventDefault();
+                    }}
+                  />
+                  <div className="table-part" style={{ height: tableHeight }}>
+                    <DeviceTable />
+                  </div>
+                </>
+              )}
+            </div>
           )}
           {tab === "live" &&
             (run && !running ? (

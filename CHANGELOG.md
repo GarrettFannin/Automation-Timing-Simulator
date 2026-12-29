@@ -2,6 +2,31 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.00
+
+Files from this version with changed device table widths need 00.24 or later (view.deviceTable); results unchanged.
+
+- **Device table** under the device diagram (▤ Table on Devices & interlocks), in the step table's design: one
+  row per device (Device, Type, Subsystem, Shared, Description, Positions, Settings), then a row for each further
+  interlock (Interlock: holds, Until, If blocked). Selecting a row shows the device in the side panel, where its
+  own settings (they differ by type) are edited; the Settings column is a read-only summary.
+- "Until" is typed like Starts when: device states and signals, "not", one kind of and / or ("ClampL is extended
+  and ClampR is extended", "Door is not open", "signal Guard_ok"). Conditions with positions or distances, and
+  interlocks only for moves into a range, show read-only (edit them in the side panel).
+- **+ Device** (choose the type first) adds a device with the company defaults and no name yet (yellow until you
+  type one; untitled_dev_N in the file). **+ Interlock** adds an empty row, added once its action and condition are
+  given; it waits by default. **Delete**: a device's first row takes the device with its interlocks, other rows one
+  interlock.
+- Same colours, black grid, yellow problems, frozen first three columns, Show matches (F3), column widths saved
+  with the file. Positions are grey for devices that are not axes; Subsystem and Shared show on machines with
+  subsystems.
+
+## 00.23.12
+
+Display only.
+
+- Step table: the help line "Type to edit · Enter / Tab to move · …" is gone from the toolbar (it is in docs/app.md).
+
 ## 00.23.11
 
 Display only.

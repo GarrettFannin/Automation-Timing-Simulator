@@ -14,9 +14,9 @@ describe("sample projects", () => {
 describe("project checks", () => {
   it("refuses a file saved by a newer minor version, opens a newer revision with a warning", () => {
     const p = sample("tackup-swing-arms");
-    p.savedWith = "00.24.00";
-    expect(messages(p)[0]).toContain("Install v00.24.00 or later");
-    p.savedWith = "00.23.99";
+    p.savedWith = "00.25.00";
+    expect(messages(p)[0]).toContain("Install v00.25.00 or later");
+    p.savedWith = "00.24.99";
     const issues = validateProject(p, library, config, APP);
     expect(issues.map((i) => i.severity)).toEqual(["warning"]);
   });

@@ -142,6 +142,20 @@ empty: Robot / task resource) adds a device with the company defaults, then the 
 changed by import, and Actions is for reference. Devices not on the sheet are kept and listed. Interlocks, signals
 and rules are edited in the app.
 
+## Device table
+
+**▤ Table** on the Devices & interlocks tab shows the devices as a table under the diagram, in the step table's
+design. Each device has one row: Device, Type, Subsystem and Shared (machines with subsystems), Description,
+Positions (axes: `home=0; work=2500`), and a read-only **Settings** summary. Its own settings differ by type and
+are edited in the side panel, which shows the device under the cursor. Interlocks follow, one per row: the action
+it holds, **Until** (typed like Starts when: `ClampL is extended and ClampR is extended`, `Door is not open`,
+`signal Guard_ok`; positions and distances are edited in the side panel) and **If blocked** (wait or fault).
+
+**+ Device** adds a device of the type chosen next to it, with the company defaults and no name yet (yellow).
+**+ Interlock** adds an empty interlock row, added once its action and condition are given. **Delete** removes
+what is on the selected rows: a device's first row is the device, with its interlocks; other rows one interlock.
+Colours, keys, Show matches and column widths work as in the step table.
+
 ## Step boxes
 
 A step box has a **header** (the step: number, title, and after a run its time in a steady cycle; conditions on

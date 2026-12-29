@@ -866,9 +866,6 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
         {timings?.stale && (
           <span className="warn small">Start / Waited for are from the last run: the machine has changed since. Run again (F5).</span>
         )}
-        {!match && (
-          <span className="muted small st-help">Type to edit · Enter / Tab to move · Ctrl+C / Ctrl+V with Excel · times in seconds</span>
-        )}
         <span className="grow" />
         <button
           onClick={props.onImport}
