@@ -2,6 +2,14 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.02
+
+Display only.
+
+- Device table: an interlock condition that uses positions, distances or mixed and / or was shown as a grey, empty
+  cell. It is now shown as text (dark grey, italic; hover: edit it in the side panel), like an interlock that only
+  applies to moves into a range.
+
 ## 00.24.01
 
 Display only.

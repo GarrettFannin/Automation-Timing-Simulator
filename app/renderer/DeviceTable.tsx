@@ -108,7 +108,9 @@ export function DeviceTable() {
   };
   const notApplicable = (r: DevRow, k: DevKey) => {
     if (k === "settings" || k === "type") return !r.first;
+    // shown, but edited in the side panel (positions, distances, mixed and / or; moves into a range only)
     if (k === "action" && r.whenTarget) return false;
+    if (k === "requires" && r.complex) return false;
     return !editable(r, k);
   };
   // problems (yellow): from the file check, by cell
@@ -489,7 +491,14 @@ export function DeviceTable() {
           {v}
         </span>
       );
-    if (k === "requires" && v) return <span className={r.complex ? "complex" : ""}>{underline(v)}</span>;
+    if (k === "requires" && v)
+      return r.complex ? (
+        <span className="complex" title={`${v}\nUses positions, distances or mixed and / or: edit it in the side panel`}>
+          {underline(v)}
+        </span>
+      ) : (
+        underline(v)
+      );
     if (k === "action" && r.whenTarget)
       return <span className="complex" title="Only for moves into this range (edit in the side panel)">{`${v} (${r.whenTarget})`}</span>;
     if (k === "settings" && v) return <span title={`${v}\n(edit in the side panel)`}>{v}</span>;
@@ -590,7 +599,9 @@ export function DeviceTable() {
                     inRange(ri, ci) && anchor ? "sel" : "",
                     editable(r, k) ? "" : "ro",
                     na ? "na" : "",
-                    !na && (k === "settings" || k === "type") ? "calc" : "",
+                    !na && (k === "settings" || k === "type" || (k === "requires" && r.complex) || (k === "action" && !!r.whenTarget))
+                      ? "calc"
+                      : "",
                     badText ? "bad" : "",
                     !isCur && isMatch(r, k) ? "match" : "",
                     k,

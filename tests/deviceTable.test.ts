@@ -97,3 +97,14 @@ describe("Device table (00.24.00)", () => {
     expect(projectFromYaml(projectToYaml(p)).view).toEqual({ deviceTable: { widths: { requires: 420 } } });
   });
 });
+
+describe("Device table: conditions edited in the side panel are still shown (00.24.02)", () => {
+  it("a condition with a position test is shown as text, flagged as side-panel only", () => {
+    const p = sample("tackup-swing-arms");
+    const b = p.blocks.find((x) => x.id === "SwingArmL")!;
+    b.interlocks[0]!.requires = { all: [{ block: "Carriage3", is: "stopped" }, { block: "Carriage3", position: { below: 2500 } }] };
+    const r = deviceRows(p, library).find((x) => x.block === "SwingArmL")!;
+    expect(r.complex).toBe(true);
+    expect(r.cells.requires).toMatch(/Carriage3 is stopped AND Carriage3 position < 2500 mm/);
+  });
+});
