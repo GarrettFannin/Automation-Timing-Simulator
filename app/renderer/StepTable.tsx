@@ -36,7 +36,7 @@ export interface TableTimings {
 }
 
 export function StepTable(props: { onImport: () => void; onExport: () => void; split?: boolean; timings?: TableTimings }) {
-  const { project, update, select, selection, notify, scope, env } = useStore();
+  const { project, update, select, selectOnly, selection, notify, scope, env } = useStore();
   const library = env.library;
   const sub = project.subsystems.length && scope !== MACHINE && scope ? scope : undefined;
   const stepIds = useMemo(() => project.steps.filter((s) => !sub || s.subsystem === sub).map((s) => s.id), [project.steps, sub]);
@@ -167,17 +167,31 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
   }, [rows.length, cur.r]);
 
   // the cursor's step is the selected step (side panel, chart); a step picked elsewhere moves the cursor
+  // all the steps on the selected rows are selected on the chart too (only those), which zooms to them
+  const pickedSteps = useMemo(() => {
+    const a = anchor ? Math.min(anchor.r, r0) : r0;
+    const b = anchor ? Math.max(anchor.r, r0) : r0;
+    return [...new Set(rows.slice(a, b + 1).map((x) => x.step))];
+  }, [rows, anchor, r0]);
+  const pickKey = pickedSteps.join(",");
+  const lastPick = useRef(pickKey);
+  // a click on a row picks it again (selects it alone on the chart, zooms to it) even if the cursor was there
+  const [clickN, setClickN] = useState(0);
+  const lastClick = useRef(0);
   useEffect(() => {
-    if (!row || row.step === lastStep.current) return;
+    const clicked = clickN !== lastClick.current;
+    lastClick.current = clickN;
+    if (!row || (!clicked && row.step === lastStep.current && pickKey === lastPick.current)) return;
     lastStep.current = row.step;
-    if (!(selection.kind === "step" && selection.id === row.step)) select({ kind: "step", id: row.step });
-    window.dispatchEvent(new CustomEvent("ats:focus-step", { detail: row.step }));
-  }, [row?.step]);
+    lastPick.current = pickKey;
+    selectOnly(pickedSteps, { kind: "step", id: row.step }, { fit: true });
+  }, [row?.step, pickKey, clickN]);
   useEffect(() => {
     if (selection.kind !== "step" || selection.id === row?.step) return;
     const i = rows.findIndex((x) => x.step === selection.id);
     if (i >= 0) {
       lastStep.current = selection.id;
+      lastPick.current = selection.id; // picked on the chart: no zoom
       setCur((c) => ({ ...c, r: i }));
       setAnchor(undefined);
       grid.current?.querySelector(`[data-row="${i}"]`)?.scrollIntoView({ block: "nearest" });
@@ -977,6 +991,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
                           if (!anchor) setAnchor({ r: cur.r, c: cur.c });
                         } else setAnchor(undefined);
                         setCur({ r: ri, c: ci });
+                        setClickN((n) => n + 1);
                         grid.current?.focus();
                         e.preventDefault();
                       }}

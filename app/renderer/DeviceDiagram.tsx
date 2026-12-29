@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, useRef } from "react";
+import { zoomTo } from "./zoomTo.js";
 import {
   useReactFlow,
+  useReactFlowStoreApi,
   ReactFlow,
   Background,
   Controls,
@@ -120,6 +122,7 @@ function sources(c: Condition): { id: string; kind: "block" | "signal"; text: st
 export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void } = {}) {
   // tell the app where this pane is looking, for placing new devices
   const rf = useReactFlow();
+  const rfStore = useReactFlowStoreApi();
   const { docId, scope: viewScope } = useStore();
   // coming back to the diagram: the same view as when it was left (zoom and position), not a fresh fit
   const [restore] = useState(() => {
@@ -234,6 +237,8 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
     // on opening the diagram, only a selection made just before (placing from another tab) applies
     if (!only.n || (only.n === mountedAt.current && Date.now() - only.at > 1500)) return;
     setNodes((ns) => ns.map((n) => ({ ...n, selected: only.ids.includes(n.id) })) as typeof ns);
+    // picked in the table: zoom to and center the picked boxes
+    if (only.fit && only.ids.length) zoomTo(rf, rfStore, only.ids);
   }, [only]);
 
   const baseEdges: Edge[] = useMemo(() => {

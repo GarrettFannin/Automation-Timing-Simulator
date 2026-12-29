@@ -93,9 +93,9 @@ export interface Store {
    * Select exactly these diagram boxes (node ids: step id, "blk:Id", "sig:Name", "rule:n", "sub:Id", "buf:Id") and
    * nothing else, e.g. after placing or pasting, so a drag moves only them. primary is shown in the panel.
    */
-  selectOnly: (nodeIds: string[], primary: Selection) => void;
+  selectOnly: (nodeIds: string[], primary: Selection, opts?: { fit?: boolean }) => void;
   /** Changes on every clearSelection / selectOnly; the diagrams apply onlyIds. */
-  only: { n: number; ids: string[]; at: number };
+  only: { n: number; ids: string[]; at: number; fit?: boolean };
   ilDraft?: InterlockDraft;
   setIlDraft: (d: InterlockDraft | undefined) => void;
 }
@@ -125,10 +125,10 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
   const [scopeRaw, setScope] = useState<string>(MACHINE);
   const [clip, setClip] = useState<Clip | undefined>();
   const [ilDraftRaw, setIlDraft] = useState<InterlockDraft | undefined>();
-  const [only, setOnly] = useState<{ n: number; ids: string[]; at: number }>({ n: 0, ids: [], at: 0 });
-  const selectOnly = useCallback((ids: string[], primary: Selection) => {
+  const [only, setOnly] = useState<Store["only"]>({ n: 0, ids: [], at: 0 });
+  const selectOnly = useCallback((ids: string[], primary: Selection, opts?: { fit?: boolean }) => {
     select(primary);
-    setOnly((o) => ({ n: o.n + 1, ids, at: Date.now() }));
+    setOnly((o) => ({ n: o.n + 1, ids, at: Date.now(), fit: opts?.fit }));
   }, []);
   const clearSelection = useCallback(() => selectOnly([], { kind: "project" }), [selectOnly]);
   const timer = useRef<number | undefined>(undefined);

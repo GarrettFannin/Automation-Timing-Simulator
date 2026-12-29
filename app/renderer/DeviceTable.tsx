@@ -23,7 +23,7 @@ const FROZEN = 3;
 const INTERLOCK_KEYS: DevKey[] = ["action", "requires", "onBlocked"];
 
 export function DeviceTable() {
-  const { project, update, select, selection, notify, scope, env, ilDraft, setIlDraft } = useStore();
+  const { project, update, select, selectOnly, selection, notify, scope, env, ilDraft, setIlDraft } = useStore();
   const library = env.library;
   const sub = project.subsystems.length && scope !== MACHINE && scope ? scope : undefined;
   const ids = useMemo(
@@ -82,14 +82,35 @@ export function DeviceTable() {
   // on an interlock row, the side panel shows (scrolls to, outlines) that interlock
   const rowIl = row && row.il >= 0 && !row.first ? row.il : row?.first && row.il >= 0 && INTERLOCK_KEYS.includes(key) ? row.il : undefined;
   const lastIl = useRef<number | undefined>(undefined);
+  // all the devices on the selected rows are selected on the diagram too (only those), which zooms to them
+  const pickedDevices = useMemo(() => {
+    const a = anchor ? Math.min(anchor.r, r0) : r0;
+    const b = anchor ? Math.max(anchor.r, r0) : r0;
+    return [...new Set(rows.slice(a, b + 1).map((x) => x.block))];
+  }, [rows, anchor, r0]);
+  const pickKey = pickedDevices.join(",");
+  const lastPick = useRef(pickKey);
+  // a click on a row picks it again (selects it alone on the diagram, zooms to it) even if the cursor was there
+  const [clickN, setClickN] = useState(0);
+  const lastClick = useRef(0);
   useEffect(() => {
     if (!row) return;
-    if (row.block === lastBlock.current && rowIl === lastIl.current) return;
+    const clicked = clickN !== lastClick.current;
+    lastClick.current = clickN;
+    if (!clicked && row.block === lastBlock.current && rowIl === lastIl.current && pickKey === lastPick.current) return;
+    const moved = clicked || pickKey !== lastPick.current;
     lastBlock.current = row.block;
     lastIl.current = rowIl;
-    if (!(selection.kind === "block" && selection.id === row.block && selection.interlock === rowIl))
-      select({ kind: "block", id: row.block, ...(rowIl !== undefined ? { interlock: rowIl } : {}) });
-  }, [row?.block, rowIl]);
+    lastPick.current = pickKey;
+    const primary = { kind: "block" as const, id: row.block, ...(rowIl !== undefined ? { interlock: rowIl } : {}) };
+    if (moved)
+      selectOnly(
+        pickedDevices.map((id) => `blk:${id}`),
+        primary,
+        { fit: true },
+      );
+    else if (!(selection.kind === "block" && selection.id === row.block && selection.interlock === rowIl)) select(primary);
+  }, [row?.block, rowIl, pickKey, clickN]);
   useEffect(() => {
     if (selection.kind !== "block") return;
     if (selection.id === row?.block) {
@@ -98,6 +119,7 @@ export function DeviceTable() {
       const j = rows.findIndex((x) => x.block === selection.id && x.il === selection.interlock);
       if (j >= 0 && j !== r0) {
         lastIl.current = selection.interlock;
+        lastPick.current = selection.id;
         setCur((c) => ({ ...c, r: j }));
         grid.current?.querySelector(`[data-row="${j}"]`)?.scrollIntoView({ block: "nearest" });
       }
@@ -108,6 +130,8 @@ export function DeviceTable() {
     );
     if (i >= 0) {
       lastBlock.current = selection.id;
+      lastPick.current = selection.id; // picked on the diagram: no zoom
+      lastIl.current = selection.interlock;
       setCur((c) => ({ ...c, r: i }));
       setAnchor(undefined);
       grid.current?.querySelector(`[data-row="${i}"]`)?.scrollIntoView({ block: "nearest" });
@@ -602,6 +626,7 @@ export function DeviceTable() {
                           if (!anchor) setAnchor({ r: cur.r, c: cur.c });
                         } else setAnchor(undefined);
                         setCur({ r: ri, c: ci });
+                        setClickN((n) => n + 1);
                         grid.current?.focus();
                         e.preventDefault();
                       }}

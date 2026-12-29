@@ -2,6 +2,15 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.05
+
+No change to files or results.
+
+- Step chart and device diagram: the selected box's outline is twice as thick (6 px).
+- Picking rows in the step table or the device table selects exactly those steps / devices on the chart above
+  (the boxes picked before are let go) and zooms to and centers them (at most 100 %). Several rows (Shift+click,
+  Shift+arrows) select all their steps / devices. Picking a box on the chart does not zoom.
+
 ## 00.24.04
 
 No change to files or results.

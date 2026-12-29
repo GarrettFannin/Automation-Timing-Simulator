@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, useRef } from "react";
+import { zoomTo } from "./zoomTo.js";
 import {
   ReactFlow,
   useReactFlow,
+  useReactFlowStoreApi,
   Background,
   Controls,
   Handle,
@@ -274,33 +276,11 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void; timi
   const matchKey = match ? `${match.kind}:${match.ids.join(",")}` : "";
   // remember where the chart is looking, to place new steps and to come back to the same view
   const rf = useReactFlow();
+  const rfStore = useReactFlowStoreApi();
   const [restore] = useState(() => {
     if (stepsView.docId !== docId) stepsView.byScope.clear();
     return stepsView.byScope.get(scope);
   });
-  // a step picked in the step table: bring its box into view (keeping the zoom)
-  useEffect(() => {
-    const focus = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail;
-      const n = rf.getNode(id);
-      const el = document.querySelector(".chart-part .react-flow") ?? document.querySelector(".react-flow");
-      if (!n || !el) return;
-      const vp = rf.getViewport();
-      const w = el.clientWidth;
-      const h = el.clientHeight;
-      const nx = n.position.x * vp.zoom + vp.x;
-      const ny = n.position.y * vp.zoom + vp.y;
-      const nw = (n.measured?.width ?? 200) * vp.zoom;
-      const nh = (n.measured?.height ?? 60) * vp.zoom;
-      if (nx >= 0 && ny >= 0 && nx + nw <= w && ny + nh <= h) return;
-      void rf.setCenter(n.position.x + (n.measured?.width ?? 200) / 2, n.position.y + (n.measured?.height ?? 60) / 2, {
-        zoom: vp.zoom,
-        duration: 200,
-      });
-    };
-    window.addEventListener("ats:focus-step", focus);
-    return () => window.removeEventListener("ats:focus-step", focus);
-  }, [rf]);
   // after "Arrange": show the top of the chart, readable
   useEffect(() => {
     const top = () => void rf.setViewport({ x: 0, y: 0, zoom: 0.75 }, { duration: 200 });
@@ -483,6 +463,8 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void; timi
     // on opening the diagram, only a selection made just before (placing from another tab) applies
     if (!only.n || (only.n === mountedAt.current && Date.now() - only.at > 1500)) return;
     setNodes((ns) => ns.map((n) => ({ ...n, selected: only.ids.includes(n.id) })) as typeof ns);
+    // picked in the table: zoom to and center the picked boxes
+    if (only.fit && only.ids.length) zoomTo(rf, rfStore, only.ids);
   }, [only]);
 
   const loopOffset = useMemo(() => {

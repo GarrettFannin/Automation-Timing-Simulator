@@ -391,7 +391,7 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .st-match-note { color: #1d4ed8; white-space: nowrap; }
 .node.match-mark { outline: 2px dashed #2f6fd6; outline-offset: 3px; }
 /* the selection: a bold solid blue box, like the dashed match marks but solid (also when the table is not focused) */
-.node.sel, .node.sel.match-mark { outline: 3px solid #2f6fd6; outline-offset: 3px; }
+.node.sel, .node.sel.match-mark { outline: 6px solid #2f6fd6; outline-offset: 3px; }
 .st-scroll td.cur, .st-scroll td.cur.match { outline: 3px solid #2f6fd6 !important; outline-offset: -3px; }
 
 /* dark hand with a white rim: Windows' white grab hand disappears over the white boxes */

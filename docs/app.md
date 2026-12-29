@@ -159,6 +159,9 @@ chosen; then add more conditions (and / or, positions, distances) in its box. ×
 what is on the selected rows: a device's first row is the device, with its interlocks; other rows one interlock.
 Colours, keys, Show matches and column widths work as in the step table.
 
+With a table under a chart, the steps or devices on the table's selected rows are the ones selected on the chart
+(several rows: all of them), and the chart zooms to and centers them.
+
 ## Step boxes
 
 A step box has a **header** (the step: number, title, and after a run its time in a steady cycle; conditions on
