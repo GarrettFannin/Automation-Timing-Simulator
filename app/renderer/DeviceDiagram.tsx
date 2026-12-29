@@ -137,7 +137,7 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
       devicesView.live = undefined;
     };
   }, [rf, docId, viewScope]);
-  const { project, update, select, selection, notify, def, scope } = useStore();
+  const { project, update, select, selection, notify, def, scope, setIlDraft } = useStore();
   // a subsystem shows its own devices, devices no subsystem owns, and the devices of others its interlocks read
   const shown = useMemo(() => {
     if (!scope || scope === MACHINE) return undefined;
@@ -332,7 +332,13 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
     const leaf = leafFor(c.source);
     if (!leaf) return;
     const what = describeCondition(leaf);
-    if (c.target.startsWith("blk:")) {
+    if (c.target.startsWith("blk:") && c.source.startsWith("blk:")) {
+      // a line from a device: a new interlock in the side panel, with that device; the action and state are chosen there
+      const id = c.target.slice(4);
+      setIlDraft({ block: id, action: "", device: c.source.slice(4), state: "", onBlocked: "wait" });
+      select({ kind: "block", id });
+      notify(`New interlock on ${id}: choose the action it holds and the state of ${c.source.slice(4)} in the side panel (yellow).`);
+    } else if (c.target.startsWith("blk:")) {
       const id = c.target.slice(4);
       const b = project.blocks.find((x) => x.id === id)!;
       const d = def(b.type);

@@ -11,11 +11,11 @@ import { ConditionEditor } from "./ConditionEditor.js";
 import { interlockSentence } from "./interlockText.js";
 import { IdField, NumberField, RangeField, Select, TextField, rangeText } from "./fields.js";
 import { leaves, setAt } from "./conditionOps.js";
-import { MACHINE, useStore } from "./store.js";
+import { type InterlockDraft, MACHINE, useStore } from "./store.js";
 import { useClipOps } from "./clipOps.js";
 import { flowNumbers } from "../../src/edit/flowNumbers.js";
 import { deleteSubsystem, mirrorSubsystem } from "../../src/edit/clipboard.js";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const BLOCK_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
 const STEP_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -914,8 +914,105 @@ function StepEdgePanel(props: { step: string; path: (number | "n")[] | "default"
 
 // ---------------------------------------------------------------- blocks
 
+/** A box that scrolls itself into view when it becomes the focus (the interlock picked in the table or the diagram). */
+function ScrollIntoView(props: { on: boolean; className: string; testId?: string; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (props.on) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [props.on]);
+  return (
+    <div ref={ref} className={props.className} data-testid={props.testId}>
+      {props.children}
+    </div>
+  );
+}
+
+/**
+ * A new interlock: nothing is filled in (yellow until chosen). It goes into the file once its action and a first
+ * condition are chosen; then the full editor (and / or, positions, distances...) takes over.
+ */
+function InterlockDraftCard({ draft }: { draft: InterlockDraft }) {
+  const { project, update, select, setIlDraft, def } = useStore();
+  const block = project.blocks.find((b) => b.id === draft.block)!;
+  const d = def(block.type);
+  const others = project.blocks.filter((b) => b.id !== draft.block);
+  const devDef = draft.device ? def(project.blocks.find((b) => b.id === draft.device)?.type ?? "") : undefined;
+  const set = (patch: Partial<InterlockDraft>) => {
+    const next = { ...draft, ...patch };
+    if (patch.device !== undefined) next.state = "";
+    if (next.action && next.device && next.state) {
+      const k = block.interlocks.length;
+      update((p) => {
+        const b = p.blocks.find((x) => x.id === next.block)!;
+        b.interlocks.push({ action: next.action, requires: { block: next.device, is: next.state }, onBlocked: next.onBlocked });
+      });
+      setIlDraft(undefined);
+      select({ kind: "block", id: next.block, interlock: k });
+    } else setIlDraft(next);
+  };
+  return (
+    <ScrollIntoView on className="ilk-ed focus ilk-new" testId="interlock-new">
+      <div className="sentence">
+        <span className="kw-strong">New interlock</span>
+        <button className="icon right" title="Cancel this new interlock" onClick={() => setIlDraft(undefined)}>
+          ×
+        </button>
+      </div>
+      <div className="sentence">
+        <span className="kw-strong">Hold</span>
+        <span>{block.id}</span>
+        <span className={draft.action ? "" : "need"}>
+          <Select
+            value={draft.action || undefined}
+            options={d?.actions.map((a) => a.id) ?? []}
+            onChange={(v) => set({ action: v })}
+            testId="ilnew-action"
+          />
+        </span>
+      </div>
+      <div className="sentence">
+        <span className="kw-strong">until</span>
+        <span className={draft.device ? "" : "need"}>
+          <Select
+            value={draft.device || undefined}
+            placeholder="device…"
+            options={others.map((b) => b.id)}
+            onChange={(v) => set({ device: v })}
+            testId="ilnew-device"
+          />
+        </span>
+        <span>is</span>
+        <span className={draft.state ? "" : "need"}>
+          <Select
+            value={draft.state || undefined}
+            placeholder="state…"
+            options={devDef?.states ?? []}
+            onChange={(v) => set({ state: v })}
+            testId="ilnew-state"
+          />
+        </span>
+      </div>
+      <div className="sentence">
+        <span className="kw-strong">If not met:</span>
+        <Select
+          value={draft.onBlocked}
+          options={[
+            { value: "wait", label: "wait until it is" },
+            { value: "fault", label: "fault (stop the machine)" },
+          ]}
+          onChange={(v) => set({ onBlocked: v })}
+        />
+      </div>
+      <p className="muted small">
+        Choose the action and a first condition (yellow): the interlock is then added. Add more conditions (and / or, positions, distances)
+        in its box after that.
+      </p>
+    </ScrollIntoView>
+  );
+}
+
 function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: number }) {
-  const { project, update, select, notify, def, env } = useStore();
+  const { project, update, select, notify, def, env, ilDraft, setIlDraft } = useStore();
   const clipOps = useClipOps();
   const index = project.blocks.findIndex((b) => b.id === id);
   const block = project.blocks[index];
@@ -1136,7 +1233,12 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
         const limit = il.whenTarget?.above ?? il.whenTarget?.below ?? 0;
         const setIl = (fn: (x: (typeof block.interlocks)[number]) => void) => setBlock((b) => fn(b.interlocks[k]!));
         return (
-          <div key={k} className={`ilk-ed ${focusInterlock === k ? "focus" : ""}`} data-testid={`interlock-${k}`}>
+          <ScrollIntoView
+            key={k}
+            on={focusInterlock === k}
+            className={`ilk-ed ${focusInterlock === k ? "focus" : ""}`}
+            testId={`interlock-${k}`}
+          >
             <div className="sentence">
               <span className="kw-strong">Hold</span>
               <span>{block.id}</span>
@@ -1192,28 +1294,18 @@ function BlockPanel({ id, focusInterlock }: { id: string; focusInterlock?: numbe
             <Row label="Name">
               <TextField value={il.name ?? ""} onCommit={(v) => setIl((x) => void (v ? (x.name = v) : delete x.name))} />
             </Row>
-          </div>
+          </ScrollIntoView>
         );
       })}
-      <button
-        onClick={() =>
-          setBlock(
-            (b) =>
-              void b.interlocks.push({
-                action: d?.actions[0]?.id ?? "run",
-                requires: project.blocks.find((x) => x.id !== id)
-                  ? {
-                      block: project.blocks.find((x) => x.id !== id)!.id,
-                      is: def(project.blocks.find((x) => x.id !== id)!.type)?.initialState ?? "state",
-                    }
-                  : { signal: "Signal" },
-                onBlocked: "wait",
-              }),
-          )
-        }
-      >
-        + interlock
-      </button>
+      {ilDraft?.block === block.id && <InterlockDraftCard draft={ilDraft} />}
+      {ilDraft?.block !== block.id && (
+        <button
+          data-testid="add-interlock"
+          onClick={() => setIlDraft({ block: block.id, action: "", device: "", state: "", onBlocked: "wait" })}
+        >
+          + interlock
+        </button>
+      )}
 
       <h4>Notes</h4>
       <TextField multiline value={block.notes ?? ""} onCommit={(v) => setBlock((b) => void (v ? (b.notes = v) : delete b.notes))} />

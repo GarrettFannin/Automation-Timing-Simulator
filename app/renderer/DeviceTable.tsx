@@ -3,7 +3,6 @@ import {
   DEV_COLUMNS,
   type DevKey,
   type DevRow,
-  addInterlock,
   deleteDeviceRows,
   devColumn,
   deviceRows,
@@ -21,33 +20,42 @@ import { MACHINE, useStore } from "./store.js";
  * Ctrl+- or Shift+Delete deletes rows, F3 jumps to the next match.
  */
 const FROZEN = 3;
+const INTERLOCK_KEYS: DevKey[] = ["action", "requires", "onBlocked"];
 
 export function DeviceTable() {
-  const { project, update, select, selection, notify, scope, env } = useStore();
+  const { project, update, select, selection, notify, scope, env, ilDraft, setIlDraft } = useStore();
   const library = env.library;
   const sub = project.subsystems.length && scope !== MACHINE && scope ? scope : undefined;
   const ids = useMemo(
     () => project.blocks.filter((b) => !sub || !b.subsystem || b.subsystem === sub || b.shared).map((b) => b.id),
     [project.blocks, sub],
   );
-  // a new interlock row: kept here until its action and what it waits for are both given
-  const [pending, setPending] = useState<Map<string, { action?: string; requires?: string }>>(new Map());
+  // interlocks are entered in the side panel; a new one being filled in there shows here as a yellow row
   const rows = useMemo(() => {
     const base = deviceRows(project, library, ids);
     const out: DevRow[] = [];
+    const draftText = (d: NonNullable<typeof ilDraft>) =>
+      d.device ? `${d.device} is ${d.state || "…"} (new: finish in the side panel)` : "New interlock: finish in the side panel";
     base.forEach((r, i) => {
-      const pd = pending.get(r.block);
-      if (pd && r.il === -1)
-        out.push({ ...r, il: -2, cells: { ...r.cells, action: pd.action ?? "", requires: pd.requires ?? "", onBlocked: "" } });
+      const d = ilDraft?.block === r.block ? ilDraft : undefined;
+      if (d && r.il === -1)
+        out.push({ ...r, il: -2, cells: { ...r.cells, action: d.action, requires: draftText(d), onBlocked: d.onBlocked } });
       else out.push(r);
       const last = base[i + 1]?.block !== r.block;
-      if (last && pd && r.il >= 0) {
+      if (last && d && r.il >= 0) {
         const blank = Object.fromEntries(Object.keys(r.cells).map((k) => [k, ""])) as DevRow["cells"];
-        out.push({ ...r, first: false, il: -2, complex: false, cells: { ...blank, action: pd.action ?? "", requires: pd.requires ?? "" } });
+        out.push({
+          ...r,
+          first: false,
+          il: -2,
+          complex: false,
+          whenTarget: undefined,
+          cells: { ...blank, action: d.action, requires: draftText(d), onBlocked: d.onBlocked },
+        });
       }
     });
     return out;
-  }, [project, library, ids, pending]);
+  }, [project, library, ids, ilDraft]);
   // Subsystem and Shared only matter on machines with subsystems
   const cols = useMemo(
     () => DEV_COLUMNS.filter((c) => (c.key !== "subsystem" && c.key !== "shared") || project.subsystems.length).map((c) => c.key),
@@ -71,14 +79,33 @@ export function DeviceTable() {
     if (cur.r > rows.length - 1 && rows.length) setCur((c) => ({ ...c, r: rows.length - 1 }));
   }, [rows.length, cur.r]);
   // the cursor's device is the selected device (side panel with its settings, diagram)
+  // on an interlock row, the side panel shows (scrolls to, outlines) that interlock
+  const rowIl = row && row.il >= 0 && !row.first ? row.il : row?.first && row.il >= 0 && INTERLOCK_KEYS.includes(key) ? row.il : undefined;
+  const lastIl = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!row || row.block === lastBlock.current) return;
+    if (!row) return;
+    if (row.block === lastBlock.current && rowIl === lastIl.current) return;
     lastBlock.current = row.block;
-    if (!(selection.kind === "block" && selection.id === row.block)) select({ kind: "block", id: row.block });
-  }, [row?.block]);
+    lastIl.current = rowIl;
+    if (!(selection.kind === "block" && selection.id === row.block && selection.interlock === rowIl))
+      select({ kind: "block", id: row.block, ...(rowIl !== undefined ? { interlock: rowIl } : {}) });
+  }, [row?.block, rowIl]);
   useEffect(() => {
-    if (selection.kind !== "block" || selection.id === row?.block) return;
-    const i = rows.findIndex((x) => x.block === selection.id);
+    if (selection.kind !== "block") return;
+    if (selection.id === row?.block) {
+      // an interlock picked elsewhere (diagram): put the cursor on its row
+      if (selection.interlock === undefined || selection.interlock === rowIl) return;
+      const j = rows.findIndex((x) => x.block === selection.id && x.il === selection.interlock);
+      if (j >= 0 && j !== r0) {
+        lastIl.current = selection.interlock;
+        setCur((c) => ({ ...c, r: j }));
+        grid.current?.querySelector(`[data-row="${j}"]`)?.scrollIntoView({ block: "nearest" });
+      }
+      return;
+    }
+    const i = rows.findIndex(
+      (x) => x.block === selection.id && (selection.interlock === undefined || x.il === selection.interlock || x.first),
+    );
     if (i >= 0) {
       lastBlock.current = selection.id;
       setCur((c) => ({ ...c, r: i }));
@@ -100,17 +127,12 @@ export function DeviceTable() {
     if (c.readOnly) return false;
     if (c.device && !r.first) return false;
     if (k === "positions" && !r.axis) return false;
-    if (!c.device && r.il === -1) return false;
-    if (k === "requires" && r.complex) return false;
-    if (k === "action" && r.whenTarget) return false;
-    if (k === "onBlocked" && r.il === -2) return false;
+    if (!c.device) return false; // interlocks: side panel
     return true;
   };
   const notApplicable = (r: DevRow, k: DevKey) => {
     if (k === "settings" || k === "type") return !r.first;
-    // shown, but edited in the side panel (positions, distances, mixed and / or; moves into a range only)
-    if (k === "action" && r.whenTarget) return false;
-    if (k === "requires" && r.complex) return false;
+    if (INTERLOCK_KEYS.includes(k)) return r.il === -1;
     return !editable(r, k);
   };
   // problems (yellow): from the file check, by cell
@@ -126,8 +148,7 @@ export function DeviceTable() {
   }, [project, library, env]);
   const bad = (r: DevRow, k: DevKey): string | undefined => {
     if (k === "id" && r.first && isUntitledDevice(r.block)) return "A new device: type its name";
-    if (r.il === -2 && k === "action" && !r.cells.action) return "Choose the action this interlock holds";
-    if (r.il === -2 && k === "requires" && !r.cells.requires) return 'Write what must be true, e.g. "ClampL is extended"';
+    if (r.il === -2 && (k === "action" || k === "requires")) return "A new interlock: finish it in the side panel";
     if (r.il >= 0 && (k === "requires" || k === "action")) return issues.get(`${r.block}:${r.il}`);
     if (r.first && k === "id") return issues.get(`${r.block}:-1`);
     return undefined;
@@ -200,42 +221,7 @@ export function DeviceTable() {
       : t;
 
   // ---- editing
-  const applyPending = (r: DevRow, k: DevKey, text: string): boolean => {
-    const was = pending.get(r.block) ?? {};
-    const next = { ...was };
-    const t = text.trim();
-    if (k === "action") {
-      const a = actionsOf(r.block).find((x) => x.toLowerCase() === t.toLowerCase());
-      if (t && !a) {
-        notify(`${r.block} has no action "${t}" (${actionsOf(r.block).join(", ")}).`, "error");
-        return false;
-      }
-      if (a) next.action = a;
-      else delete next.action;
-    } else if (k === "requires") {
-      if (t) next.requires = t;
-      else delete next.requires;
-    }
-    const m = new Map(pending);
-    if (next.action && next.requires) {
-      const res = addInterlock(project, library, r.block, next.action, next.requires);
-      if (res.error) {
-        notify(res.error, "error");
-        m.set(r.block, next);
-        setPending(m);
-        return false;
-      }
-      m.delete(r.block);
-      setPending(m);
-      update(() => res.project);
-      return true;
-    }
-    m.set(r.block, next);
-    setPending(m);
-    return true;
-  };
   const apply = (r: DevRow, k: DevKey, text: string): boolean => {
-    if (r.il === -2 && (k === "action" || k === "requires")) return applyPending(r, k, text);
     const res = setDeviceCell(project, library, r.block, r.il, k, text);
     if (res.error) {
       notify(res.error, "error");
@@ -253,11 +239,15 @@ export function DeviceTable() {
     if (!row) return;
     if (!editable(row, key)) {
       if (key === "settings") notify(`${row.block}'s settings are in the side panel on the right.`);
-      else if (key === "action" && row.whenTarget) notify("This interlock applies only to moves into a range: edit it in the side panel.");
-      else if (key === "requires" && row.complex)
-        notify("This condition uses positions, distances or mixed and / or: edit it in the side panel.");
+      else if (INTERLOCK_KEYS.includes(key) && row.il === -1)
+        notify(`${row.block} has no interlocks: + Interlock adds one in the side panel.`);
+      else if (INTERLOCK_KEYS.includes(key))
+        notify(
+          row.il === -2
+            ? "Finish the new interlock in the side panel on the right."
+            : "Interlocks are edited in the side panel on the right (this one is outlined there).",
+        );
       else if (devColumn(key).device && !row.first) notify("Device columns are on the device's first row.");
-      else if (!devColumn(key).device && row.il === -1) notify("Press + Interlock to add one.");
       return;
     }
     setEdit({ text: initial ?? shown(row, key) });
@@ -305,13 +295,9 @@ export function DeviceTable() {
     const g = range();
     const picked = rows.slice(g.r1, g.r2 + 1);
     if (!picked.length) return;
-    const drop = picked.filter((x) => x.il === -2);
-    if (drop.length) {
-      const m = new Map(pending);
-      for (const x of drop) m.delete(x.block);
-      setPending(m);
-    }
-    const rest = picked.filter((x) => x.il !== -2 || x.first);
+    if (picked.some((x) => x.il === -2)) setIlDraft(undefined);
+    // a new interlock on a device without any shares its first row: Delete cancels the new interlock, not the device
+    const rest = picked.filter((x) => x.il !== -2);
     if (!rest.length) return;
     const r = deleteDeviceRows(project, rest);
     if (r.project === project) return;
@@ -370,8 +356,9 @@ export function DeviceTable() {
   };
   const addInterlockRow = () => {
     if (!row) return;
-    setPending(new Map(pending).set(row.block, {}));
-    notify(`New interlock for ${row.block}: choose the action it holds and write what must be true (yellow).`);
+    setIlDraft({ block: row.block, action: "", device: "", state: "", onBlocked: "wait" });
+    select({ kind: "block", id: row.block });
+    notify(`New interlock for ${row.block}: fill it in in the side panel (yellow).`);
   };
 
   // ---- column widths (saved with the file) and frozen columns
@@ -491,16 +478,10 @@ export function DeviceTable() {
           {v}
         </span>
       );
-    if (k === "requires" && v)
-      return r.complex ? (
-        <span className="complex" title={`${v}\nUses positions, distances or mixed and / or: edit it in the side panel`}>
-          {underline(v)}
-        </span>
-      ) : (
-        underline(v)
-      );
+    if (k === "requires" && r.il === -2) return <span className="new-il">{v}</span>;
+    if (k === "requires" && v) return <span title={`${v}\n(edit in the side panel)`}>{underline(v)}</span>;
     if (k === "action" && r.whenTarget)
-      return <span className="complex" title="Only for moves into this range (edit in the side panel)">{`${v} (${r.whenTarget})`}</span>;
+      return <span title="Only for moves into this range (edit in the side panel)">{`${v} (${r.whenTarget})`}</span>;
     if (k === "settings" && v) return <span title={`${v}\n(edit in the side panel)`}>{v}</span>;
     return v;
   };
@@ -599,9 +580,7 @@ export function DeviceTable() {
                     inRange(ri, ci) && anchor ? "sel" : "",
                     editable(r, k) ? "" : "ro",
                     na ? "na" : "",
-                    !na && (k === "settings" || k === "type" || (k === "requires" && r.complex) || (k === "action" && !!r.whenTarget))
-                      ? "calc"
-                      : "",
+                    !na && (k === "settings" || k === "type" || (INTERLOCK_KEYS.includes(k) && r.il >= 0)) ? "calc" : "",
                     badText ? "bad" : "",
                     !isCur && isMatch(r, k) ? "match" : "",
                     k,

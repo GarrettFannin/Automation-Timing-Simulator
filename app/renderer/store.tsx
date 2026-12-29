@@ -48,6 +48,18 @@ export const MACHINE = "__machine";
 /** Asks for the machine overview even when there are no subsystems yet (from the + Subsystem button). */
 export const MACHINE_OPEN = "__machine_open";
 
+/**
+ * A new interlock being filled in, in the side panel. Not in the file until its action and its first condition
+ * (a device and a state) are chosen; the device table shows it as a yellow row meanwhile. One at a time.
+ */
+export interface InterlockDraft {
+  block: string;
+  action: string;
+  device: string;
+  state: string;
+  onBlocked: "wait" | "fault";
+}
+
 export interface Store {
   env: AppEnv;
   project: ProjectFile;
@@ -84,6 +96,8 @@ export interface Store {
   selectOnly: (nodeIds: string[], primary: Selection) => void;
   /** Changes on every clearSelection / selectOnly; the diagrams apply onlyIds. */
   only: { n: number; ids: string[]; at: number };
+  ilDraft?: InterlockDraft;
+  setIlDraft: (d: InterlockDraft | undefined) => void;
 }
 
 const Ctx = createContext<Store | undefined>(undefined);
@@ -110,6 +124,7 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
   const [message, setMessage] = useState<Store["message"]>();
   const [scopeRaw, setScope] = useState<string>(MACHINE);
   const [clip, setClip] = useState<Clip | undefined>();
+  const [ilDraftRaw, setIlDraft] = useState<InterlockDraft | undefined>();
   const [only, setOnly] = useState<{ n: number; ids: string[]; at: number }>({ n: 0, ids: [], at: 0 });
   const selectOnly = useCallback((ids: string[], primary: Selection) => {
     select(primary);
@@ -141,6 +156,7 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
     setScope(MACHINE);
     setDocId((n) => n + 1);
     setMessage(undefined);
+    setIlDraft(undefined);
   }, []);
 
   const markSaved = useCallback((p: string, text: string) => {
@@ -148,21 +164,27 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
     setSavedText(text);
   }, []);
 
-  const undo = useCallback(() => setHist((h) => (h.past.length ? { past: h.past.slice(0, -1), present: h.past[h.past.length - 1]!, future: [h.present, ...h.future] } : h)), []);
-  const redo = useCallback(() => setHist((h) => (h.future.length ? { past: [...h.past, h.present], present: h.future[0]!, future: h.future.slice(1) } : h)), []);
+  const undo = useCallback(
+    () =>
+      setHist((h) =>
+        h.past.length ? { past: h.past.slice(0, -1), present: h.past[h.past.length - 1]!, future: [h.present, ...h.future] } : h,
+      ),
+    [],
+  );
+  const redo = useCallback(
+    () => setHist((h) => (h.future.length ? { past: [...h.past, h.present], present: h.future[0]!, future: h.future.slice(1) } : h)),
+    [],
+  );
 
   const project = hist.present;
   const dirty = useMemo(() => projectToYaml(project) !== savedText, [project, savedText]);
   const def = useCallback((t: string) => definitionFor(env.library, t), [env.library]);
   // the scope always names something that exists
   const subs = project.subsystems ?? [];
-  const scope = !subs.length
-    ? scopeRaw === MACHINE_OPEN
-      ? MACHINE
-      : ""
-    : subs.some((x) => x.id === scopeRaw)
-      ? scopeRaw
-      : MACHINE;
+  const scope = !subs.length ? (scopeRaw === MACHINE_OPEN ? MACHINE : "") : subs.some((x) => x.id === scopeRaw) ? scopeRaw : MACHINE;
+
+  // a draft for a device that is gone (deleted, renamed, undone) is dropped
+  const ilDraft = ilDraftRaw && project.blocks.some((b) => b.id === ilDraftRaw.block) ? ilDraftRaw : undefined;
 
   const store: Store = {
     env,
@@ -189,6 +211,8 @@ export function StoreProvider(props: { env: AppEnv; initial: ProjectFile; childr
     clearSelection,
     selectOnly,
     only,
+    ilDraft,
+    setIlDraft,
   };
   return <Ctx.Provider value={store}>{props.children}</Ctx.Provider>;
 }

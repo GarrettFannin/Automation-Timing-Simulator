@@ -39,15 +39,30 @@ export const DEV_COLUMNS: DevColumn[] = [
     px: 260,
     hint: "The device's own settings (they differ by type): edit them in the side panel",
   },
-  { key: "action", title: "Interlock: holds", device: false, px: 110, hint: "The action the interlock holds back" },
+  {
+    key: "action",
+    title: "Interlock: holds",
+    device: false,
+    readOnly: true,
+    px: 110,
+    hint: "The action the interlock holds back (edit in the side panel)",
+  },
   {
     key: "requires",
     title: "Until",
     device: false,
+    readOnly: true,
     px: 300,
-    hint: 'What must be true for the action to start, e.g. "ClampL is extended and ClampR is extended", "not signal Estop"',
+    hint: "What must be true for the action to start (edit in the side panel)",
   },
-  { key: "onBlocked", title: "If blocked", device: false, px: 80, hint: "wait: the action waits; fault: the run stops with a fault" },
+  {
+    key: "onBlocked",
+    title: "If blocked",
+    device: false,
+    readOnly: true,
+    px: 80,
+    hint: "wait: the action waits; fault: the run stops with a fault (edit in the side panel)",
+  },
 ];
 export const devColumn = (k: DevKey) => DEV_COLUMNS.find((c) => c.key === k)!;
 
@@ -168,7 +183,8 @@ export function deviceRows(project: ProjectFile, library: BlockLibrary, ids?: st
     const blank = Object.fromEntries(Object.keys(dev).map((k) => [k, ""])) as Record<DevKey, string>;
     const ils = b.interlocks ?? [];
     const axis = !!def?.axis;
-    if (!ils.length) rows.push({ block: b.id, first: true, il: -1, complex: false, axis, ...(def ? { cat: def.category } : {}), cells: dev });
+    if (!ils.length)
+      rows.push({ block: b.id, first: true, il: -1, complex: false, axis, ...(def ? { cat: def.category } : {}), cells: dev });
     ils.forEach((il, i) => {
       const txt = requiresText(il.requires);
       const wt = il.whenTarget
@@ -211,7 +227,7 @@ export function setDeviceCell(
   text: string,
 ): { project: ProjectFile; error?: string; renamedTo?: string } {
   const value = text.trim();
-  if (devColumn(key).readOnly) return { project };
+  if (key === "type" || key === "settings") return { project };
   const b0 = project.blocks.find((x) => x.id === blockId);
   if (!b0) return { project, error: `No device "${blockId}".` };
   if (key === "id") {

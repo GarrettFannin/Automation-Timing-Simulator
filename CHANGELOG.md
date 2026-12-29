@@ -2,6 +2,19 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.04
+
+No change to files or results.
+
+- Interlocks are entered and changed only in the side panel. The device table's Interlock: holds, Until and If
+  blocked columns are shown (dark grey), not typed, so the table, side panel and diagram always agree.
+- Device table: the cursor on an interlock row scrolls the side panel to that interlock and outlines it. Picking an
+  interlock line on the diagram puts the table's cursor on its row.
+- **+ Interlock** (table and side panel) starts a new interlock in the side panel with nothing filled in (yellow);
+  the table shows it as a yellow row. It is added once its action, a device and a state are chosen. Before, the
+  table's new row was not seen by the side panel, and the side panel filled in a device and state by itself.
+- Drawing a line from one device to another on the diagram starts the same new interlock, with that device chosen.
+
 ## 00.24.03
 
 Display only.

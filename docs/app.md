@@ -148,11 +148,14 @@ and rules are edited in the app.
 design. Each device has one row: Device, Type, Subsystem and Shared (machines with subsystems), Description,
 Positions (axes: `home=0; work=2500`), and a read-only **Settings** summary. Its own settings differ by type and
 are edited in the side panel, which shows the device under the cursor. Interlocks follow, one per row: the action
-it holds, **Until** (typed like Starts when: `ClampL is extended and ClampR is extended`, `Door is not open`,
-`signal Guard_ok`; positions and distances are edited in the side panel) and **If blocked** (wait or fault).
+it holds, **Until** and **If blocked** (wait or fault). These are shown, not typed: interlocks are entered and
+changed only in the side panel, so the table, the side panel and the diagram always agree. With the cursor on an
+interlock row the side panel scrolls to that interlock and outlines it.
 
 **+ Device** adds a device of the type chosen next to it, with the company defaults and no name yet (yellow).
-**+ Interlock** adds an empty interlock row, added once its action and condition are given. **Delete** removes
+**+ Interlock** starts a new interlock in the side panel, with nothing filled in (yellow); the table shows it as a
+yellow row until it is complete. It goes into the file once its action, a device and that device's state are
+chosen; then add more conditions (and / or, positions, distances) in its box. × cancels it. **Delete** removes
 what is on the selected rows: a device's first row is the device, with its interlocks; other rows one interlock.
 Colours, keys, Show matches and column widths work as in the step table.
 
@@ -280,10 +283,10 @@ Deleting the last subsystem turns the machine back into one sequence and keeps i
   default is shown in orange with the default and a **use it** link: nothing is ever changed automatically.
   Axis devices also have named positions and a start position.
 - **Draw a line** from a device's (or signal's) right-hand dot:
-  - **to another device** → adds an **interlock** on it: its first action waits until the source device is in its
-    start state (or the signal is true). Pick the action, which targets it applies to (axes: *for every target*, or *when its target is above / below* a
-    line), the state, and wait / fault in the
-    panel. Interlocks default to **wait**.
+  - **to another device** → starts a new **interlock** on it in the side panel, waiting on the source device:
+    choose the action and the state (yellow until chosen). Then pick which targets it applies to (axes: *for
+    every target*, or *when its target is above / below* a line) and wait / fault. Interlocks default to **wait**.
+    From a signal, the interlock is added at once: its first action waits until the signal is true.
   - **to a signal** → the signal also needs that device state (AND). Switch to OR in the panel.
   - **to a rule** → adds that device state to the rule.
 - Line colours: orange = interlock (wait), red = interlock (fault), teal = signal logic, red dashed = rule.
