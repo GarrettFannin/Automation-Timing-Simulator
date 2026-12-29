@@ -114,10 +114,12 @@ export function routeOne(line: RouteLine, a: Box, b: Box, others: Box[], out = 0
   }
   const candidates: Pt[][] = [];
   // straight down (with one jog in the gap above the target) when nothing is in the way
-  const ym = clearAbove(T.y - CLEAR - lane / 2, S.x, T.x, others);
+  const ym = clearAbove(T.y - CLEAR - 6 - lane / 2, S.x, T.x, others);
   if (ym > S.y) candidates.push(tidy([S, { x: S.x, y: ym }, { x: T.x, y: ym }, T]));
   // down a gap beside the target's column, or beside the source's column
-  const gaps = [b.x - CLEAR - 6, b.x + b.w + CLEAR + 6, a.x - CLEAR - 6, a.x + a.w + CLEAR + 6];
+  // every run keeps at least CLEAR from the boxes beside it, whatever its lane (-12..12), so a selected box's
+  // outline never covers it
+  const gaps = [b.x - CLEAR - 12, b.x + b.w + CLEAR + 12, a.x - CLEAR - 12, a.x + a.w + CLEAR + 12];
   for (const g of gaps) {
     const cx = g + lane;
     const y1 = clearBelow(S.y + CLEAR + lane / 2 + 6, S.x, cx, others);

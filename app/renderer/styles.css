@@ -391,7 +391,8 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 .st-match-note { color: #1d4ed8; white-space: nowrap; }
 .node.match-mark { outline: 2px dashed #2f6fd6; outline-offset: 3px; }
 /* the selection: a bold solid blue box, like the dashed match marks but solid (also when the table is not focused) */
-.node.sel, .node.sel.match-mark { outline: 6px solid #2f6fd6; outline-offset: 3px; }
+/* inside the box, so lines running past it or into it are never covered */
+.node.sel, .node.sel.match-mark { outline: 6px solid #2f6fd6; outline-offset: -6px; }
 .st-scroll td.cur, .st-scroll td.cur.match { outline: 3px solid #2f6fd6 !important; outline-offset: -3px; }
 
 /* dark hand with a white rim: Windows' white grab hand disappears over the white boxes */
@@ -403,3 +404,5 @@ label.check { display: flex; gap: 6px; align-items: flex-start; cursor: pointer;
 /* rows picked with Ctrl / Shift (several steps or devices): tinted, like the boxes selected on the chart */
 .st-scroll tr.picked td:not(.na) { box-shadow: inset 0 0 0 999px rgba(47, 111, 214, 0.16); }
 .st-scroll tr.picked td.id, .st-scroll tr.picked td.no { font-weight: 600; }
+/* scrolling a row or cell into view keeps it clear of the sticky header row (and of the frozen columns: inline) */
+.st-scroll tbody tr, .st-scroll tbody td { scroll-margin-top: 34px; }

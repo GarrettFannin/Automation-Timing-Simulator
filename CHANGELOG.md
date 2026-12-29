@@ -2,6 +2,30 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.10
+
+No change to files or results.
+
+- Lines join the boxes again (00.24.09 stopped them short of a selected box). Instead, the selected box's thick
+  outline is drawn inside the box, so it never covers a line.
+- Line routing: a line running along a box stays at least 10 px from it in every lane (lines in a shared gap could
+  come within 4 px). Arrange may pick slightly different layouts.
+
+## 00.24.09
+
+No change to files or results.
+
+- Step chart, device diagram and machine overview: lines stop short of a selected box (17 px, plus the arrowhead),
+  so its thick outline no longer covers their ends; the gap still shows at half zoom. Other boxes are unchanged.
+
+## 00.24.08
+
+No change to files or results.
+
+- Step table and device table: a row scrolled into view (picked on the chart, arrow keys) is no longer hidden under
+  the header row, so the first row (e.g. Carriage_3) shows; a cell scrolled into view sideways is no longer hidden
+  under the frozen columns.
+
 ## 00.24.07
 
 No change to files or results.

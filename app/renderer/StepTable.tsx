@@ -502,7 +502,12 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
   // the first three columns stay in place when the table scrolls left and right
   const FROZEN = 3;
   const frozenStyle = (ci: number): React.CSSProperties | undefined => {
-    if (ci >= FROZEN) return undefined;
+    if (ci >= FROZEN) {
+      // scrolled into view to the right of the frozen columns, not under them
+      let frozen = 0;
+      for (let i = 0; i < FROZEN && i < cols.length; i++) frozen += widthOf(cols[i]!);
+      return { scrollMarginLeft: frozen + 4 };
+    }
     let left = 0;
     for (let i = 0; i < ci; i++) left += widthOf(cols[i]!);
     return { position: "sticky", left };
