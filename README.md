@@ -5,7 +5,7 @@ finding the bottleneck, and catching logic errors before the machine is built. A
 **function blocks** (devices: pneumatic cylinders, servo axes, operators, robots and task resources, processes) and
 **steps** (what happens for each part, with conditions on device states, positions and other steps).
 
-**Current state: phases 1-4 (v00.24.10).** A Windows app to build a machine with boxes and lines (step chart
+**Current state: phases 1-4 (v00.24.11).** A Windows app to build a machine with boxes and lines (step chart
 and device diagram), live problem checking, and Run (F5) for cycle time (best / typical / worst), parts per hour,
 waiting, interlock holds, deadlocks and collisions, what to speed up, which uncertain values matter, the spread,
 and timing bars with a bit chart and a time cursor. Station templates. The same results from the command line.
@@ -19,7 +19,8 @@ See [docs/app.md](docs/app.md).
 | `build/` | The app icon (`icon.ico`, the TOASE logo "O") used by the installer build; `make_icon.py` redraws it. |
 | `blocks/` | Block library. One YAML file per block type and version. The editor draws each block from its file. |
 | `config/defaults.yaml` | Company default times (PLC scan, valve response, debounce, …). **Placeholder values for now.** |
-| `samples/` | Example machines (`*.atsproj.yaml`), also under *Examples…* in the app. |
+| `samples/` | What *Examples…* in the app offers: the manual `building-machines-manual.html` (also Help → Manual) and its two example machines. |
+| `tests/fixtures/` | Machines used by the tests and the command-line examples (not shipped with the app). |
 | `templates/` | Station templates that come with the app. |
 | `src/` | TypeScript source: file schemas, loading, checking, version rules. |
 | `tests/` | Automated tests (`npm test`). |
@@ -46,9 +47,9 @@ All free, no Visual Studio needed.
 npm run app         # build and open the app
 npm run dist        # build the Windows installer into release\  (on a Windows PC)
 npm run check       # typecheck + all tests + check the sample projects. Run before every commit.
-npm run simulate -- samples/tackup-swing-arms.atsproj.yaml   # simulate a machine (logic checks included)
-npm run logic -- samples/tackup-deadlock.atsproj.yaml        # logic checks only
-npm run report -- samples/tackup-swing-arms.atsproj.yaml     # HTML report (open the .html file in a browser)
+npm run simulate -- tests/fixtures/tackup-swing-arms.atsproj.yaml   # simulate a machine (logic checks included)
+npm run logic -- tests/fixtures/tackup-deadlock.atsproj.yaml        # logic checks only
+npm run report -- tests/fixtures/tackup-swing-arms.atsproj.yaml     # HTML report (open the .html file in a browser)
 npm test            # tests only
 npm run validate -- path/to/machine.atsproj.yaml   # check a project file
 npm run find-replace -- machine.atsproj.yaml --param sensor_debounce   # find (and, with --set / --apply, change) values

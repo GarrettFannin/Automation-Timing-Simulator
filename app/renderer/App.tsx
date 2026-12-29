@@ -243,15 +243,29 @@ export function App() {
   };
 
   const openSample = async () => {
-    if (!(await confirmDiscard())) return;
     const samples = await env.api.listSamples();
+    const MANUAL = "__manual";
+    // the manual first (it walks through both example machines), then the machines, by their names
+    const nameOf = (s: { path: string; text: string }) =>
+      /^name:\s*(.+)$/m
+        .exec(s.text)?.[1]
+        ?.replace(/^["']|["']$/g, "")
+        .trim() ?? s.path.split(/[\\/]/).pop()!.replace(".atsproj.yaml", "");
     const r = await ask({
-      title: "Open an example machine",
-      choices: samples.map((s) => ({ label: s.path.split(/[\\/]/).pop()!.replace(".atsproj.yaml", ""), value: s.path })),
+      title: "Examples",
+      body: "The manual opens in your web browser. It builds the two example machines step by step.",
+      choices: [
+        { label: "📘 Manual: building machines (small machine, subsystems, buffers and permissions)", value: MANUAL },
+        ...samples.map((s) => ({ label: nameOf(s), value: s.path })),
+      ],
       buttons: [{ label: "Cancel", value: "cancel" }],
     });
+    if (r.button === MANUAL) {
+      await env.api.openManual();
+      return;
+    }
     const s = samples.find((x) => x.path === r.button);
-    if (s) await openText(s.path, s.text);
+    if (s && (await confirmDiscard())) await openText(s.path, s.text);
   };
 
   const newMachine = async () => {

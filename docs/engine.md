@@ -1,7 +1,7 @@
 # How the simulation works
 
 ```
-npm run simulate -- samples/tackup-swing-arms.atsproj.yaml
+npm run simulate -- tests/fixtures/tackup-swing-arms.atsproj.yaml
 npm run simulate -- machine.atsproj.yaml --parts 20
 npm run simulate -- machine.atsproj.yaml --json results.json
 ```

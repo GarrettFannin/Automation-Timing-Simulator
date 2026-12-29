@@ -2,7 +2,7 @@
  * Simulate a machine and write an HTML report you can open in any browser (no internet needed):
  * results, problems, timing bars, bit chart with a time cursor, what to speed up, sensitivity, spread.
  *
- *   npm run report -- samples/tackup-swing-arms.atsproj.yaml
+ *   npm run report -- tests/fixtures/tackup-swing-arms.atsproj.yaml
  *   npm run report -- machine.atsproj.yaml --out reports/machine.html --samples 500
  */
 import { mkdirSync, writeFileSync } from "node:fs";

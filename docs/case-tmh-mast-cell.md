@@ -1,7 +1,7 @@
 # Case study: TMH mast tilt-knuckle weld cell
 
 The first real machine built in the simulator, to test how usable the app is on a cell the company has built.
-The example file is `samples/tmh-mast-cell.atsproj.yaml` (Examples… in the app).
+The example file is `tests/fixtures/tmh-mast-cell.atsproj.yaml` (a test fixture; not shipped with the app).
 
 ## Source
 
@@ -35,7 +35,7 @@ kit run while the kit before is welded, so cycles overlap. Waits on the kit befo
 | Start of every activity in a steady kit | | same to 0.05 s, except two zero-time "RB1 clear" markers (about 1.2 s later, no effect on anything after them) |
 | Bottleneck | weld cell (pin cell 108 s) | weld cell; What to speed up puts the LH arc first (-3.8 s for 10 %) |
 
-A second file, `samples/tmh-mast-cell-program-changes.atsproj.yaml`, has the study's **Program changes** (RB1
+A second file, `tests/fixtures/tmh-mast-cell-program-changes.atsproj.yaml`, has the study's **Program changes** (RB1
 poised above Pitch 2, one camera job per pallet, RH pick when the LH TK is out of the pick area, pre-pick
 pictures during the tool change):
 
@@ -62,7 +62,7 @@ the buffer at the start last the whole 30-kit run, so the file shows the cell al
 
 ## The same cell by subsystem (00.22)
 
-`samples/tmh-mast-cell-subsystems.atsproj.yaml` (and `-program-changes`) holds the same activities and times split
+`tests/fixtures/tmh-mast-cell-subsystems.atsproj.yaml` (and `-program-changes`) holds the same activities and times split
 into six subsystems, each small enough to read on one screen:
 
 | Subsystem | Steps | Devices |

@@ -2,7 +2,7 @@
  * Check a machine's logic without simulating: deadlock loops, steps that can never start,
  * interlocks that hold forever, rules no interlock protects, wrong-state commands, unused blocks.
  *
- *   npm run logic -- samples/tackup-deadlock.atsproj.yaml
+ *   npm run logic -- tests/fixtures/tackup-deadlock.atsproj.yaml
  */
 import { formatIssues, hasErrors } from "../issues.js";
 import { loadProject } from "../load.js";

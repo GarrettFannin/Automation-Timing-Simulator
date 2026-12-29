@@ -62,9 +62,23 @@ function buildMenu() {
     { label: "Simulate", submenu: [{ label: "Run", accelerator: "F5", click: () => send("run") }] },
     {
       label: "View",
-      submenu: [{ role: "reload" }, { role: "toggleDevTools" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }],
+      submenu: [
+        { role: "reload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+      ],
     },
-    { label: "Help", submenu: [{ label: "About", click: () => send("about") }] },
+    {
+      label: "Help",
+      submenu: [
+        { label: "Manual: building machines", click: () => openManual() },
+        { type: "separator" },
+        { label: "About", click: () => send("about") },
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -122,12 +136,29 @@ ipcMain.handle("saveProject", async (_e, path: string | undefined, text: string,
   return target;
 });
 
+/** The manual, next to the example machines; opened in the user's web browser. */
+const MANUAL = "building-machines-manual.html";
+function openManual() {
+  const file = join(resourceRoot, "samples", MANUAL);
+  if (existsSync(file)) void shell.openPath(file);
+  else void dialog.showMessageBox({ type: "warning", message: `The manual was not found (${file}).` });
+}
+ipcMain.handle("openManual", () => openManual());
+
+/** The examples to offer: those listed in samples/examples.json (others in the folder are ignored), else all. */
+function exampleList(dir: string): string[] {
+  try {
+    const m = JSON.parse(readFileSync(join(dir, "examples.json"), "utf8")) as { machines?: string[] };
+    if (Array.isArray(m.machines)) return m.machines.filter((f) => existsSync(join(dir, f)));
+  } catch {
+    /* no list: every machine in the folder */
+  }
+  return readdirSync(dir).filter((f) => f.endsWith(".atsproj.yaml"));
+}
 ipcMain.handle("listSamples", (): OpenedFile[] => {
   const dir = join(resourceRoot, "samples");
   if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => f.endsWith(".atsproj.yaml"))
-    .map((f) => ({ path: join(dir, f), text: readFileSync(join(dir, f), "utf8") }));
+  return exampleList(dir).map((f) => ({ path: join(dir, f), text: readFileSync(join(dir, f), "utf8") }));
 });
 
 ipcMain.handle("listTemplates", (): TemplateEntry[] => {
@@ -150,7 +181,10 @@ ipcMain.handle("saveTemplate", (_e, name: string, text: string) => {
 });
 
 ipcMain.handle("saveReport", async (_e, html: string, suggestedName: string) => {
-  const r = await dialog.showSaveDialog(win!, { filters: [{ name: "Web page", extensions: ["html"] }], defaultPath: `${suggestedName}.report.html` });
+  const r = await dialog.showSaveDialog(win!, {
+    filters: [{ name: "Web page", extensions: ["html"] }],
+    defaultPath: `${suggestedName}.report.html`,
+  });
   if (r.canceled || !r.filePath) return undefined;
   writeFileSync(r.filePath, html, "utf8");
   shell.openPath(r.filePath);

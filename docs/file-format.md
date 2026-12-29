@@ -14,7 +14,7 @@ Its main parts:
 
 Steps say what the sequence wants. Interlocks say what the hardware allows. Rules say what must never happen.
 
-See `samples/tackup-swing-arms.atsproj.yaml` for a complete example.
+See `tests/fixtures/tackup-swing-arms.atsproj.yaml` for a complete example.
 
 ## Header and PLC timing
 
@@ -331,7 +331,7 @@ steps:
   cycle of the subsystem with the Part complete step. Each subsystem runs enough cycles for the parts asked for.
 - Results add, per subsystem, its own cycle time without waiting at buffers (the longest per part is the
   bottleneck) and its share of time working, starved and blocked; and per buffer its average and highest level.
-- One file holds all subsystems. `samples/tmh-mast-cell-subsystems.atsproj.yaml` is a real cell split into six
+- One file holds all subsystems. `tests/fixtures/tmh-mast-cell-subsystems.atsproj.yaml` is a real cell split into six
   subsystems (pin cell, infeed, rail handler, knuckle supply, LH and RH weld stations); it gives the same cycle
   time as the one-sequence `tmh-mast-cell` sample.
 

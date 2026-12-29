@@ -5,11 +5,11 @@ import { ROOT } from "../src/appInfo.js";
 import { loadBlockLibrary, loadDefaults } from "../src/load.js";
 import { ProjectFile } from "../src/schema/project.js";
 
-export const APP = "00.24.10";
+export const APP = "00.24.11";
 export const library = loadBlockLibrary(join(ROOT, "blocks"));
 export const config = loadDefaults(join(ROOT, "config", "defaults.yaml")).config!;
 
-export const sampleText = (name: string) => readFileSync(join(ROOT, "samples", `${name}.atsproj.yaml`), "utf8");
+export const sampleText = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", `${name}.atsproj.yaml`), "utf8");
 
 /** A fresh, parsed copy of a sample project that a test can change. */
 export function sample(name: string): ProjectFile {

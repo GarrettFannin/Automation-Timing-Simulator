@@ -2,6 +2,18 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.24.11
+
+No change to files or results.
+
+- **Examples…** now offers the manual *Building machines in the Automation Timing Simulator* (opens in your web
+  browser; also Help → Manual) and its two example machines: a small weld fixture, and a load station, robot weld
+  cell and unload station joined by two conveyors and two permissions.
+- The earlier examples (Tack Up, clamp-slide, weld line, TMH mast cell…) are no longer shipped with the app. They
+  moved to `tests/fixtures/`, where the tests and the command-line examples use them.
+- `samples/examples.json` lists what Examples… shows; other files left in `samples/` (say from copying a new
+  version over an old folder) are ignored.
+
 ## 00.24.10
 
 No change to files or results.

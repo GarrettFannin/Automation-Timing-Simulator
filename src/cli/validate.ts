@@ -2,7 +2,7 @@
  * Check block definitions, the company defaults and (optionally) project files.
  *
  *   npm run validate                                  -> blocks + config only
- *   npm run validate -- samples/two-hand-clamp.atsproj.yaml
+ *   npm run validate -- tests/fixtures/two-hand-clamp.atsproj.yaml
  */
 import { join } from "node:path";
 import { ROOT, appVersion } from "../appInfo.js";

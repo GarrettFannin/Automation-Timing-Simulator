@@ -12,7 +12,7 @@ code as the command-line tools, so results are identical.
 
 | Area | What it is for |
 |---|---|
-| Toolbar | New, Open, Examples, Save, Undo / Redo, **Run (F5)** |
+| Toolbar | New, Open, **Examples** (the manual *Building machines* and its two example machines), Save, Undo / Redo, **Run (F5)** |
 | Left: Add | + Step, + Signal (AND/OR logic), + Rule (must never happen), then one button per block type in the library, by category |
 | Left: Templates | Save selected steps as a station template; insert a template |
 | Middle: **Step chart** | What the machine does for each part: one box per step, lines for "waits for" |

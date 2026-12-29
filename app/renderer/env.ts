@@ -33,9 +33,23 @@ export async function loadEnv(): Promise<AppEnv> {
 // Lets the window run in an ordinary browser with the repo's blocks, defaults and samples,
 // so it can be developed and tested without the desktop app. Files are kept in memory.
 
-const blockFiles = import.meta.glob("../../blocks/**/*.block.yaml", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-const configFiles = import.meta.glob("../../config/defaults.yaml", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-const sampleFiles = import.meta.glob("../../samples/*.atsproj.yaml", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const blockFiles = import.meta.glob("../../blocks/**/*.block.yaml", { query: "?raw", import: "default", eager: true }) as Record<
+  string,
+  string
+>;
+const configFiles = import.meta.glob("../../config/defaults.yaml", { query: "?raw", import: "default", eager: true }) as Record<
+  string,
+  string
+>;
+const sampleFiles = import.meta.glob("../../samples/*.atsproj.yaml", { query: "?raw", import: "default", eager: true }) as Record<
+  string,
+  string
+>;
+const manualFiles = import.meta.glob("../../samples/*.html", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const exampleIndex = import.meta.glob("../../samples/examples.json", { import: "default", eager: true }) as Record<
+  string,
+  { machines?: string[] }
+>;
 const pkgFiles = import.meta.glob("../../package.json", { import: "default", eager: true }) as Record<string, { appVersion: string }>;
 
 declare global {
@@ -77,7 +91,15 @@ function browserApi(): AtsApi {
       return target;
     },
     async listSamples() {
-      return Object.entries(sampleFiles).map(([path, text]) => ({ path, text }));
+      const listed = Object.values(exampleIndex)[0]?.machines;
+      const all = Object.entries(sampleFiles).map(([path, text]) => ({ path, text }));
+      if (!listed) return all;
+      return listed.flatMap((f) => all.filter((x) => x.path.endsWith(`/${f}`)));
+    },
+    async openManual() {
+      const html = Object.values(manualFiles)[0];
+      if (!html) return;
+      window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
     },
     async listTemplates() {
       return templates;
@@ -97,7 +119,9 @@ function browserApi(): AtsApi {
       sheets[path] = data;
       // in a plain browser: download it
       try {
-        const url = URL.createObjectURL(new Blob([data as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+        const url = URL.createObjectURL(
+          new Blob([data as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+        );
         const a = Object.assign(document.createElement("a"), { href: url, download: `${suggestedName}.steps.xlsx` });
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);

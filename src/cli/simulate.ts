@@ -1,7 +1,7 @@
 /**
  * Simulate a machine and print cycle time, part time, waiting and busy share.
  *
- *   npm run simulate -- samples/tackup-swing-arms.atsproj.yaml
+ *   npm run simulate -- tests/fixtures/tackup-swing-arms.atsproj.yaml
  *   npm run simulate -- machine.atsproj.yaml --parts 20               (or --cycles 10)
  *   npm run simulate -- machine.atsproj.yaml --json results.json     (full results incl. trace, for charts)
  *   npm run simulate -- machine.atsproj.yaml --samples 1000          (more random runs for the spread)
