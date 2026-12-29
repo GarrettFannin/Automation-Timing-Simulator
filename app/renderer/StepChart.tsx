@@ -47,6 +47,8 @@ type StepNodeData = {
   /** the run's numbers are from before the last edit */
   stale: boolean;
   collapsed: boolean;
+  /** shows the step or device selected elsewhere (dashed outline) */
+  match?: boolean;
 };
 type ActRow = {
   cat: string;
@@ -73,7 +75,7 @@ function StepBox({ data, selected }: NodeProps<StepNode>) {
   const put = step.putsInto && handoff(step.putsInto);
   return (
     <div
-      className={`node step ${parts ? "part-complete" : ""} ${partsDefault ? "default" : ""} ${loads ? "part-loaded" : ""} ${loadsDefault ? "load-default" : ""} ${selected ? "sel" : ""}`}
+      className={`node step ${parts ? "part-complete" : ""} ${partsDefault ? "default" : ""} ${loads ? "part-loaded" : ""} ${loadsDefault ? "load-default" : ""} ${selected ? "sel" : ""} ${data.match ? "match-mark" : ""}`}
       data-testid={`step-${step.id}`}
     >
       <Handle type="target" position={Position.Top} />
@@ -246,6 +248,30 @@ const secs = (ms: number) => `${ms >= 10000 ? Math.round(ms / 1000) : ms >= 100 
 
 export function StepChart(props: { onSelectionIds: (ids: string[]) => void; timings?: TableTimings; collapsed?: boolean }) {
   const { project, update, select, selection, notify, scope, docId, def } = useStore();
+  // matches: from the step table while it is open (the cell under its cursor), else from the selection
+  const [tableMatch, setTableMatch] = useState<{ kind: string; ids: string[] } | null>(null);
+  useEffect(() => {
+    const h = (e: Event) => setTableMatch((e as CustomEvent).detail);
+    window.addEventListener("ats:match", h);
+    return () => window.removeEventListener("ats:match", h);
+  }, []);
+  const showMatches = (() => {
+    try {
+      return localStorage.getItem("ats.matches") !== "0";
+    } catch {
+      return true;
+    }
+  })();
+  const match =
+    tableMatch ??
+    (!showMatches
+      ? null
+      : selection.kind === "step"
+        ? { kind: "step", ids: [selection.id] }
+        : selection.kind === "block"
+          ? { kind: "device", ids: [selection.id] }
+          : null);
+  const matchKey = match ? `${match.kind}:${match.ids.join(",")}` : "";
   // remember where the chart is looking, to place new steps and to come back to the same view
   const rf = useReactFlow();
   const [restore] = useState(() => {
@@ -366,6 +392,16 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void; timi
         };
       });
       const total = tm?.doneMs !== undefined ? secs(tm.doneMs - tm.startMs) : undefined;
+      // this step shows the matched step or device: it is it, uses it, or waits for it
+      const words = new Set(
+        (JSON.stringify([s.startWhen ?? null, s.completesWhen ?? null]).match(/[A-Za-z][A-Za-z0-9_]*/g) ?? []) as string[],
+      );
+      const isMatch =
+        !!match &&
+        match.ids.length > 0 &&
+        (match.kind === "device"
+          ? s.actions.some((c) => match.ids.includes(callTarget(c).block)) || match.ids.some((id) => words.has(id))
+          : (match.ids.includes(s.id) && !(selection.kind === "step" && selection.id === s.id)) || match.ids.some((id) => words.has(id)));
       return {
         id: s.id,
         type: "step" as const,
@@ -387,6 +423,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void; timi
           ...(total !== undefined ? { total } : {}),
           stale: !!props.timings?.stale,
           collapsed: !!props.collapsed,
+          match: isMatch,
         },
         selected: selection.kind === "step" && selection.id === s.id,
       };
@@ -427,6 +464,7 @@ export function StepChart(props: { onSelectionIds: (ids: string[]) => void; timi
     props.collapsed,
     project.blocks,
     def,
+    matchKey,
   ]);
   const [nodes, setNodes] = useState<ChartNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well

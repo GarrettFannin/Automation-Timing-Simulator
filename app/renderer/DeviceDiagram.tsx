@@ -24,7 +24,7 @@ import { deviceOwners, deviceUsers } from "../../src/engine/cycle.js";
 import { arrangeDiagram } from "../../src/edit/arrange.js";
 import { routeEdges, routedEdgeTypes } from "./RoutedEdge.js";
 
-type BlockData = { block: BlockInstance; def?: BlockDefinition; foreign?: string };
+type BlockData = { block: BlockInstance; def?: BlockDefinition; foreign?: string; match?: boolean };
 type SignalData = { name: string; text: string };
 type RuleData = { name: string; text: string };
 type DNode = Node<BlockData, "block"> | Node<SignalData, "signal"> | Node<RuleData, "rule">;
@@ -36,7 +36,7 @@ function BlockBox({ data, selected }: NodeProps<Node<BlockData, "block">>) {
   const firstParams = (def?.params ?? []).filter((p) => p.kind !== "bool").slice(0, 3);
   return (
     <div
-      className={`node block cat-${def?.category ?? "Other"} ${selected ? "sel" : ""} ${foreign ? "foreign" : ""}`}
+      className={`node block cat-${def?.category ?? "Other"} ${selected ? "sel" : ""} ${foreign ? "foreign" : ""} ${data.match ? "match-mark" : ""}`}
       data-testid={`block-${block.id}`}
     >
       {foreign && <div className="foreign-banner">belongs to {foreign} (read only here)</div>}
@@ -165,12 +165,36 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
   const signalNames = Object.keys(project.signals).filter((n) => relevant(project.signals[n]!));
   const rightX = Math.max(720, ...blocksShown.map((b) => blockPos(b, project.blocks.indexOf(b)).x + 380));
 
+  // matches: the device under the step table's cursor, or the devices of the selected step (dashed outline)
+  const [tableMatch, setTableMatch] = useState<{ kind: string; ids: string[] } | null>(null);
+  useEffect(() => {
+    const h = (e: Event) => setTableMatch((e as CustomEvent).detail);
+    window.addEventListener("ats:match", h);
+    return () => window.removeEventListener("ats:match", h);
+  }, []);
+  const matchDevices = useMemo(() => {
+    let on = true;
+    try {
+      on = localStorage.getItem("ats.matches") !== "0";
+    } catch {
+      /* default on */
+    }
+    if (tableMatch?.kind === "device") return new Set(tableMatch.ids);
+    if (!on || selection.kind !== "step") return new Set<string>();
+    const st = project.steps.find((x) => x.id === selection.id);
+    return new Set((st?.actions ?? []).map((c) => (typeof c === "string" ? c : c.do).split(".")[0]!));
+  }, [tableMatch, selection, project.steps]);
   const derived: DNode[] = useMemo(() => {
     const ns: DNode[] = blocksShown.map((b) => ({
       id: `blk:${b.id}`,
       type: "block" as const,
       position: blockPos(b, project.blocks.indexOf(b)),
-      data: { block: b, def: def(b.type), ...(shown?.foreign.has(b.id) ? { foreign: shown.foreign.get(b.id) } : {}) },
+      data: {
+        block: b,
+        def: def(b.type),
+        ...(shown?.foreign.has(b.id) ? { foreign: shown.foreign.get(b.id) } : {}),
+        ...(matchDevices.has(b.id) && !(selection.kind === "block" && selection.id === b.id) ? { match: true } : {}),
+      },
       selected: selection.kind === "block" && selection.id === b.id,
     }));
     signalNames.forEach((name, i) =>
@@ -194,7 +218,7 @@ export function DeviceDiagram(props: { onSelectionIds?: (ids: string[]) => void 
         }),
     );
     return ns;
-  }, [project, selection, def, shown]);
+  }, [project, selection, def, shown, matchDevices]);
   const [nodes, setNodes] = useState<DNode[]>(derived);
   // Escape clears the diagram's own (multi-)selection as well
   // keep the diagram's own (multi-)selection; the store's selection only adds a highlight

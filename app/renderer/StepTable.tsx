@@ -394,6 +394,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
       return;
     } else if (k === "Home") setCur((c) => ({ ...c, c: 0 }));
     else if (k === "End") setCur((c) => ({ ...c, c: cols.length - 1 }));
+    else if (k === "F3") jumpMatch(e.shiftKey ? -1 : 1);
     else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       startEdit(k);
     } else return;
@@ -667,6 +668,89 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     return !editable(r, k);
   };
 
+  // ---- matches: the step or device under the cursor, marked where else it appears (dashed outline, underline)
+  const [showMatches, setShowMatches] = useState(() => {
+    try {
+      return localStorage.getItem("ats.matches") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("ats.matches", showMatches ? "1" : "0");
+    } catch {
+      /* not kept */
+    }
+  }, [showMatches]);
+  const stepSet = useMemo(() => new Set(project.steps.map((x) => x.id)), [project.steps]);
+  const blockSet = useMemo(() => new Set(project.blocks.map((x) => x.id)), [project.blocks]);
+  const wordsIn = (text: string) => text.match(/[A-Za-z][A-Za-z0-9_]*/g) ?? [];
+  const match = useMemo((): { kind: "step" | "device"; ids: string[] } | undefined => {
+    if (!showMatches || edit || !row) return undefined;
+    const v = row.cells[key];
+    if (key === "device" && v && blockSet.has(v)) return { kind: "device", ids: [v] };
+    if (key === "id" && row.first && !isUntitled(row.step)) return { kind: "step", ids: [row.step] };
+    if ((key === "startsWhen" || key === "waited") && row.first && v) {
+      const steps = [...new Set(wordsIn(v).filter((w) => stepSet.has(w) && w !== row.step))];
+      if (steps.length) return { kind: "step", ids: steps };
+      const devs = [...new Set(wordsIn(v).filter((w) => blockSet.has(w)))];
+      if (devs.length) return { kind: "device", ids: devs };
+    }
+    return undefined;
+  }, [showMatches, edit, row, key, stepSet, blockSet]);
+  /** Whether a cell shows the matched step or device (not counting the cursor's own cell). */
+  const isMatch = (r: Row, k: ColKey): boolean => {
+    if (!match) return false;
+    const v = r.cells[k];
+    if (!v) return false;
+    if (match.kind === "device" && k === "device") return match.ids.includes(v);
+    if (match.kind === "step" && k === "id") return r.first && match.ids.includes(r.step);
+    if ((k === "startsWhen" || k === "waited") && r.first) return wordsIn(v).some((w) => match.ids.includes(w));
+    return false;
+  };
+  const matchCells = useMemo(() => {
+    const out: { r: number; c: number }[] = [];
+    if (!match) return out;
+    rows.forEach((r, ri) => cols.forEach((k, ci) => isMatch(r, k) && !(ri === r0 && ci === cur.c) && out.push({ r: ri, c: ci })));
+    return out;
+  }, [match, rows, cols, r0, cur.c]);
+  // tell the charts too (they mark the same step or device)
+  useEffect(() => {
+    // while the table is open it decides what is matched ("none": nothing); closed: the charts go by the selection
+    window.dispatchEvent(new CustomEvent("ats:match", { detail: match ?? { kind: "none", ids: [] } }));
+  }, [match?.kind, match?.ids.join(",")]);
+  useEffect(() => () => void window.dispatchEvent(new CustomEvent("ats:match", { detail: null })), []);
+  const jumpMatch = (dir: 1 | -1) => {
+    if (!matchCells.length) return;
+    const pos = (x: { r: number; c: number }) => x.r * 1000 + x.c;
+    const here = r0 * 1000 + cur.c;
+    const next =
+      dir > 0
+        ? (matchCells.find((x) => pos(x) > here) ?? matchCells[0]!)
+        : ([...matchCells].reverse().find((x) => pos(x) < here) ?? matchCells[matchCells.length - 1]!);
+    setAnchor(undefined);
+    setCur(next);
+    setTimeout(
+      () => grid.current?.querySelector(`[data-cell="${next.r}:${next.c}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+      0,
+    );
+  };
+  /** Underlines the matched names inside a text. */
+  const underline = (text: string) => {
+    if (!match) return text;
+    const parts = text.split(/([A-Za-z][A-Za-z0-9_]*)/);
+    return parts.map((p, i) =>
+      match.ids.includes(p) ? (
+        <u key={i} className="match-word">
+          {p}
+        </u>
+      ) : (
+        p
+      ),
+    );
+  };
+
   const display = (r: Row, k: ColKey) => {
     const v = r.cells[k];
     if (k === "id" && isUntitled(r.step)) return null;
@@ -681,7 +765,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     if ((k === "waited" || k === "ran") && v)
       return (
         <span className={timings?.stale ? "stale" : ""} title={v}>
-          {v}
+          {k === "waited" ? underline(v) : v}
         </span>
       );
     if (k === "late" && v) {
@@ -709,7 +793,8 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
         .find((s) => s.subsystem === project.steps[i]!.subsystem);
       return <span className="dflt">{above ? `after ${above.id} (step above)` : "at the start"}</span>;
     }
-    if (k === "startsWhen" && r.complexStart && r.first) return <span className="complex">{v}</span>;
+    if (k === "startsWhen" && r.complexStart && r.first) return <span className="complex">{underline(v)}</span>;
+    if (k === "startsWhen" && match) return underline(v);
     return v;
   };
 
@@ -765,10 +850,25 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
           />{" "}
           Sort by start time
         </label>
+        <label
+          className="st-toggle"
+          title="Mark where else the step or device under the cursor appears (dashed outline; F3 / Shift+F3 jump to them)"
+        >
+          <input type="checkbox" checked={showMatches} onChange={(e) => setShowMatches(e.target.checked)} data-testid="st-matches" /> Show
+          matches
+        </label>
+        {match && (
+          <span className="small st-match-note" data-testid="st-match-note">
+            {match.ids.join(", ")}:{" "}
+            {matchCells.length ? `${matchCells.length} more place${matchCells.length === 1 ? "" : "s"} · F3 next` : "nowhere else"}
+          </span>
+        )}
         {timings?.stale && (
           <span className="warn small">Start / Waited for are from the last run: the machine has changed since. Run again (F5).</span>
         )}
-        <span className="muted small st-help">Type to edit · Enter / Tab to move · Ctrl+C / Ctrl+V with Excel · times in seconds</span>
+        {!match && (
+          <span className="muted small st-help">Type to edit · Enter / Tab to move · Ctrl+C / Ctrl+V with Excel · times in seconds</span>
+        )}
         <span className="grow" />
         <button
           onClick={props.onImport}
@@ -861,6 +961,7 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
                     na ? "na" : "",
                     calc ? "calc" : "",
                     badText ? "bad" : "",
+                    !isCur && isMatch(r, k) ? "match" : "",
                     k,
                   ]
                     .filter(Boolean)

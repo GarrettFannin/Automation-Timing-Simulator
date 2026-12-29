@@ -2,6 +2,19 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.23.11
+
+Display only.
+
+- **Show matches**: the step or device under the step table's cursor is marked wherever else it appears, with a
+  dashed blue outline (names inside Starts when / Waited for are underlined). The toolbar says how many more
+  places there are; **F3 / Shift+F3** jump to the next / previous one. Works on a Device cell, a Step cell, or a
+  Starts when / Waited for cell (the steps, else the devices, it names).
+- The step chart marks the same way the step boxes that use the device or wait for the step (from the table's
+  cursor while the table is open, else from what is selected on the chart). The device diagram marks the device,
+  or the devices of the selected step.
+- A **Show matches** checkbox on the table's toolbar turns it off (kept between sessions).
+
 ## 00.23.10
 
 Display only.

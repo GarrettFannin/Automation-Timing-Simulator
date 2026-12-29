@@ -107,6 +107,12 @@ Step adds an empty step (shown untitled until you type its title), + Action an e
 Action are chosen). Typing a device name that does not exist offers to create it: pick its type, or leave it
 yellow.
 
+**Show matches.** The step or device under the cursor is marked wherever else it appears: a dashed blue
+outline (in Starts when and Waited for, the name is underlined). The toolbar says "Robot: 2 more places · F3
+next"; F3 / Shift+F3 jump to them. The step chart marks the step boxes that use that device or wait for that
+step, and the device diagram the device (or the devices of the selected step). The Show matches checkbox turns it
+off.
+
 **Out of date.** After a change that can affect the results (steps, devices, interlocks, signals, rules,
 subsystems, buffers, PLC timing, run length) the Run button turns amber: "Run ● out of date". Moving boxes,
 column widths and texts (names, descriptions, notes, "does") do not count.
