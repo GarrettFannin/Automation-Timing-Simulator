@@ -111,8 +111,9 @@ yellow.
 subsystems, buffers, PLC timing, run length) the Run button turns amber: "Run ● out of date". Moving boxes,
 column widths and texts (names, descriptions, notes, "does") do not count.
 
-**Rows and columns.** The first three columns stay in place when you scroll sideways. **Delete row** (or Ctrl+- / Shift+Delete) deletes the selected rows: each row is one
-action, and a step whose rows all go is deleted (Delete alone clears the cells). Drag the right edge of a column
+**Rows and columns.** The first three columns stay in place when you scroll sideways. **Delete** (or Ctrl+- / Shift+Delete) deletes what is on the selected rows: a step's
+first row is the step, so it goes with all its actions; any other row is one action. (The Delete key alone clears
+the cells; clearing a Device removes that one action, also the first.) Drag the right edge of a column
 header to change its width; double-click the edge for the standard width. Changed widths are saved with the file.
 
 **Export to Excel** saves a workbook with a Steps sheet (the table, all subsystems), a Devices sheet and a Help

@@ -73,7 +73,7 @@ h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spac
 .row-value { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 .btnrow { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
 .btnrow.right { justify-content: flex-end; }
-.btnrow .danger { margin-top: 0; }
+.btnrow .danger, .st-bar .danger { margin-top: 0; }
 .range { display: inline-flex; gap: 2px; align-items: center; }
 .range.bad input { border-color: var(--bad); }
 .unit { color: var(--muted); font-size: 11.5px; margin-left: 2px; }

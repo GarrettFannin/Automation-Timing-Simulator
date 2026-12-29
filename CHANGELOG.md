@@ -2,6 +2,18 @@
 
 Versions are `MAJOR.MINOR.REVISION`, two digits each. See [docs/versioning.md](docs/versioning.md).
 
+## 00.23.10
+
+Display only.
+
+- Step table: the Delete button sits level with the other toolbar buttons (it was 4 px low).
+
+## 00.23.09
+
+- Step table: one **Delete** button instead of Delete row and Delete step. It deletes what is on the selected
+  rows: a step's first row is the step, which goes with all its actions; any other row is that one action.
+  Ctrl+- / Shift+Delete do the same; Ctrl+Z undoes.
+
 ## 00.23.08
 
 - Run (F5) no longer switches to the Results tab: you stay where you are, and the step boxes, the step table and

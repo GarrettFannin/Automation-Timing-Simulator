@@ -550,10 +550,16 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
     }
     const picked = picked0.filter((x) => !dropped.includes(x));
     if (!picked.length) return;
-    const r = deleteRows(
-      project,
-      picked.map((x) => ({ step: x.step, action: x.action })),
-    );
+    // a step's first row is the step: deleting it deletes the step with all its actions; other rows are one action
+    const whole = new Set(picked.filter((x) => x.first).map((x) => x.step));
+    const targets = [
+      ...[...whole].flatMap((id) => {
+        const n = project.steps.find((x) => x.id === id)?.actions.length ?? 0;
+        return n ? Array.from({ length: n }, (_, i) => ({ step: id, action: i })) : [{ step: id, action: -1 }];
+      }),
+      ...picked.filter((x) => !whole.has(x.step)).map((x) => ({ step: x.step, action: x.action })),
+    ];
+    const r = deleteRows(project, targets);
     if (r.project === project) return;
     update(() => r.project);
     setAnchor(undefined);
@@ -563,12 +569,6 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
       r.steps.length ? `step${r.steps.length === 1 ? "" : "s"} ${r.steps.join(", ")}` : "",
     ].filter(Boolean);
     notify(`Deleted ${what.join(" and ")}. Undo with Ctrl+Z.`);
-  };
-
-  const deleteStep = () => {
-    if (!row) return;
-    update(() => removeSteps(project, [row.step]));
-    notify(`Deleted step ${row.step}. Undo with Ctrl+Z.`);
   };
 
   // ---- cell editors
@@ -743,13 +743,10 @@ export function StepTable(props: { onImport: () => void; onExport: () => void; s
         <button
           onClick={deleteRow}
           className="danger"
-          title="Delete the selected rows (Ctrl+- or Shift+Delete): each row is one action; a step whose rows all go is deleted. Ctrl+Z undoes"
+          title="Delete what is on the selected rows (Ctrl+- or Shift+Delete). A step's first row is the step: it goes with all its actions. Any other row is one action. Ctrl+Z undoes"
           data-testid="st-delete-row"
         >
-          Delete row
-        </button>
-        <button onClick={deleteStep} className="danger" title="Delete this step (Ctrl+Z undoes)">
-          Delete step
+          Delete
         </button>
         <label
           className={`st-toggle${timings ? "" : " disabled"}`}
